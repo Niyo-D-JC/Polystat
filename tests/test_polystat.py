@@ -4,13 +4,13 @@ import numpy as np
 import pandas as pd
 from numpy.testing import assert_allclose
 from sklearn.base import clone
-from polystat.advanced import *
-from polystat.advanced.common import bh
-from polystat.advanced.features import safe_ratio
-from polystat.advanced.survival import weighted_cox_fit,pairwise_fit
-from polystat.advanced.competition import empirical_percentile,survival_folds
-from polystat.advanced.domain import effective_sample_size,quantile_align
-from polystat.advanced.demo_data import credit_demo,survival_demo,longitudinal_demo
+from polystat import *
+from polystat.common import bh
+from polystat.features import safe_ratio
+from polystat.survival import weighted_cox_fit,pairwise_fit
+from polystat.competition import empirical_percentile,survival_folds
+from polystat.domain import effective_sample_size,quantile_align
+from polystat.demo_data import credit_demo,survival_demo,longitudinal_demo
 
 class TestFeatures(unittest.TestCase):
     def test_seed(self):
@@ -118,14 +118,13 @@ class TestSurvival(unittest.TestCase):
             out=e.submit(Path(td)/"submission.csv",X.iloc[160:],ids=np.arange(40)); self.assertEqual(len(out),40)
 class TestVisual(unittest.TestCase):
     def test_dashboard(self):
-        from polystat.advanced import visuals
-        import matplotlib.pyplot as plt
+        from polystat import visuals
         data=pd.DataFrame({"feature":["<script>unsafe</script>","b"],"mean_drop":[.1,.2],"std":[.02,.03]})
         fig=visuals.importance_plot(data)
         with tempfile.TemporaryDirectory() as td:
             p=Dashboard().add("Demo",facts={"AUC":.8},charts={"Importance":fig},tables={"Importance":data},interactive=data.set_index("feature")[["mean_drop"]]).export(Path(td)/"demo.html")
-            text=p.read_text(); self.assertIn("data:image/png;base64",text); self.assertIn("Export CSV",text); self.assertNotIn("<script>unsafe</script>",text)
-        plt.close(fig)
+            text=p.read_text(encoding="utf-8"); self.assertIn("Plotly.newPlot",text); self.assertIn("Export CSV",text); self.assertNotIn("<script>unsafe</script>",text)
+        self.assertEqual(fig.data[0].type, "bar")
 class TestIntegration(unittest.TestCase):
     def test_partitions_and_persistence(self):
         X,y,t=credit_demo(600); d=X.assign(target=y,time=t,id=np.arange(len(X)))
@@ -137,7 +136,7 @@ class TestIntegration(unittest.TestCase):
             p=save_model(m,Path(td)/"scorecard.joblib"); assert_allclose(m.predict_split("test"),load_model(p,Scorecard).predict_split("test"))
         with self.assertRaises(ValueError): DataPartitions(d.iloc[:400],d.iloc[400:500],d.iloc[:100],target="target",time_col="time")
     def test_novartis_schema(self):
-        from polystat.advanced.presets import NovartisFeatureBuilder,synthetic_novartis
+        from polystat.presets import NovartisFeatureBuilder,synthetic_novartis
         b,r=synthetic_novartis(20); a=NovartisFeatureBuilder().fit(b,r); X=a.transform(b,r)
         t,tr=synthetic_novartis(8,test=True,random_state=103); tr["QS2"]=tr["QS2"].iloc[:0]; Z=a.transform(t,tr)
         self.assertEqual(list(X.columns),list(Z.columns));self.assertEqual(len(Z),8)

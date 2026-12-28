@@ -18,7 +18,7 @@ python -m pip install .
 ```
 
 Le nom de distribution est polystat-advanced, mais le namespace Python est
-`polystat.advanced`. Si la version 0.1.0 est installée en mode éditable, la
+`polystat`. Si la version 0.1.0 est installée en mode éditable, la
 fusion ci-dessous est préférable (évite les différences de chemins d'import).
 
 ### Fusion avec Polystat v0.1.0 (recommandé)
@@ -47,7 +47,7 @@ pour les tests locaux.
 ## 1. Le notebook Kaggle devient quelques appels
 
 ```python
-from polystat.advanced.presets import NovartisCompetition
+from polystat.presets import NovartisCompetition
 
 model = NovartisCompetition(include_kernel=False, include_boost=False)
 model.fit_directory("/kaggle/input/chemin-du-dataset")
@@ -73,7 +73,7 @@ par défaut. Aucune soumission réelle n'a été exécutée.
 ## 2. Survie générique et robuste
 
 ```python
-from polystat.advanced import (
+from polystat import (
     RobustSurvivalExperiment, SurvivalConfig, StressScenario,
     WeightedCox, PairwiseRanker, DiscreteHazard
 )
@@ -111,7 +111,7 @@ métrique de ranking conditionnelle au domaine.
 ## 3. Scorecard crédit réutilisable
 
 ```python
-from polystat.advanced import Scorecard, DataPartitions
+from polystat import Scorecard, DataPartitions
 split = DataPartitions(train=train, test=test, oot=oot,
     target="default", id_cols=("client_id",), time_col="date",
     exclude=("protected_or_future_feature",))
@@ -138,7 +138,7 @@ avec l'interface DataSplit.xy() de la version initiale.
 ## 4. Inférence statistique à la R
 
 ```python
-from polystat.advanced import InferenceRegression, CoxInference
+from polystat import InferenceRegression, CoxInference
 ols = InferenceRegression(covariance="hc3").fit(X, y)
 print(ols.summary())
 print(ols.coefficients_)
@@ -181,8 +181,8 @@ les métriques sélectionnables et les exports CSV s'adaptent aux données
 fournies par l'utilisateur.
 
 ```python
-from polystat.advanced import Dashboard
-from polystat.advanced import visuals as viz
+from polystat import Dashboard
+from polystat import visuals as viz
 
 Dashboard().add(
     "Mes résultats",
@@ -205,7 +205,7 @@ et le studio sont dans le code source, pas copiés dans chaque notebook.
 
 ```bash
 python -m unittest discover -s tests -v
-python scripts/advanced_notebooks.py
+python scripts/notebooks.py
 python examples/model_studio.py
 ```
 
@@ -222,7 +222,7 @@ Voir docs/ADVANCED_MAPPING.md et docs/ADVANCED_METHODS.md.
 ### Rapports en un seul appel
 
 ```python
-from polystat.advanced import credit_dashboard, survival_dashboard
+from polystat import credit_dashboard, survival_dashboard
 credit_dashboard(card, split, "credit_report.html", role="oot")
 survival_dashboard(exp, X_test, y_test, "survival_report.html")
 ```

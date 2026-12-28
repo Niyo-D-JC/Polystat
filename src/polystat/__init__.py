@@ -1,4 +1,4 @@
-"""Advanced reusable methods for Polystat. Default random state: 102."""
+"""Polystat. Default random state: 102."""
 from .common import DEFAULT_RANDOM_STATE,StatisticalSummary,save_model,load_model
 from .features import FeatureRecipe,HistoryFeatures,RobustPreprocessor,longitudinal_features,historical_count,safe_ratio
 from .diagnostics import DataDiagnostics,InferenceRegression,profile,kruskal_screen,categorical_associations,correlations,vif,elbow_features
@@ -8,6 +8,6 @@ from .competition import SurvivalConfig,StressScenario,RobustSurvivalExperiment,
 from .domain import GuardedDomainWeights,DomainBridge,domain_audit,validate_domain_bridge
 from .explain import grouped_permutation,partial_dependence,ale,native_importance,shap_values
 from .dashboard import Dashboard,credit_dashboard,survival_dashboard
-__version__="0.2.0"
+__version__="0.3.0"
 
 from .partitions import DataPartitions

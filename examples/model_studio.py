@@ -4,11 +4,12 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.metrics import roc_auc_score
-from polystat.advanced import (Scorecard,DataDiagnostics,InferenceRegression,RobustSurvivalExperiment,
+from polystat import (Scorecard,DataDiagnostics,InferenceRegression,RobustSurvivalExperiment,
     SurvivalConfig,StressScenario,WeightedCox,PairwiseRanker,DiscreteHazard,MartingaleForest,
     grouped_permutation,ale,bin_performance,Dashboard,concordance,CoxInference)
-from polystat.advanced.demo_data import credit_demo,survival_demo
-from polystat.advanced import visuals as viz
+from polystat.demo_data import credit_demo,survival_demo
+from polystat import visuals as viz
+from polystat import static
 
 def build(path):
     X,y,dates=credit_demo(); Xtr,Xte,Xoot=X.iloc[:720],X.iloc[720:960],X.iloc[960:]
@@ -43,7 +44,7 @@ def build(path):
     path=studio.export(path)
     # Separate PNG previews to enable visual QA.
     preview=Path(path).parent/"preview"; preview.mkdir(exist_ok=True)
-    for name,fig in [("credit_grade",figs["Grade calibration · OOT"]),("credit_roc",figs["ROC and precision–recall · OOT"]),("survival_stress",figs2["Stress matrix · outer-fold validation"])]:
+    for name,fig in [("credit_grade",static.bin_plot(grade,"grade")),("credit_roc",static.roc_pr_plot(yoot,credit.predict(Xoot))),("survival_stress",static.stress_heatmap(tab))]:
         fig.savefig(preview/f"{name}.png",dpi=140,bbox_inches="tight")
     plt.close("all")
     return path

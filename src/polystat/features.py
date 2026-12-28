@@ -51,7 +51,7 @@ def longitudinal_features(table,entities,id_col,time_col,values,anchor=0.,baseli
     if a.isna().any() or not np.isfinite(a).all(): raise ValueError("Missing or non-finite anchor.")
     if any(w[0]>w[1] or w[1]>0 for w in (baseline_window,late_window)): raise ValueError("Windows must end at or before the landmark.")
     d=table[[id_col,time_col,*values]].copy()
-    d["_relative"]=pd.to_numeric(d[time_col],errors="coerce")-d[id_col].map(a)
+    d["_relative"]=pd.to_numeric(d[time_col],errors="coerce")-d[id_col].map(a).astype(float)
     d=d[np.isfinite(d["_relative"]) & (d["_relative"]<=0)]
     result={}
     labels=["baseline","late","delta","pct","slope","mean","median","min","max","std","first","last","n","span","last_time"]
@@ -76,10 +76,10 @@ class HistoryFeatures(BaseEstimator):
         self.id_col=id_col; self.start_col=start_col; self.end_col=end_col; self.category_col=category_col; self.taus=taus; self.prefix=prefix; self.levels=levels
     def _past(self,table,entities,anchor):
         a=_anchors(entities,self.id_col,anchor)
-        d=table.copy(); d["_start"]=pd.to_numeric(d[self.start_col],errors="coerce")-d[self.id_col].map(a)
+        d=table.copy(); d["_start"]=pd.to_numeric(d[self.start_col],errors="coerce")-d[self.id_col].map(a).astype(float)
         d=d[np.isfinite(d["_start"]) & (d["_start"]<=0)].copy()
         if self.end_col:
-            e=pd.to_numeric(d[self.end_col],errors="coerce")-d[self.id_col].map(a)
+            e=pd.to_numeric(d[self.end_col],errors="coerce")-d[self.id_col].map(a).astype(float)
             d["_ended"]=e.where(e<=0)
             d["_duration"]=(d["_ended"]-d["_start"]).where(d["_ended"]>=d["_start"])
         return d,a

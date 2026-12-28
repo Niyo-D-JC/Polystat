@@ -53,7 +53,7 @@ def native_importance(estimator,feature_names=None):
 def shap_values(model,X,background=None,random_state=DEFAULT_RANDOM_STATE):
     """Optional SHAP integration; model-agnostic masker uses a caller-selected training background."""
     try: import shap
-    except ImportError as exc: raise ImportError("Install polystat-advanced[shap] or shap.") from exc
+    except ImportError as exc: raise ImportError("Install polystat[shap] or shap.") from exc
     if background is None: raise ValueError("Provide background from training data.")
     predict=model if callable(model) else model.predict
     return shap.Explainer(predict,background,seed=random_state)(X)
