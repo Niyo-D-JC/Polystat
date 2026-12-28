@@ -1,4 +1,4 @@
-"""Nested, stress-aware survival model selection and conditional patient bootstrap."""
+"""Nested, stress-aware survival model selection and conditional entity bootstrap."""
 from dataclasses import dataclass,field
 import numpy as np
 import pandas as pd
@@ -68,9 +68,9 @@ def survival_folds(y,n_splits=4,random_state=DEFAULT_RANDOM_STATE,groups=None,or
             return list(StratifiedKFold(n_splits,shuffle=True,random_state=random_state).split(x,label))
     return list(KFold(n_splits,shuffle=True,random_state=random_state).split(x))
 
-def paired_patient_bootstrap(folds,n_resamples=200,random_state=DEFAULT_RANDOM_STATE,confidence=.95,baseline=None):
+def paired_bootstrap(folds,n_resamples=200,random_state=DEFAULT_RANDOM_STATE,confidence=.95,baseline=None):
     """Fixed held-out predictions; resample entities within each fold, not pairs.
-    Paired deltas preserve the same patient resampling across models.
+    Paired deltas preserve the same entity resampling across models.
     """
     if not folds or n_resamples<1 or not 0<confidence<1: raise ValueError("Invalid bootstrap request.")
     gen=rng(random_state); names=list(folds[0][1]); rows=[]
@@ -87,6 +87,27 @@ def paired_patient_bootstrap(folds,n_resamples=200,random_state=DEFAULT_RANDOM_S
     base=baseline or names[0]; point=np.array([[eng.score(pr[n]) for n in names] for eng,pr in engines])
     delta=samples.subtract(samples[base],axis=0)
     return pd.DataFrame({"score":np.nanmean(point,axis=0),"CI_lower":samples.quantile(q[0]),"CI_upper":samples.quantile(q[1]),"delta_vs_"+base:np.nanmean(point,axis=0)-np.nanmean(point[:,names.index(base)]),"delta_CI_lower":delta.quantile(q[0]),"delta_CI_upper":delta.quantile(q[1]),"valid_replicates":len(samples)},index=names)
+
+# Compatibility with previous releases.
+paired_patient_bootstrap = paired_bootstrap
+
+
+def prediction_frame(ids, scores, *, id_col="id", prediction_col="risk", template=None):
+    """Pair scores with IDs in input order or match a template by its unique ID column."""
+    keys = pd.Index(ids, name=id_col)
+    values = finite(scores, 1)
+    if id_col == prediction_col or keys.hasnans or not keys.is_unique or len(keys) != len(values):
+        raise ValueError("Distinct column names and one score per unique, nonmissing ID required.")
+    out = pd.DataFrame({id_col: keys, prediction_col: values})
+    if template is None:
+        return out
+    if id_col not in template or not template.columns.is_unique:
+        raise ValueError("Template must contain a unique ID column.")
+    order = pd.Index(template[id_col])
+    if not order.is_unique or len(order) != len(keys) or not order.isin(keys).all():
+        raise ValueError("Template IDs must match prediction IDs exactly.")
+    return out.set_index(id_col).loc[order].reset_index()
+
 
 @dataclass
 class SurvivalConfig:
@@ -212,6 +233,27 @@ class RobustSurvivalExperiment:
         if X is None: X,_=self.split_.xy(role)
         choice=self.recipes_[profile]; predictions=self._predict(self.models_,X,self.bags_)
         return sum(w*transform_rank(predictions[n],choice["method"]) for n,w in choice["weights"].items())
+    def predict_by_domain(self, X, domains, profiles, *, rank_within=False):
+        """Select a fitted profile by domain, preserving row order.
+
+        A Series must share X's index. Arrays are positional. Within-domain
+        percentiles explicitly depend on the composition of the scoring batch.
+        """
+        if isinstance(domains, pd.Series) and not domains.index.equals(X.index):
+            raise ValueError("Domain index must match X in the same order.")
+        labels = np.asarray(domains, dtype=object)
+        if labels.shape != (len(X),) or pd.isna(labels).any():
+            raise ValueError("Supply one nonmissing domain per row.")
+        if not set(profiles.values()).issubset(self.recipes_):
+            raise ValueError("Unknown fitted profile.")
+        result = np.empty(len(X), dtype=float)
+        for domain, indices in pd.Series(labels).groupby(labels, sort=False).indices.items():
+            if domain not in profiles:
+                raise ValueError(f"No profile configured for domain {domain!r}.")
+            scores = self.predict(X.iloc[indices], profile=profiles[domain])
+            result[indices] = empirical_percentile(scores, scores) if rank_within else scores
+        return result
+
     def evaluate(self,X=None,y=None,profile="robust",role="test",domain=None):
         if X is None: X,y=self.split_.xy(role)
         if y is None: raise ValueError("Independent target required.")
@@ -222,14 +264,25 @@ class RobustSurvivalExperiment:
             result["domain_C"]=stratified_concordance(y,pred,domain,True); result["macro_C"]=stratified_concordance(y,pred,domain)
         return result
     def bootstrap(self,n_resamples=200,baseline=None):
-        return paired_patient_bootstrap(self.bootstrap_folds_,n_resamples,self.config.random_state,baseline=baseline)
+        return paired_bootstrap(self.bootstrap_folds_,n_resamples,self.config.random_state,baseline=baseline)
     def summary(self):
         tab=self.fold_scores_.groupby("model").mean(numeric_only=True).drop(columns="fold").sort_values("clean",ascending=False)
-        return StatisticalSummary("Nested survival competition",{"Outer folds":self.config.outer_folds,"Inner folds":self.config.inner_folds,"OOF coverage":float(self.oof_.notna().all(axis=1).mean()),"Seed":self.config.random_state},{"Mean outer-fold C-index":tab,"Selected inner recipes":self.choices_},["Outer scores estimate the selected procedure, not post-hoc best candidate.","Fixed-prediction bootstrap conditions on fitted models and does not include training uncertainty.","Stress scenarios are proxies, not evidence of clinical transportability."])
-    def submit(self,path,X=None,ids=None,profile="robust",id_col="id",prediction_col="risk",role="test"):
+        return StatisticalSummary(
+            "Nested survival model selection",
+            {"Outer folds": self.config.outer_folds, "Inner folds": self.config.inner_folds,
+             "OOF coverage": float(self.oof_.notna().all(axis=1).mean()), "Seed": self.config.random_state},
+            {"Mean outer-fold C-index": tab, "Selected inner recipes": self.choices_},
+            ["Outer scores estimate the selected procedure.",
+             "Fixed-prediction bootstrap conditions on fitted models and excludes training uncertainty.",
+             "Stress scenarios cannot establish performance in a new domain."],
+        )
+    def submit(self,path,X=None,ids=None,profile="robust",id_col="id",prediction_col="risk",role="test",template=None):
         if X is None:
             X,_=self.split_.xy(role)
             frame=getattr(self.split_,role)
             if ids is None: ids=frame[id_col].to_numpy()
         if ids is None: raise ValueError("Provide identifiers.")
-        df=pd.DataFrame({id_col:np.asarray(ids),prediction_col:self.predict(X,profile)}); df.to_csv(path,index=False); return df
+        df = prediction_frame(ids, self.predict(X, profile), id_col=id_col,
+                              prediction_col=prediction_col, template=template)
+        df.to_csv(path, index=False)
+        return df

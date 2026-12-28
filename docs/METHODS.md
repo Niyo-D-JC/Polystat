@@ -28,6 +28,42 @@ Les p-values après sélection de variables sont descriptives, pas confirmatoire
 Cox pénalisé et stabilité de signe n'ont pas de p-values MLE automatiques.
 Les résidus de Schoenfeld sont disponibles pour examiner l'hypothèse PH.
 
+## Tables longitudinales
+
+`LandmarkFeatures` part d’une table principale avec une ligne par entité.
+L’identifiant doit être unique et renseigné. Chaque table auxiliaire précise sa clé
+avec `id_col` si elle diffère de celle de la table principale. Les lignes sans
+correspondance sont refusées. Une table vide conserve ses en-têtes.
+
+- `anchor` désigne un instant numérique commun ou une colonne d’instants. Exprimer
+  les dates, les fenêtres, les pentes et les échelles de récence dans une unité cohérente.
+  Les deux bornes des fenêtres sont incluses et relatives à la coupure.
+- `baseline` énumère uniquement les variables connues à la coupure. Le constructeur
+  refuse l’identifiant, la colonne de coupure, la cible et le domaine déclarés.
+  Vérifier la disponibilité réelle des autres variables avant de les inclure.
+- `measurements` décrit les mesures, leur date et les valeurs à agréger.
+  Les bornes de validité `bounds` utilisent les noms de sortie. Les doublons d’un
+  même instant sont réduits à leur médiane. Pour une variable dérivée de plusieurs
+  lignes, appliquer `ps.as_of` avant tout calcul susceptible de consulter le futur.
+- `histories` utilise `start_col` et, si disponibles, `end_col` et `category_col`.
+  Un événement terminé après la coupure ne contribue ni aux fins ni aux durées.
+  Les catégories sont fixées par `levels` ou apprises sur les historiques passés
+  lors de `fit`. Les catégories inconnues sont comptées dans une colonne distincte.
+  Pour une validation avec apprentissage des catégories, ajuster la préparation
+  dans chaque pli ou fixer à l’avance un dictionnaire indépendant des données.
+- `recipe=ps.FeatureRecipe(...)` calcule les interactions après assemblage.
+  L’opération `sum` préserve une ligne entièrement manquante. `count_known` compte
+  les valeurs numériques renseignées. `structural_zero` complète une valeur
+  manquante de `a` uniquement si son total `b` est connu et nul.
+  `recency` calcule 1 / (1 + âge / tau) pour un âge positif ou nul et tau positif.
+
+La méthode `target` soustrait la coupure de `time_col` et exige une durée positive
+et un événement binaire. Les colonnes de résultat sont `duration` et `event`.
+`domains` retourne la colonne `domain_col` indexée comme les variables.
+`predict_by_domain` attend une série de même index ou un tableau dans le même ordre.
+`prediction_frame` peut aligner les résultats sur un modèle de fichier avec `template`.
+Les identifiants doivent alors correspondre exactement une fois chacun.
+
 ## Survie
 Censure à droite, durées positives. Deux observations de même durée sont
 comparables seulement si l'une a événement et l'autre est censurée. Le
@@ -57,7 +93,7 @@ préserve l'ordre intra-variable, mais peut effacer un effet légitime. Une
 adaptation de batch cible est transductive. Le gate sur proxies source est
 seulement un filtre préalable; il ne constitue pas de preuve de transportabilité.
 Ne jamais utiliser les labels cibles pour régler l'adaptation.
-Le preset n'active pas automatiquement l'adaptation transductive.
+L’adaptation par lot et le reclassement par domaine demandent une activation explicite.
 
 ## Visualisation et marchés
 
@@ -68,6 +104,6 @@ Voir [la méthode de prévision et les contrôles chronologiques](MARCHES.md).
 
 ## Portée de la validation
 
-Les tests utilisent des jeux synthétiques, y compris pour le préréglage Novartis.
+Les tests utilisent des jeux synthétiques, y compris pour l’exemple de compétition.
 Les données réelles de compétition, les options XGBoost, CatBoost et SHAP
 et les sources historiques absentes du dépôt ne font pas partie de cette validation.

@@ -1,5 +1,11 @@
 # Améliorations prioritaires
 
+## Pricing et gestion de portefeuille
+
+- Intégrer calendriers de paiement, conventions de décompte des jours, intérêts courus et courbes distinctes pour projection et actualisation.
+- Ajouter des dividendes discrets et une calibration de surface sous contraintes d’absence d’arbitrage. Tester les barrières en surveillance continue et les sensibilités des paiements discontinus.
+- Comparer la sélection de titres à une optimisation exacte sous contrainte de cardinalité. Intégrer les entrées et sorties historiques de l’indice, un délai d’exécution et des coûts variables de liquidité.
+
 ## 1. Fiabilité des données et des prévisions
 
 - Intégrer le calendrier exact de chaque place, ses demi-séances et jours fériés. Afficher
@@ -27,9 +33,11 @@
 
 - Ajouter une intégration continue Windows et Linux sur plusieurs versions de Python, pandas et
   scikit-learn. Anticiper la migration du paramètre de pénalisation des régressions logistiques.
-- Tester les options SHAP, CatBoost et XGBoost et les préréglages sur des jeux de validation
+- Tester les options SHAP, CatBoost et XGBoost et les exemples sur des jeux de validation
   autorisés. Documenter les performances sur de grands volumes.
 - Combiner groupes et dates dans la validation en survie, en tenant compte du délai de disponibilité
   des cibles. Étudier la calibration des probabilités à horizon fixe.
+- Accepter directement les dates horodatées dans `LandmarkFeatures` et automatiser
+  l’apprentissage des catégories dans chaque pli de validation imbriquée.
 - Prévoir une migration vérifiée des anciens modèles persistés si des exemples historiques et
   les sources de la version 0.1.0 deviennent disponibles.

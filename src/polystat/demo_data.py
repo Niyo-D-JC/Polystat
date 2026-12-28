@@ -42,3 +42,28 @@ def market_demo(n=500, random_state=DEFAULT_RANDOM_STATE):
         "low":np.minimum(opening, close)*(1-g.uniform(0, .012, n)), "close":close,
         "volume":g.integers(100000, 900000, n),
     }, index=days)
+
+
+def portfolio_demo(n=1000, random_state=DEFAULT_RANDOM_STATE):
+    """Four synthetic assets and an index with fixed daily target weights."""
+    g = rng(random_state)
+    factor = g.normal(.00025,.008,(n,1))
+    noise = g.normal(size=(n,4))*[.009,.003,.012,.006]
+    returns = factor*[1.,.1,.65,-.25]+noise+[.0002,.00012,.0003,.00022]
+    dates = pd.bdate_range("2020-01-02",periods=n,name="date")
+    frame = pd.DataFrame(returns,columns=["Alpha","Bêta","Gamma","Delta"],index=dates)
+    index = (1+frame @ [.45,.30,.20,.05]).cumprod()*100
+    return (1+frame).cumprod()*100, index.rename("Indice")
+
+
+def option_demo():
+    """European options, continuous rate 3%, spot 100 and known volatility smiles."""
+    from .pricing import black_scholes
+    strike, maturity = np.meshgrid(np.arange(80.,121.,5.),[.25,.5,1.,2.])
+    k, t = strike.ravel(), maturity.ravel()
+    vol = .18+.02*t+.9*np.log(k/100)**2
+    calls = black_scholes(100,k,t,.03,vol)
+    puts = black_scholes(100,k,t,.03,vol,"put")
+    return pd.DataFrame({"S":100.,"K":k,"T":t,"C":calls,"P":puts,
+                         "callBid":calls*.995,"callAsk":calls*1.005,
+                         "putBid":puts*.995,"putAsk":puts*1.005})

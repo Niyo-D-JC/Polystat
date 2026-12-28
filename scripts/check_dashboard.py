@@ -65,6 +65,27 @@ with sync_playwright() as p:
     assert not requests,requests
     assert not errors,errors
     print("Offline desktop/mobile, tabs, filter, sorting, metric selector, CSV, zoom, legend, candlesticks: PASS")
+    page.set_viewport_size({"width":1366,"height":920})
+    page.goto((ROOT/"reports/Polystat_Finance.html").as_uri())
+    page.wait_for_selector("#p0g0 .main-svg")
+    page.locator("#p0g0 .updatemenu-header").first.click()
+    page.locator("#p0g0 .updatemenu-dropdown-button").filter(has_text="Delta").click()
+    page.wait_for_function("document.getElementById('p0g0').data[1].visible === true")
+    page.mouse.move(0,0)
+    page.locator("#p0g0 .updatemenu-dropdown-button").first.wait_for(state="hidden")
+    assert page.locator("#p0 .plot.js-plotly-plot").count() == 4
+    page.screenshot(path=str(ROOT/"reports/preview/pricing.png"))
+    page.get_by_role("button", name="Gestion de portefeuille").click()
+    page.wait_for_selector("#p1g1 .main-svg")
+    assert page.locator("#p1 .plot.js-plotly-plot").count() == 3
+    assert page.locator("#p1t0 tbody tr").count() == 4
+    page.screenshot(path=str(ROOT/"reports/preview/asset_management.png"))
+    page.set_viewport_size({"width":390,"height":844})
+    page.wait_for_function("document.querySelector('#p1g0 .main-svg').getBoundingClientRect().width <= 390")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    assert not errors,errors
+    assert not requests,requests
+    print("Pricing selector, asset management, offline mobile layout: PASS")
     data = market_demo()
     snapshot = MarketSnapshot(analyze_market(data[:-1], "Démo"), market_indicators(data),
                               "fixture", 1440, pd.Timestamp.now(tz="UTC"), "Données simulées")

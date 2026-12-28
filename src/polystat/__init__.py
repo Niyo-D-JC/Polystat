@@ -1,18 +1,27 @@
 """Polystat. Default random state: 102."""
 from .common import DEFAULT_RANDOM_STATE,StatisticalSummary,save_model,load_model
-from .features import FeatureRecipe,HistoryFeatures,RobustPreprocessor,longitudinal_features,historical_count,safe_ratio
+from .features import (
+    FeatureRecipe, HistoryFeatures, RobustPreprocessor, as_of, longitudinal_features,
+    historical_count, safe_ratio,
+)
 from .diagnostics import DataDiagnostics,InferenceRegression,profile,kruskal_screen,categorical_associations,correlations,vif,elbow_features
 from .scorecard import ChiMerge,Scorecard,grade_calibration,score_distribution,woe_table,bin_performance,regroup_modalities,binary_metrics,categorical_psi
 from .survival import ComparablePairs,WeightedCox,CoxInference,PairwiseRanker,StableCox,KernelRanker,DiscreteHazard,MartingaleForest,BoostedSurvival,concordance,stratified_concordance,censor_ipcw
-from .competition import SurvivalConfig,StressScenario,RobustSurvivalExperiment,paired_patient_bootstrap
-from .domain import GuardedDomainWeights,DomainBridge,domain_audit,validate_domain_bridge
+from .competition import (
+    SurvivalConfig, StressScenario, RobustSurvivalExperiment, paired_bootstrap,
+    paired_patient_bootstrap, survival_folds, empirical_percentile, prediction_frame,
+)
+from .domain import (
+    GuardedDomainWeights, DomainBridge, domain_audit, validate_domain_bridge,
+    effective_sample_size, quantile_align,
+)
 from .explain import grouped_permutation,partial_dependence,ale,native_importance,shap_values
 from .dashboard import Dashboard,credit_dashboard,survival_dashboard
-__version__="0.3.0"
+__version__="0.4.0"
 
 from .partitions import DataPartitions
-from .presets import NovartisCompetition, NovartisFeatureBuilder, synthetic_novartis
-from .demo_data import credit_demo, survival_demo, longitudinal_demo, market_demo
+from .landmark import LandmarkFeatures
+from .demo_data import credit_demo, survival_demo, longitudinal_demo, market_demo, option_demo, portfolio_demo
 from .visuals import (
     missingness, importance_plot, coefficient_plot, roc_pr_plot, bin_plot,
     stability_plot, survival_bootstrap_plot, stress_heatmap, ale_plot, km_by_risk,
@@ -21,4 +30,20 @@ from .market import (
     DISCLAIMER, MarketAnalysis, MarketDataError, MarketSnapshot, analyze_market,
     fetch_market, watch_market, serve_market, market_dashboard, add_market_section,
     market_indicators, market_plot, forecast_plot,
+)
+from .yahoo import download_prices, option_chain
+from .pricing import (
+    Pricing, VolatilitySurface, compute_iv, black_scholes, greeks, implied_volatility,
+    binomial_price, option_strategy, call_spread, butterfly_spread, monte_carlo, geometric_asian,
+    finite_greeks, simulate_black_scholes, asian_option_monte_carlo, barrier_option,
+    ExoticOptions, Optional_Excotic, MonteCarloResult, ZeroCurve, Zero_Coupons,
+    nelson_siegel, fit_nelson_siegel,
+)
+from .asset_management import (
+    Allocation, Portfolio, Management, price_returns, historical_risk, IndexReplication,
+    BacktestResult, backtest_portfolio, backtest_replication, replicate_index, tracking_error,
+)
+from .finance_plots import (
+    option_plot, volatility_plot, curve_plot, bond_sensitivity_plot,
+    frontier_plot, allocation_plot, backtest_plot,
 )

@@ -2,9 +2,10 @@
 
 | Source | Fonction ou idée | Nouveau composant | Décision |
 |---|---|---|---|
-| Novartis v1 & v2 | trajectory, visit_features | longitudinal_features, NovartisFeatureBuilder | Coupure as-of stricte, dates dupliquées médiane, Theil–Sen |
+| Novartis v1 & v2 | trajectory, visit_features | as_of, longitudinal_features, LandmarkFeatures | Coupure par entité, médiane des doublons, pente de Theil–Sen |
 | Novartis v1 & v2 | prior_features | HistoryFeatures | catégories configurables et récences ; pas de dates futures |
-| Novartis v1 & v2 | base_features/build_features | NovartisFeatureBuilder, FeatureRecipe | adapter isolé, statut et cible exclus |
+| Novartis v1 & v2 | base_features/build_features | LandmarkFeatures, FeatureRecipe | Sources, champs, noms de sortie et interactions configurables |
+| Novartis v1 & v2 | prédiction et soumission | predict_by_domain, prediction_frame | Profils par groupe, rangs facultatifs et contrôle des identifiants |
 | Novartis v1 & v2 | FoldPreprocessor | RobustPreprocessor | fit dans chaque pli ; numérique et catégoriel |
 | Novartis v1 & v2 | Pairs, stratified_cindex, folds | ComparablePairs, stratified_concordance, survival_folds | événement/censure à temps égal inclus, échantillonnage borné |
 | Novartis v1 & v2 | LinearRisk, optimize_risk, weighted_cox | WeightedCox, PairwiseRanker | perte stable et gradients analytiques |
@@ -14,7 +15,7 @@
 | Novartis v2 | guarded_weights, guarded_align, DomainBridge | GuardedDomainWeights, quantile_align, DomainBridge, validate_domain_bridge | transductif explicite, seuils et ESS, gate source-proxy |
 | Novartis v1 & v2 | perturb, marginal_distortion, case_mix | StressScenario | blocs et fraction paramétrables, recette dérivée facultative |
 | Novartis v1 & v2 | inner_select, fit_inner, bag_predict, blend, objective | RobustSurvivalExperiment | profils clean/robust, nested CV, mix simplexe, rank/probit, bagging |
-| Novartis v2 | paired_bootstrap | paired_patient_bootstrap | bootstrap patient par pli, pas des paires |
+| Novartis v2 | paired_bootstrap | paired_bootstrap | Rééchantillonnage des entités dans chaque pli |
 | Novartis v1 & v2 | domain_audit, subgroup, grouped permutation | domain_audit, stratified_concordance, grouped_permutation | diagnostic par domaine, regroupements explicites |
 | Notebook score & utils | feature_eng | FeatureRecipe, historical_count | ratios/date/variations paramétrables, pas de date figée ou comptage futur |
 | utils | CreditDataFrame.plot_missing_values | DataDiagnostics, visuals.missingness | composition au lieu de sous-classer pandas |
@@ -28,8 +29,7 @@
 | Notebook score | CHR et MoC | grade_calibration, Wilson CI | diagnostic statistique, pas provision ni MoC réglementaire |
 | Notebook score | tuning RF/XGB/SVM/Optuna | bibliothèque initiale Experiment et extension survival | les détails spécifiques de l'optimisation test ne sont pas repris ; ne pas optimiser sur test |
 
-Les règles métier et mappings manuels du notebook bancaire ne sont pas copiés
-comme règles génériques : l'utilisateur les exprime via FeatureRecipe et
-regroup_modalities. Les noms de données, codes masqués et dates spécifiques
-du notebook oncologie sont confinés au preset. L'implémentation se concentre
-sur les idées réutilisables, pas sur une reproduction bit à bit du notebook.
+Les règles bancaires peuvent être exprimées via `FeatureRecipe` et `regroup_modalities`.
+Les codes, dates, noms de fichiers et choix de modèles de la compétition sont dans
+[l’exemple local](../examples/novartis.py). Seuls les algorithmes réutilisables font
+partie de `polystat`.

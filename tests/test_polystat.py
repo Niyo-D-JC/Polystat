@@ -135,12 +135,6 @@ class TestIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             p=save_model(m,Path(td)/"scorecard.joblib"); assert_allclose(m.predict_split("test"),load_model(p,Scorecard).predict_split("test"))
         with self.assertRaises(ValueError): DataPartitions(d.iloc[:400],d.iloc[400:500],d.iloc[:100],target="target",time_col="time")
-    def test_novartis_schema(self):
-        from polystat.presets import NovartisFeatureBuilder,synthetic_novartis
-        b,r=synthetic_novartis(20); a=NovartisFeatureBuilder().fit(b,r); X=a.transform(b,r)
-        t,tr=synthetic_novartis(8,test=True,random_state=103); tr["QS2"]=tr["QS2"].iloc[:0]; Z=a.transform(t,tr)
-        self.assertEqual(list(X.columns),list(Z.columns));self.assertEqual(len(Z),8)
-        self.assertNotIn("PROGRESSDAY",X);self.assertEqual(len(a.target(b)),20)
     def test_asof_count(self):
         events=pd.DataFrame({"id":[1,1,1],"t":[1,2,3]}); obs=pd.DataFrame({"id":[1,1,2],"t":[2,4,4]})
         assert_allclose(historical_count(events,obs,"id","t","t"),[1,3,0])

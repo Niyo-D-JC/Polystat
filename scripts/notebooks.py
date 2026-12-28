@@ -81,19 +81,28 @@ display(viz.coefficient_plot(logit.coefficients_,odds=True))
 surv=pd.read_csv(ROOT/'data/survival_train.csv')
 cox=CoxInference().fit(surv[['patient__age','history__episodes','measure__baseline']],surv[['duration','event']])
 print(cox.summary())"""),
-("## 3. Longitudinal as-of", """from polystat import longitudinal_features
+("## 3. Mesures par entité et date de coupure", """import polystat as ps
 entities=pd.read_csv(ROOT/'data/entities.csv')
 visits=pd.read_csv(ROOT/'data/visits.csv')
-z=longitudinal_features(visits,entities,'id','day',['value'],anchor='landmark',baseline_window=(-100,-85),late_window=(-43,0),baseline_reference=-99)
+features = ps.LandmarkFeatures(
+    id_col='id', anchor='landmark',
+    measurements={'capteur': dict(table='visits', time_col='day', values={'signal': 'value'},
+                                  baseline_window=(-100, -85), late_window=(-43, 0), baseline_reference=-99)}
+)
+z = features.fit_transform(entities, {'visits': visits})
 print(z.head().round(3).to_string())""")])
-create("12_novartis_short.ipynb","Novartis PFS — notebook court","Préréglage isolé. Le mode démo exécute la procédure sur des patients artificiels. Les vraies données Kaggle ne sont pas incluses. Aucun score de compétition réel.",[
-("## 1. Fixture synthétique et modèle complet", """from polystat.presets import NovartisCompetition,synthetic_novartis
+create("12_novartis_short.ipynb","Novartis PFS - exemple de compétition","Le fichier local `examples/novartis.py` décrit les colonnes, les codes et les règles de la compétition. Il utilise l’API publique de Polystat. Cet exemple repose sur des données synthétiques.",[
+("## 1. Tester Polystat sur des données synthétiques", """sys.path.insert(0, str(ROOT / 'examples'))
+from novartis import NovartisCompetition, synthetic_novartis
 from polystat import SurvivalConfig
 train,history=synthetic_novartis(90)
 test,test_history=synthetic_novartis(14,test=True,random_state=103)
 model=NovartisCompetition(SurvivalConfig(outer_folds=2,inner_folds=2,stress_repeats=1)).fit(train,history)
 print(model.summary())
-print(model.predict(test,test_history).head())"""),
+predictions = model.predict(test, test_history)
+assert predictions.shape == (len(test), 2)
+assert predictions.prediction.between(0, 1).all()
+print(predictions.head())"""),
 ("## 2. Utilisation Kaggle réelle (à activer avec vos fichiers)", """# root = Path('/kaggle/input/<dataset>')
 # model = NovartisCompetition(include_kernel=False,include_boost=False).fit_directory(root)
 # print(model.summary())
@@ -117,3 +126,58 @@ print(result.patterns.to_string(index=False))"""),
 # display(ps.market_plot(snapshot.chart))
 # ps.market_dashboard(snapshot, "instantane.html")
 # ps.serve_market("BTC/EUR")  # bloque le noyau jusqu’à interruption""")])
+create("14_pricing.ipynb", "Pricing des options et des produits de taux",
+       "Marché synthétique. Les taux sont en décimales et les durées en années. Ces valorisations dépendent des hypothèses des modèles.", [
+("## 1. Options européennes et américaines", """import numpy as np
+import polystat as ps
+args = (100., 100., 1., .03, .20)  # S, K, T, r, sigma
+print(ps.greeks(*args, option_type="put", q=.01))
+print("Put américain", ps.binomial_price(*args, option_type="put", q=.01, american=True))
+print("Butterfly", ps.butterfly_spread(100, 90, 100, 110, 1, .03, .20))
+display(ps.option_plot(np.linspace(60, 140, 161), 100, 1, .03, .20, "put", q=.01))"""),
+("## 2. Cotations, volatilité implicite et interpolation", """quotes = ps.option_demo()
+# Avec l'option yahoo, remplacer la ligne précédente par
+# quotes = ps.option_chain("AAPL", max_expiries=3)
+table = ps.Pricing(data=quotes).calculate_greeks(r=.03)
+print(table.iv_status.value_counts())
+print(table[["K","T","IV","option_type","Delta","Rho"]].head())
+surface = ps.VolatilitySurface(table)
+print("Prix et volatilité", surface.price(100, 102, .75, .03))
+display(ps.volatility_plot(table))"""),
+("## 3. Simulation et réduction de variance", """for control in (False, True):
+    estimate = ps.monte_carlo(*args, product="asian", window=.5, control_variate=control)
+    print(estimate)
+print(ps.monte_carlo(*args, product="barrier", barrier=120, barrier_type="up-and-out"))
+print(ps.finite_greeks(ps.monte_carlo, *args, product="asian", window=.5, control_variate=True))"""),
+("## 4. Taux zéro-coupon, obligations et swaps", """times = [.25, .5, 1, 2, 3, 5, 7, 10]
+rates = [.025, .026, .027, .029, .03, .032, .033, .034]
+curve = ps.ZeroCurve(times, rates, method="nelson_siegel")
+print(curve.bond_cashflows(5, .04, interval=.5))
+print(curve.bond_metrics(5, .04, interval=.5))
+print("FRA", curve.forward_rate(1, 1.5))
+k = curve.swap_rate(5, interval=.5)
+print("Taux fixe et valeur initiale", k, curve.swap_value(k, 5))
+display(ps.curve_plot(curve))""")])
+create("15_asset_management.ipynb", "Allocation et réplication d’indice",
+       "Exemples synthétiques à visée statistique. Les résultats ne constituent pas des conseils en investissement.", [
+("## 1. Prix synchronisés et estimation", """import polystat as ps
+import pandas as pd
+prices, benchmark = ps.portfolio_demo()
+portfolio = ps.Portfolio.from_prices(prices, covariance="ledoit_wolf")
+print(portfolio.mu)
+print(portfolio.cov)"""),
+("## 2. Comparer les allocations statiques", """methods = ["min_variance", "max_sharpe", "risk_parity", "min_cvar"]
+allocations = {m:portfolio.optimize(m, risk_free=.01) for m in methods}
+for name, allocation in allocations.items():
+    print(name, ps.historical_risk(portfolio.returns @ allocation.weights))
+print(pd.DataFrame({m:a.weights for m,a in allocations.items()}))
+display(ps.frontier_plot(portfolio.efficient_frontier(25), allocations))"""),
+("## 3. Réplication chronologique avec coûts", """result = ps.backtest_replication(prices, benchmark, freq="week", lookback=52,
+                                 rebalance="month", max_assets=3, cost_bps=5)
+print(result.summary)
+print(result.trades.head())
+print(result.weights.tail())
+display(ps.backtest_plot(result))"""),
+("## 4. Comparer à une règle de gestion", """equal = ps.backtest_portfolio(prices, benchmark, method="equal", lookback=52, cost_bps=5)
+print(pd.DataFrame({"Réplication":result.summary, "Équipondéré":equal.summary}))
+print(result.disclaimer)""")])

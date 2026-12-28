@@ -1,3 +1,21 @@
+test_closed_form_solutions (test_asset_management.AssetTests.test_closed_form_solutions) ... ok
+test_cvar_and_shrinkage (test_asset_management.AssetTests.test_cvar_and_shrinkage) ... ok
+test_external_estimates (test_asset_management.AssetTests.test_external_estimates) ... ok
+test_return_conventions (test_asset_management.AssetTests.test_return_conventions) ... ok
+test_sample_dates_and_scaling (test_asset_management.AssetTests.test_sample_dates_and_scaling) ... ok
+test_buy_hold_between_rebalances_and_costs (test_asset_management.TrackingTests.test_buy_hold_between_rebalances_and_costs) ... ok
+test_error_uses_active_returns (test_asset_management.TrackingTests.test_error_uses_active_returns) ... ok
+test_legacy_replication (test_asset_management.TrackingTests.test_legacy_replication) ... ok
+test_no_future_and_no_lost_returns (test_asset_management.TrackingTests.test_no_future_and_no_lost_returns) ... ok
+test_selection_and_mse (test_asset_management.TrackingTests.test_selection_and_mse) ... ok
+test_prediction_template (test_landmark.TestDomains.test_prediction_template) ... ok
+test_profiles_order_and_ranks (test_landmark.TestDomains.test_profiles_order_and_ranks) ... ok
+test_baseline_only_and_reusable_recipes (test_landmark.TestLandmark.test_baseline_only_and_reusable_recipes) ... ok
+test_filter_before_derivation_and_history_with_distinct_keys (test_landmark.TestLandmark.test_filter_before_derivation_and_history_with_distinct_keys) ... ok
+test_invalid_inputs (test_landmark.TestLandmark.test_invalid_inputs) ... ok
+test_invariant_after_renaming_all_inputs (test_landmark.TestLandmark.test_invariant_after_renaming_all_inputs) ... ok
+test_no_future_or_outcome_influence (test_landmark.TestLandmark.test_no_future_or_outcome_influence) ... ok
+test_unseen_levels_and_empty_measurements (test_landmark.TestLandmark.test_unseen_levels_and_empty_measurements) ... ok
 test_feed_failures (test_market.FeedTests.test_feed_failures) ... ok
 test_forex_without_exchange_timezone (test_market.FeedTests.test_forex_without_exchange_timezone) ... ok
 test_kraken_uses_closed_days_only (test_market.FeedTests.test_kraken_uses_closed_days_only) ... ok
@@ -16,7 +34,6 @@ test_preprocess (test_polystat.TestFeatures.test_preprocess) ... ok
 test_recipe (test_polystat.TestFeatures.test_recipe) ... ok
 test_seed (test_polystat.TestFeatures.test_seed) ... ok
 test_asof_count (test_polystat.TestIntegration.test_asof_count) ... ok
-test_novartis_schema (test_polystat.TestIntegration.test_novartis_schema) ... ok
 test_partitions_and_persistence (test_polystat.TestIntegration.test_partitions_and_persistence) ... ok
 test_associations (test_polystat.TestStats.test_associations) ... ok
 test_bh (test_polystat.TestStats.test_bh) ... ok
@@ -33,8 +50,25 @@ test_sample_pairs (test_polystat.TestSurvival.test_sample_pairs) ... ok
 test_ties (test_polystat.TestSurvival.test_ties) ... ok
 test_weighted_cindex_reference (test_polystat.TestSurvival.test_weighted_cindex_reference) ... ok
 test_dashboard (test_polystat.TestVisual.test_dashboard) ... ok
+test_curve_and_schedule (test_pricing.RateTests.test_curve_and_schedule) ... ok
+test_flat_yield_and_sensitivity (test_pricing.RateTests.test_flat_yield_and_sensitivity) ... ok
+test_nelson_siegel (test_pricing.RateTests.test_nelson_siegel) ... ok
+test_original_coupon_interface (test_pricing.RateTests.test_original_coupon_interface) ... ok
+test_par_bootstrap_and_swaps (test_pricing.RateTests.test_par_bootstrap_and_swaps) ... ok
+test_asian_window_and_greeks (test_pricing.SimulationTests.test_asian_window_and_greeks) ... ok
+test_barrier_touch_and_partition (test_pricing.SimulationTests.test_barrier_touch_and_partition) ... ok
+test_exact_geometric_control (test_pricing.SimulationTests.test_exact_geometric_control) ... ok
+test_local_rng_and_confidence (test_pricing.SimulationTests.test_local_rng_and_confidence) ... ok
+test_five_greeks_against_finite_differences (test_pricing.VanillaTests.test_five_greeks_against_finite_differences) ... ok
+test_optional_yahoo (test_pricing.VanillaTests.test_optional_yahoo) ... ok
+test_parity_and_inversion (test_pricing.VanillaTests.test_parity_and_inversion) ... ok
+test_quote_selection (test_pricing.VanillaTests.test_quote_selection) ... ok
+test_reference_and_limits (test_pricing.VanillaTests.test_reference_and_limits) ... ok
+test_spreads (test_pricing.VanillaTests.test_spreads) ... ok
+test_surface (test_pricing.VanillaTests.test_surface) ... ok
+test_tree (test_pricing.VanillaTests.test_tree) ... ok
 
 ----------------------------------------------------------------------
-Ran 35 tests in 11.518s
+Ran 69 tests in 9.413s
 
 OK

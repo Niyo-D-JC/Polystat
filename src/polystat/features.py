@@ -1,5 +1,5 @@
 """Configurable feature engineering with explicit temporal cutoffs."""
-from dataclasses import dataclass
+from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 from scipy.stats import norm, theilslopes
@@ -21,7 +21,11 @@ class FeatureRecipe(BaseEstimator,TransformerMixin):
         out=X.copy()
         for op in self.operations:
             kind=op["kind"]; name=op["name"]
-            if name in X: raise ValueError(f"Would overwrite input feature: {name}")
+            if name in out: raise ValueError(f"Would overwrite feature: {name}")
+            if kind in ("sum", "count_known"):
+                block = out.loc[:, op["columns"]].apply(pd.to_numeric, errors="coerce")
+                out[name] = block.sum(axis=1, min_count=1) if kind == "sum" else block.count(axis=1)
+                continue
             a=out[op["a"]]; b=out[op["b"]] if "b" in op else None
             if kind=="ratio": out[name]=safe_ratio(a,b,op.get("zero","missing"))
             elif kind=="difference": out[name]=pd.to_numeric(a,errors="coerce")-pd.to_numeric(b,errors="coerce")
@@ -32,35 +36,81 @@ class FeatureRecipe(BaseEstimator,TransformerMixin):
                 x=pd.to_numeric(a,errors="coerce"); out[name]=(x!=0).astype(float).where(x.notna())
             elif kind=="prefix": out[name]=a.astype("string").str[:op.get("length",1)]
             elif kind=="product": out[name]=pd.to_numeric(a,errors="coerce")*pd.to_numeric(b,errors="coerce")
+            elif kind=="structural_zero":
+                x = pd.to_numeric(a, errors="coerce")
+                empty = pd.to_numeric(b, errors="coerce").eq(0).fillna(False)
+                out[name] = x.mask(x.isna() & empty, 0.)
+            elif kind=="recency":
+                tau = float(op["tau"])
+                if not np.isfinite(tau) or tau <= 0:
+                    raise ValueError("Recency scale must be finite and positive.")
+                age = pd.to_numeric(a, errors="coerce")
+                out[name] = 1 / (1 + age.where(age >= 0) / tau)
             else: raise ValueError(f"Unknown operation: {kind}")
         return out
 
-def _anchors(entities,id_col,anchor):
-    if isinstance(entities,pd.DataFrame):
-        if entities[id_col].duplicated().any(): raise ValueError("Entity IDs must be unique.")
-        if isinstance(anchor,str): return pd.Series(pd.to_numeric(entities[anchor],errors="raise").to_numpy(),index=entities[id_col],name="anchor")
-        return pd.Series(float(anchor),index=entities[id_col])
-    if isinstance(anchor,str): raise ValueError("Anchor column needs entity DataFrame.")
-    ids=pd.Index(entities,name=id_col)
-    if ids.has_duplicates: raise ValueError("IDs must be unique.")
-    return pd.Series(float(anchor),index=ids)
+def _anchors(entities, id_col, anchor):
+    if isinstance(entities, pd.DataFrame):
+        ids = pd.Index(entities[id_col])
+    else:
+        ids = pd.Index(entities, name=id_col)
+    if ids.hasnans or not ids.is_unique:
+        raise ValueError("Entity IDs must be unique and complete.")
+    if isinstance(anchor, str):
+        if not isinstance(entities, pd.DataFrame):
+            raise ValueError("Anchor column needs entity DataFrame.")
+        times = pd.to_numeric(entities[anchor], errors="raise").to_numpy(float)
+    else:
+        times = float(anchor)
+    if not np.isfinite(times).all():
+        raise ValueError("A finite anchor is required for every entity.")
+    return pd.Series(times, index=ids)
 
-def longitudinal_features(table,entities,id_col,time_col,values,anchor=0.,baseline_window=(-30,0),late_window=(-30,0),scale=30.,bounds=None,prefix="visit",baseline_reference=0.):
-    """Time axis is numeric; windows relative to per-entity anchor. Exclude all observations later than anchor."""
-    a=_anchors(entities,id_col,anchor); bounds=bounds or {}
-    if a.isna().any() or not np.isfinite(a).all(): raise ValueError("Missing or non-finite anchor.")
+
+def _relative_time(table, id_col, time_col, cutoffs):
+    times = pd.to_numeric(table[time_col], errors="coerce")
+    return times - table[id_col].map(cutoffs).astype(float)
+
+
+def as_of(table, entities, id_col, time_col, anchor=0., *, entity_id_col=None):
+    """Filter records before computing derived features, including the cutoff itself."""
+    key = id_col if entity_id_col is None else entity_id_col
+    cutoffs = _anchors(entities, key, anchor)
+    if not table[id_col].isin(cutoffs.index).all():
+        raise ValueError("Missing or orphan entity IDs.")
+    relative = _relative_time(table, id_col, time_col, cutoffs)
+    return table.loc[np.isfinite(relative) & (relative <= 0)].copy()
+
+def _columns(names):
+    """Output names map to source names. A list keeps the original names."""
+    if isinstance(names, Mapping):
+        return dict(names)
+    if isinstance(names, str):
+        names = [names]
+    names = list(names)
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate feature names.")
+    return {name: name for name in names}
+
+def longitudinal_features(table, entities, id_col, time_col, values, anchor=0.,
+                          baseline_window=(-30, 0), late_window=(-30, 0), scale=30.,
+                          bounds=None, prefix="visit", baseline_reference=0., *, entity_id_col=None):
+    """Use numeric times through each anchor. Values are names or {output: source}."""
+    a = _anchors(entities, id_col if entity_id_col is None else entity_id_col, anchor)
+    bounds = bounds or {}
     if any(w[0]>w[1] or w[1]>0 for w in (baseline_window,late_window)): raise ValueError("Windows must end at or before the landmark.")
-    d=table[[id_col,time_col,*values]].copy()
-    d["_relative"]=pd.to_numeric(d[time_col],errors="coerce")-d[id_col].map(a).astype(float)
-    d=d[np.isfinite(d["_relative"]) & (d["_relative"]<=0)]
+    relative = _relative_time(table, id_col, time_col, a)
+    past = np.isfinite(relative) & (relative <= 0)
+    d = pd.DataFrame({"entity": table.loc[past, id_col], "_relative": relative[past]}).reset_index(drop=True)
     result={}
     labels=["baseline","late","delta","pct","slope","mean","median","min","max","std","first","last","n","span","last_time"]
-    for v in values:
-        z=pd.to_numeric(d[v],errors="coerce").replace([np.inf,-np.inf],np.nan)
+    for v, source in _columns(values).items():
+        z = pd.to_numeric(table.loc[past, source], errors="coerce").reset_index(drop=True)
+        z = z.replace([np.inf, -np.inf], np.nan)
         if v in bounds: z=z.where(z.between(*bounds[v]))
-        frame=d.assign(_value=z).dropna(subset=["_value"]).groupby([id_col,"_relative"],as_index=False)["_value"].median()
+        frame=d.assign(_value=z).dropna(subset=["_value"]).groupby(["entity","_relative"],as_index=False,observed=True)["_value"].median()
         out=pd.DataFrame(np.nan,index=a.index,columns=labels); out["n"]=0.
-        for key,g in frame.groupby(id_col,sort=False):
+        for key,g in frame.groupby("entity",sort=False,observed=True):
             g=g.sort_values("_relative"); t=g["_relative"].to_numpy(); x=g["_value"].to_numpy()
             ii=np.flatnonzero((t>=baseline_window[0])&(t<=baseline_window[1])); jj=np.flatnonzero((t>=late_window[0])&(t<=late_window[1]))
             base=x[ii[np.lexsort((t[ii],abs(t[ii]-baseline_reference)))[0]]] if len(ii) else np.nan
@@ -71,42 +121,74 @@ def longitudinal_features(table,entities,id_col,time_col,values,anchor=0.,baseli
     return pd.DataFrame(result,index=a.index)
 
 class HistoryFeatures(BaseEstimator):
-    """Event history clipped as of anchor; category levels are learned only in fit."""
-    def __init__(self,id_col,start_col,end_col=None,category_col=None,taus=(30.,180.,365.),prefix="history",levels=None):
-        self.id_col=id_col; self.start_col=start_col; self.end_col=end_col; self.category_col=category_col; self.taus=taus; self.prefix=prefix; self.levels=levels
-    def _past(self,table,entities,anchor):
-        a=_anchors(entities,self.id_col,anchor)
-        d=table.copy(); d["_start"]=pd.to_numeric(d[self.start_col],errors="coerce")-d[self.id_col].map(a).astype(float)
-        d=d[np.isfinite(d["_start"]) & (d["_start"]<=0)].copy()
-        if self.end_col:
-            e=pd.to_numeric(d[self.end_col],errors="coerce")-d[self.id_col].map(a).astype(float)
-            d["_ended"]=e.where(e<=0)
-            d["_duration"]=(d["_ended"]-d["_start"]).where(d["_ended"]>=d["_start"])
-        return d,a
-    def fit(self,table,entities,anchor=0.):
-        d,_=self._past(table,entities,anchor)
-        self.levels_=([str(v) for v in self.levels] if self.levels is not None else sorted(d[self.category_col].dropna().astype(str).unique())) if self.category_col else []
+    """Event history clipped as of anchor. Only fit learns category levels."""
+
+    def __init__(self, id_col, start_col, end_col=None, category_col=None,
+                 taus=(30., 180., 365.), prefix="history", levels=None, *, entity_id_col=None):
+        self.id_col = id_col
+        self.start_col = start_col
+        self.end_col = end_col
+        self.category_col = category_col
+        self.taus = taus
+        self.prefix = prefix
+        self.levels = levels
+        self.entity_id_col = entity_id_col
+
+    def _past(self, table, entities, anchor):
+        key = self.id_col if self.entity_id_col is None else self.entity_id_col
+        cutoffs = _anchors(entities, key, anchor)
+        start = _relative_time(table, self.id_col, self.start_col, cutoffs)
+        past = np.isfinite(start) & (start <= 0)
+        # Work in a separate frame so source labels can have any name.
+        d = pd.DataFrame({"entity": table.loc[past, self.id_col], "start": start[past]})
+        if self.end_col is not None:
+            end = _relative_time(table.loc[past], self.id_col, self.end_col, cutoffs)
+            d["end"] = end.where((end <= 0) & (end >= d["start"]))
+            d["duration"] = d["end"] - d["start"]
+        if self.category_col is not None:
+            d["category"] = table.loc[past, self.category_col].astype("string")
+        return d.reset_index(drop=True), cutoffs.index
+
+    def fit(self, table, entities, anchor=0.):
+        d, _ = self._past(table, entities, anchor)
+        self.levels_ = []
+        if self.category_col is not None:
+            self.levels_ = (sorted(d["category"].dropna().unique()) if self.levels is None
+                            else [str(value) for value in self.levels])
         return self
-    def transform(self,table,entities,anchor=0.):
-        d,a=self._past(table,entities,anchor); g=d.groupby(self.id_col); ids=a.index
-        cols={"n":g.size().reindex(ids,fill_value=0),"last_recency":-g["_start"].max().reindex(ids),"span":(g["_start"].max()-g["_start"].min()).reindex(ids)}
+
+    def transform(self, table, entities, anchor=0.):
+        d, ids = self._past(table, entities, anchor)
+        grouped = d.groupby("entity", observed=True, sort=False)
+        last = grouped["start"].max()
+        cols = {
+            "n": grouped.size().reindex(ids, fill_value=0),
+            "last_recency": -last.reindex(ids),
+            "span": (last - grouped["start"].min()).reindex(ids),
+        }
         for tau in self.taus:
-            if tau<=0: raise ValueError("Recency scale must be positive.")
-            cols[f"recency_{tau:g}"]=np.exp(-cols["last_recency"]/tau)
-        if self.end_col:
-            cols["completed"]=g["_ended"].count().reindex(ids,fill_value=0)
-            cols["duration_mean"]=g["_duration"].mean().reindex(ids)
-        if self.category_col:
-            labels=d[self.category_col].astype("string")
+            if not np.isfinite(tau) or tau <= 0:
+                raise ValueError("Recency scale must be finite and positive.")
+            cols[f"recency_{tau:g}"] = np.exp(-cols["last_recency"] / tau)
+        if self.end_col is not None:
+            cols["completed"] = grouped["end"].count().reindex(ids, fill_value=0)
+            cols["duration_mean"] = grouped["duration"].mean().reindex(ids)
+        if self.category_col is not None:
+            labels = d["category"]
             for level in self.levels_:
-                sub=d[labels==level]; cols[f"cat_{level}_n"]=sub.groupby(self.id_col).size().reindex(ids,fill_value=0)
-                cols[f"cat_{level}_recency"]=-sub.groupby(self.id_col)["_start"].max().reindex(ids)
-            cols["unknown_category_n"]=d[~labels.isin(self.levels_)].groupby(self.id_col).size().reindex(ids,fill_value=0)
-            # Equal-time categories have no identifiable ordering: drop ties for transitions.
-            ordered=d[labels.notna()].copy(); ordered=ordered[~ordered.duplicated([self.id_col,"_start"],keep=False)].sort_values([self.id_col,"_start"])
-            previous=ordered.groupby(self.id_col)[self.category_col].shift()
-            cols["switches"]=ordered[previous.notna()&(previous!=ordered[self.category_col])].groupby(self.id_col).size().reindex(ids,fill_value=0)
-        return pd.DataFrame({f"{self.prefix}__{k}":v for k,v in cols.items()},index=ids)
+                sub = d[labels == level].groupby("entity", observed=True, sort=False)
+                cols[f"cat_{level}_n"] = sub.size().reindex(ids, fill_value=0)
+                cols[f"cat_{level}_recency"] = -sub["start"].max().reindex(ids)
+            unknown = d[~labels.isin(self.levels_)].groupby("entity", observed=True, sort=False)
+            cols["unknown_category_n"] = unknown.size().reindex(ids, fill_value=0)
+            # Equal-time categories have no identifiable ordering.
+            ordered = d[labels.notna()].drop_duplicates(["entity", "start"], keep=False)
+            ordered = ordered.sort_values("start")
+            previous = ordered.groupby("entity", observed=True, sort=False)["category"].shift()
+            switches = ordered[previous.notna() & (previous != ordered["category"])]
+            counts = switches.groupby("entity", observed=True, sort=False).size()
+            cols["switches"] = counts.reindex(ids, fill_value=0)
+        return pd.DataFrame({f"{self.prefix}__{k}": v for k, v in cols.items()}, index=ids)
 
 class RobustPreprocessor(BaseEstimator,TransformerMixin):
     """Fold-local support filtering, median imputation, winsorization, rank Gaussian transform, categorical one-hot."""

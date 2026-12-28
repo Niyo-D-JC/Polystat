@@ -1,9 +1,11 @@
-# Polystat 0.3.0
+# Polystat 0.4.0
 
 Librairie Python de statistique, scoring, survie et analyse de marchés.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
 - [Ouvrir Model Studio](reports/Polystat_Model_Studio.html) pour explorer les quatre domaines.
+- [Ouvrir le rapport Finance](reports/Polystat_Finance.html) pour le pricing et la gestion de portefeuille.
+- [Guide Finance](docs/FINANCE.md) avec les conventions et la correspondance des cinq scripts.
 - [Ouvrir le rapport Marchés](reports/Polystat_Marches.html) pour la démonstration hors ligne.
 - [Guide des marchés](docs/MARCHES.md) pour les flux, l’interprétation et les limites.
 - [Améliorations prioritaires](docs/AMELIORATIONS.md) pour la suite du projet.
@@ -13,16 +15,37 @@ Les exemples livrés utilisent uniquement des données artificielles.
 
 ## Installation
 
-Python 3.10 ou plus récent, dans un environnement virtuel. À la racine du dépôt, exécuter au choix
-`python -m pip install -e .` pour développer ou
-`python -m pip install dist/polystat-0.3.0-py3-none-any.whl` pour installer la distribution.
-Les options disponibles sont `.[boosting]`, `.[shap]`, `.[notebooks]` et `.[qa]`.
+Avec Python 3.10 ou plus récent, activer un environnement virtuel et exécuter
+`python -m pip install -e .` à la racine du dépôt pour utiliser les sources locales.
+Les options disponibles sont `.[yahoo]`, `.[boosting]`, `.[shap]`, `.[notebooks]` et `.[qa]`.
 
 Pour migrer un ancien projet, utiliser un environnement neuf et remplacer les imports par
 `import polystat as ps` ou `from polystat import Scorecard, WeightedCox`.
 Les exemples et données ont été renommés. Cette version réunit tout le code présent dans le dépôt.
 Les objets joblib provenant d’anciens chemins de modules peuvent nécessiter un réentraînement.
 Ne charger que des fichiers joblib de confiance. Ils peuvent aussi contenir des données d’entraînement.
+
+## Pricing et gestion de portefeuille
+
+```python
+import polystat as ps
+
+print(ps.greeks(S=100, K=100, T=1, r=.03, sigma=.20))
+print(ps.monte_carlo(100, 100, 1, .03, .20, product="asian", control_variate=True))
+curve = ps.ZeroCurve([.5, 1, 2, 5], [.02, .025, .027, .03])
+print(curve.bond_metrics(5, coupon_rate=.04, interval=.5))
+
+prices, benchmark = ps.portfolio_demo()
+portfolio = ps.Portfolio.from_prices(prices, covariance="ledoit_wolf")
+print(portfolio.optimize("risk_parity").weights)
+test = ps.backtest_replication(prices, benchmark, max_assets=3, cost_bps=5)
+print(test.summary)
+```
+
+Les [options et produits de taux](notebooks/14_pricing.ipynb) et
+la [gestion de portefeuille](notebooks/15_asset_management.ipynb) fonctionnent hors ligne.
+Les taux et volatilités sont annualisés en décimales. Voir le [guide](docs/FINANCE.md)
+pour importer vos propres données ou activer Yahoo Finance.
 
 ## Marchés en direct
 
@@ -57,31 +80,48 @@ ps.market_dashboard(analyse, "marche.html")
 Le [notebook Marchés](notebooks/13_marches.ipynb) détaille les bougies, les indicateurs,
 les scénarios, les plages d’incertitude et l’évaluation chronologique.
 
-## 1. Le notebook Kaggle devient quelques appels
+## 1. Construire des variables à partir de plusieurs tables
+
+Cet exemple prépare des données de maintenance. Chaque machine a sa date de coupure.
+La mesure de 95 °C observée après la coupure de M2 est exclue.
 
 ```python
-from polystat import NovartisCompetition
+import pandas as pd
+import polystat as ps
 
-model = NovartisCompetition(include_kernel=False, include_boost=False)
-model.fit_directory("/kaggle/input/chemin-du-dataset")
-print(model.summary())
-model.submit(path="/kaggle/working/submission.csv")
+machines = pd.DataFrame({
+    "serie": ["M2", "M1"], "bilan": [5, 10], "heures": [300, 740],
+    "fin_suivi": [13, 30], "panne": [1, 0],
+})
+releves = pd.DataFrame({
+    "numero": ["M1", "M2", "M2"], "jour": [9, 4, 6], "degres": [31, 26, 95],
+})
+actions = pd.DataFrame({
+    "serie": ["M1", "M2"], "debut": [3, 1], "type": ["revision", "controle"],
+})
+
+variables = ps.LandmarkFeatures(
+    id_col="serie", anchor="bilan", time_col="fin_suivi", event_col="panne",
+    baseline={"usage": "heures"},
+    measurements={"capteur": dict(table="mesures", id_col="numero", time_col="jour",
+                                  values={"temperature": "degres"})},
+    histories={"atelier": dict(start_col="debut", category_col="type")},
+)
+X = variables.fit_transform(machines, {"mesures": releves, "atelier": actions})
+y = variables.target(machines)
+assert X.loc["M2", "capteur__temperature__last"] == 26
+assert y.loc["M2", "duration"] == 8
+print(X[["usage", "capteur__temperature__last", "atelier__n"]].join(y))
 ```
 
-Le répertoire doit contenir train.csv, test.csv, sample_submission.csv et les
-sous-répertoires train/ et test/ avec les tables auxiliaires du notebook fourni.
-Le preset vérifie IDs, domaines, cibles post-J99, et calcule les trajectoires
-exclusivement jusqu'au landmark. Les modèles et le choix des ensembles
-n'utilisent pas les labels test. Les deux domaines reçoivent des profils
-distincts : registre = clean ; trial = robust, avec exclusion du modèle wide.
-La sélection est imbriquée et se fait uniquement dans les folds internes.
-Le classement final est fait par domaine, suivant la convention du notebook.
+Dans chaque dictionnaire de variables, la clé donne le nom de sortie et la valeur indique
+la colonne source. Une liste conserve les noms d’origine. Pour d’autres machines, appeler
+`variables.transform(nouvelles_machines, nouvelles_tables, require_new_ids=True)`.
+Les colonnes de cible peuvent être absentes. Voir [les règles de calcul](docs/METHODS.md#tables-longitudinales).
 
-Le preset adapte les idées et non chaque ligne à l'identique. Les variables de
-recouvrement, les interactions spécifiques, les transitions détaillées et
-les interprétations de codes masqués ont été volontairement simplifiées.
-L'adaptation transductive par covariables est explicite et séparée du preset
-par défaut. Aucune soumission réelle n'a été exécutée.
+Le [notebook Novartis](notebooks/12_novartis_short.ipynb) teste ces fonctions sur une
+compétition avec des données synthétiques. Le [script local](examples/novartis.py)
+contient les règles propres à ce jeu et reste en dehors du paquet.
 
 ## 2. Survie générique et robuste
 
@@ -115,11 +155,11 @@ ExtraTrees), et BoostedSurvival en option. Le catalogue peut être entièrement
 fourni par l'utilisateur via des estimateurs clonables fit(X,y)/predict(X).
 Les préfixes des features définissent les familles multimodales.
 
-Les scores de risque sont ramenés sur une échelle empirique de référence
-apprise sur train (prédiction indépendante de la taille du batch), fusionnés
-par rang ou probit. Le preset compétition termine par une normalisation au
-sein de chaque domaine, opération transductive justifiée uniquement pour une
-métrique de ranking conditionnelle au domaine.
+L’ensemble combine des rangs ou des scores probit calculés sur la distribution
+d’entraînement. Pour choisir un profil par groupe, utiliser par exemple
+`exp.predict_by_domain(X_test, groupes, {"site_A": "clean", "site_B": "robust"})`.
+L’option `rank_within=True` recalcule les rangs dans chaque groupe du lot de prédiction.
+Le résultat dépend alors des autres observations du lot.
 
 ## 3. Scorecard crédit réutilisable
 
@@ -169,8 +209,8 @@ des matrices numériques complètes et de plein rang.
 
 ## 5. Data engineering, explicabilité et visualisation
 
-- FeatureRecipe : ratios, différences, variations relatives, dates, trimestre,
-  indicateurs non nuls, préfixes catégoriels, produits.
+- `FeatureRecipe` calcule ratios, différences, variations relatives, dates, produits,
+  sommes, effectifs renseignés, zéros structurels et récences.
 - historical_count : nombre d'observations antérieures sans compter le futur.
 - longitudinal_features : fenêtres as-of, médiane des doublons, delta,
   variation, pente Theil–Sen et couverture.
@@ -225,11 +265,12 @@ survival_dashboard(exp, X_test, y_test, "survival_report.html")
 python -m unittest discover -s tests -v
 python scripts/notebooks.py
 python examples/model_studio.py
+python examples/finance.py
 python -m polystat.market --demo --export reports/Polystat_Marches.html
 python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les cinq notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Les sept notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
 Les tests de flux utilisent des réponses simulées et ne nécessitent aucune clé.
 Voir les [méthodes](docs/METHODS.md) et la [correspondance des sources](docs/MAPPING.md).
