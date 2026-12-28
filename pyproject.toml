@@ -14,6 +14,8 @@ boosting = ["xgboost", "catboost"]
 shap = ["shap"]
 notebooks = ["jupyterlab", "anywidget"]
 qa = ["playwright"]
+[project.scripts]
+polystat-market = "polystat.market.live:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["polystat", "polystat.*"]

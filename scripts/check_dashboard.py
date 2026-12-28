@@ -1,6 +1,13 @@
 """Optional local browser QA of the generated demo dashboard."""
 from pathlib import Path
 import shutil, os
+from threading import Thread
+from http.server import ThreadingHTTPServer
+from dataclasses import replace
+import pandas as pd
+from polystat import analyze_market, market_indicators, MarketSnapshot
+from polystat.demo_data import market_demo
+from polystat.market.live import _handler
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 with sync_playwright() as p:
@@ -31,6 +38,9 @@ with sync_playwright() as p:
     assert page.evaluate("document.getElementById('p0g0').layout.xaxis.range[0]") == .2
     page.locator("#p0g1 .legendtoggle").first.click()
     page.wait_for_function("document.getElementById('p0g1').data[0].visible === 'legendonly'")
+    page.mouse.move(0,0)
+    page.evaluate("window.scrollTo(0,0)")
+    page.locator(".plotly-notifier").first.wait_for(state="hidden",timeout=10000)
     page.screenshot(path=str(ROOT/"reports/preview/studio_desktop.png"))
     page.get_by_role("button",name="Survival robustness").click()
     assert page.locator("#p1.active").count()==1
@@ -38,9 +48,45 @@ with sync_playwright() as p:
     page.screenshot(path=str(ROOT/"reports/preview/studio_survival.png"))
     page.get_by_role("button",name="Data diagnostics").click()
     assert page.locator("#p2.active").count()==1
+    page.get_by_role("button", name="Démo synthétique · Marchés").click()
+    page.wait_for_selector("#p3g0 .main-svg")
+    assert page.evaluate("document.getElementById('p3g0').data[0].type") == "candlestick"
+    assert page.locator("#p3t0 tbody tr").count() == 3
+    assert page.locator("#p3t1 tbody tr").count() == 15
+    page.locator("#p3g0 .updatemenu-button").first.click()
+    page.wait_for_function("document.getElementById('p3g0').layout.xaxis4.autorange === false")
+    page.locator("#p3g0").screenshot(path=str(ROOT/"reports/preview/market.png"))
+    page.set_viewport_size({"width":390,"height":844})
+    page.wait_for_function("document.querySelector('#p3g0 .main-svg').getBoundingClientRect().width <= 390")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    page.locator("#p3g0").screenshot(path=str(ROOT/"reports/preview/market_mobile.png"))
     page.set_viewport_size({"width":390,"height":844});page.get_by_role("button",name="Credit risk").click()
     page.screenshot(path=str(ROOT/"reports/preview/studio_mobile.png"))
     assert not requests,requests
     assert not errors,errors
-    print("Desktop/mobile, tabs, filter, sorting, metric selector, CSV: PASS")
+    print("Offline desktop/mobile, tabs, filter, sorting, metric selector, CSV, zoom, legend, candlesticks: PASS")
+    data = market_demo()
+    snapshot = MarketSnapshot(analyze_market(data[:-1], "Démo"), market_indicators(data),
+                              "fixture", 1440, pd.Timestamp.now(tz="UTC"), "Données simulées")
+    state = [(snapshot, "")]
+    with ThreadingHTTPServer(("127.0.0.1", 0), _handler(state, 90)) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            page.set_viewport_size({"width":1280, "height":920})
+            page.goto(f"http://127.0.0.1:{server.server_port}")
+            page.wait_for_function("lastSeen !== ''")
+            page.locator("#pause").click()
+            page.wait_for_function("paused")
+            before = page.locator("#p0 .kpi strong").first.inner_text()
+            data.iloc[-1,:4] *= 1.05
+            state[0] = (replace(snapshot, chart=market_indicators(data),
+                                received=pd.Timestamp.now(tz="UTC")), "")
+            page.locator("#pause").click()
+            page.wait_for_function("v => document.querySelector('#p0 .kpi strong').textContent !== v",arg=before)
+            state[0] = (state[0][0], "Flux interrompu")
+            page.wait_for_function("document.querySelector('#connection').textContent.includes('Flux interrompu')")
+            assert not errors,errors
+            print("Local server with simulated stream, pause, price update, interruption: PASS")
+        finally:
+            server.shutdown()
     browser.close()

@@ -1,53 +1,66 @@
-# Polystat Advanced — 0.2.0
+# Polystat 0.3.0
 
-Extension fonctionnelle de Polystat, à partir des 5 fichiers fournis par
-l'auteur : les notebooks Novartis (domain robust et integrated v2), le notebook
-de scoring, utils.py et chi_merge.py. Les algorithmes sont génériques ; les
-noms de colonnes Novartis sont isolés dans un préréglage.
+Librairie Python de statistique, scoring, survie et analyse de marchés.
+Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
-La graine par défaut est **102**, y compris les démos, l'échantillonnage de
-paires, les modèles aléatoires, les folds et les stress tests.
+- [Ouvrir Model Studio](reports/Polystat_Model_Studio.html) pour explorer les quatre domaines.
+- [Ouvrir le rapport Marchés](reports/Polystat_Marches.html) pour la démonstration hors ligne.
+- [Guide des marchés](docs/MARCHES.md) pour les flux, l’interprétation et les limites.
+- [Améliorations prioritaires](docs/AMELIORATIONS.md) pour la suite du projet.
+
+Les fichiers HTML sont autonomes. Téléchargez-les et ouvrez-les dans un navigateur.
+Les exemples livrés utilisent uniquement des données artificielles.
 
 ## Installation
 
-Deux modes. L'extension peut fonctionner seule, y compris sans la version 0.1.0 :
+Python 3.10 ou plus récent, dans un environnement virtuel. À la racine du dépôt, exécuter au choix
+`python -m pip install -e .` pour développer ou
+`python -m pip install dist/polystat-0.3.0-py3-none-any.whl` pour installer la distribution.
+Les options disponibles sont `.[boosting]`, `.[shap]`, `.[notebooks]` et `.[qa]`.
+
+Pour migrer un ancien projet, utiliser un environnement neuf et remplacer les imports par
+`import polystat as ps` ou `from polystat import Scorecard, WeightedCox`.
+Les exemples et données ont été renommés. Cette version réunit tout le code présent dans le dépôt.
+Les objets joblib provenant d’anciens chemins de modules peuvent nécessiter un réentraînement.
+Ne charger que des fichiers joblib de confiance. Ils peuvent aussi contenir des données d’entraînement.
+
+## Marchés en direct
+
+**Orientations purement statistiques. Ces résultats ne constituent pas des conseils en investissement.**
+Les prévisions restent incertaines. Aucun ordre n’est passé.
 
 ```bash
-python -m pip install .
-# ou : python -m pip install dist/polystat_advanced-0.2.0-py3-none-any.whl
+python -m polystat.market BTC/USD --interval 15
 ```
 
-Le nom de distribution est polystat-advanced, mais le namespace Python est
-`polystat`. Si la version 0.1.0 est installée en mode éditable, la
-fusion ci-dessous est préférable (évite les différences de chemins d'import).
+Ouvrir [le tableau local](http://127.0.0.1:8765) et laisser la commande active.
+Kraken fournit l’historique puis les mises à jour WebSocket de la paire choisie.
+L’intervalle contrôle les bougies du graphique. Les prévisions à un jour, une semaine et
+un mois partent toujours de la dernière clôture journalière retenue.
 
-### Fusion avec Polystat v0.1.0 (recommandé)
+Avec une clé dans `TWELVE_DATA_API_KEY`, utiliser
+`python -m polystat.market AAPL --provider twelve --interval 60`. L’accès aux actions,
+ETF et devises, les délais de cotation et les quotas dépendent du fournisseur.
 
-L'archive 0.1.0 précédente n'a pas été jointe au tour de développement : cette
-livraison est une extension, pas une réédition complète du dépôt initial.
-Le script de fusion préserve les anciens modules et crée un nouveau dossier
-sans modifier l'original.
+```python
+import polystat as ps
 
-```bash
-python apply_upgrade.py --base /chemin/Polystat_v0.1.0.zip --output ../Polystat_v0.2.0
-cd ../Polystat_v0.2.0
-python -m pip install -e ".[advanced]"
-python -m unittest discover -s tests -v
+analyse = ps.analyze_market(ps.market_demo(), "Démo synthétique")
+print(analyse)
+print(analyse.backtest)
+ps.market_dashboard(analyse, "marche.html")
+# Avec accès réseau
+# suivi = ps.fetch_market("BTC/EUR", interval=5)
+# print(suivi.analysis)
 ```
 
-La commande de fusion a été testée sur un dépôt de structure compatible ;
-la validation complète avec toutes les sources exactes 0.1.0 nécessite
-l'archive originale. Le fichier zip de l'ancienne version, une fois téléchargé,
-peut être passé directement à `--base`, ou un dossier déjà extrait.
-
-Extras facultatifs : `.[boosting]` (XGBoost Cox, CatBoost AFT), `.[shap]`,
-`.[notebooks]`. Les bibliothèques boosting et SHAP n'étaient pas disponibles
-pour les tests locaux.
+Le [notebook Marchés](notebooks/13_marches.ipynb) détaille les bougies, les indicateurs,
+les scénarios, les plages d’incertitude et l’évaluation chronologique.
 
 ## 1. Le notebook Kaggle devient quelques appels
 
 ```python
-from polystat.presets import NovartisCompetition
+from polystat import NovartisCompetition
 
 model = NovartisCompetition(include_kernel=False, include_boost=False)
 model.fit_directory("/kaggle/input/chemin-du-dataset")
@@ -132,8 +145,7 @@ extérieures de ChiMerge sont infinies ; valeurs manquantes/+inf/-inf et
 modalités inédites traitées explicitement. Les intervalles par grade sont
 des Wilson binomiaux, pas un calcul réglementaire de MoC.
 
-DataPartitions fonctionne aussi sans Polystat v0.1.0 et est compatible
-avec l'interface DataSplit.xy() de la version initiale.
+DataPartitions expose la méthode xy() pour chaque partition.
 
 ## 4. Inférence statistique à la R
 
@@ -169,57 +181,37 @@ des matrices numériques complètes et de plein rang.
 - grouped_permutation, partial_dependence, ALE, native_importance (distinction
   explicite de la MDA), SHAP en option. Ne jamais interpréter ces associations
   comme effets causaux.
-- visuals : thème Matplotlib publication, ROC/PR, grades, monitoring,
+- Les figures Plotly couvrent ROC/PR, grades, suivi temporel,
   intervalles, matrice de stress, forêt de coefficients, KM et ALE.
 
-## 6. Model Studio
+## 6. Graphiques et rapports interactifs
 
-Ouvrir le fichier `reports/Polystat_Model_Studio.html` dans un navigateur.
-Il est autonome : HTML/CSS/JavaScript, graphiques intégrés, aucune requête
-réseau, aucun serveur ni CDN. Les 3 onglets, les tableaux triables/filtrables,
-les métriques sélectionnables et les exports CSV s'adaptent aux données
-fournies par l'utilisateur.
+Les fonctions comme `ps.bin_plot` et `ps.roc_pr_plot` renvoient des figures Plotly.
+Le survol affiche les valeurs. Sélectionnez une région pour zoomer, double-cliquez pour
+réinitialiser et cliquez sur la légende pour masquer une série. La barre d’outils permet
+de télécharger une image. Le rapport intègre le moteur Plotly une seule fois.
+Les tableaux restent filtrables, triables et exportables en CSV.
 
 ```python
-from polystat import Dashboard
-from polystat import visuals as viz
+import polystat as ps
 
-Dashboard().add(
-    "Mes résultats",
-    facts={"AUC": round(auc,3)},
-    charts={"Importance": viz.importance_plot(importance)},
-    tables={"Importance": importance},
-    interactive=importance.set_index("feature")[["mean_drop"]]
-).export("model_studio.html")
+X, y, dates = ps.credit_demo()
+card = ps.Scorecard().fit(X.iloc[:720], y.iloc[:720])
+grade = card.grade_report(X.iloc[720:], y.iloc[720:])
+fig = ps.bin_plot(grade, "grade")
+studio = ps.Dashboard("Polystat | Étude")
+studio.add("Crédit", charts={"Grades": fig}, tables={"Grades": grade},
+           interactive=grade.set_index("grade")[["event_rate", "frequency"]])
+ps.add_market_section(studio, ps.analyze_market(ps.market_demo(), "Démo synthétique"))
+studio.export("etude.html")
 ```
 
-Le HTML contient les tables analytiques fournies : ne pas diffuser un rapport
-qui comporte des identifiants, données confidentielles ou valeurs individuelles.
-Les données livrées sont entièrement artificielles.
+Pour une figure seule, utiliser `fig.show()` ou `fig.write_html("figure.html")`.
+Les versions Matplotlib restent accessibles par `from polystat import static`.
+Elles conservent la méthode `savefig`. Un rapport exporté embarque toutes les données fournies,
+y compris celles des figures. Vérifiez la confidentialité avant toute diffusion.
 
-## 7. Démonstrations et vérification
-
-Quatre nouveaux notebooks (09–12), courts et exécutables. Les fichiers CSV
-synthétiques correspondants sont livrés. Les méthodes génériques, le preset
-et le studio sont dans le code source, pas copiés dans chaque notebook.
-
-```bash
-python -m unittest discover -s tests -v
-python scripts/notebooks.py
-python examples/model_studio.py
-```
-
-La suite teste notamment les frontières temporelles, l'absence de fuite de
-mesures futures, l'égalité Cox pondéré/unitaire, C-index avec ex aequo,
-ChiMerge, WOE, additivité des points, inférence, FDR, validation imbriquée,
-stabilité et génération de dashboard. Le JavaScript a été vérifié avec Node.
-Le navigateur Chromium local était incomplet ; l'interface interactive n'a donc
-pas été testée par un navigateur lancé localement. Les graphiques PNG ont été
-inspectés visuellement.
-
-Voir docs/ADVANCED_MAPPING.md et docs/ADVANCED_METHODS.md.
-
-### Rapports en un seul appel
+Deux raccourcis génèrent des rapports sur les partitions d’évaluation.
 
 ```python
 from polystat import credit_dashboard, survival_dashboard
@@ -227,6 +219,17 @@ credit_dashboard(card, split, "credit_report.html", role="oot")
 survival_dashboard(exp, X_test, y_test, "survival_report.html")
 ```
 
-La persistance est disponible via save_model / load_model. Ne charger que
-des fichiers joblib de confiance ; un objet sauvegardé peut contenir des
-données d'entraînement et doit être conservé de façon appropriée.
+## 7. Reproduction et contrôle
+
+```bash
+python -m unittest discover -s tests -v
+python scripts/notebooks.py
+python examples/model_studio.py
+python -m polystat.market --demo --export reports/Polystat_Marches.html
+python scripts/check_dashboard.py
+```
+
+La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
+Les cinq notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Les tests de flux utilisent des réponses simulées et ne nécessitent aucune clé.
+Voir les [méthodes](docs/METHODS.md) et la [correspondance des sources](docs/MAPPING.md).

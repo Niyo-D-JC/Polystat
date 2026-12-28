@@ -11,3 +11,14 @@ from .dashboard import Dashboard,credit_dashboard,survival_dashboard
 __version__="0.3.0"
 
 from .partitions import DataPartitions
+from .presets import NovartisCompetition, NovartisFeatureBuilder, synthetic_novartis
+from .demo_data import credit_demo, survival_demo, longitudinal_demo, market_demo
+from .visuals import (
+    missingness, importance_plot, coefficient_plot, roc_pr_plot, bin_plot,
+    stability_plot, survival_bootstrap_plot, stress_heatmap, ale_plot, km_by_risk,
+)
+from .market import (
+    DISCLAIMER, MarketAnalysis, MarketDataError, MarketSnapshot, analyze_market,
+    fetch_market, watch_market, serve_market, market_dashboard, add_market_section,
+    market_indicators, market_plot, forecast_plot,
+)

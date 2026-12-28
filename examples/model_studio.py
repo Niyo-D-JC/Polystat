@@ -10,6 +10,8 @@ from polystat import (Scorecard,DataDiagnostics,InferenceRegression,RobustSurviv
 from polystat.demo_data import credit_demo,survival_demo
 from polystat import visuals as viz
 from polystat import static
+from polystat import add_market_section, analyze_market
+from polystat.demo_data import market_demo
 
 def build(path):
     X,y,dates=credit_demo(); Xtr,Xte,Xoot=X.iloc[:720],X.iloc[720:960],X.iloc[960:]
@@ -41,6 +43,7 @@ def build(path):
         {"Train rows":len(Xtr),"Features":Xtr.shape[1],"Target event rate":f"{ytr.mean():.1%}"},
         charts={"Missing and invalid values":viz.missingness(d.profile(),top=8)},
         tables=d.summary().tables)
+    add_market_section(studio, analyze_market(market_demo(), "Démo synthétique"))
     path=studio.export(path)
     # Separate PNG previews to enable visual QA.
     preview=Path(path).parent/"preview"; preview.mkdir(exist_ok=True)

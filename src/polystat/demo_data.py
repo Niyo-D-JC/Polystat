@@ -29,3 +29,16 @@ def longitudinal_demo(n=80,random_state=DEFAULT_RANDOM_STATE):
         for t in (0,15,30,58,87,99,110):
             if g.random()>.12: rows.append((i,t,level+slope*t+g.normal(0,.15)))
     return base,pd.DataFrame(rows,columns=["id","day","value"])
+
+
+def market_demo(n=500, random_state=DEFAULT_RANDOM_STATE):
+    """Artificial daily OHLCV series, with no network or market data."""
+    g = rng(random_state)
+    days = pd.bdate_range("2023-01-02", periods=n, name="date")
+    close = 100*np.exp(np.cumsum(g.normal(.0003, .013, n)))
+    opening = np.r_[100, close[:-1]] * np.exp(g.normal(0, .003, n))
+    return pd.DataFrame({
+        "open":opening, "high":np.maximum(opening, close)*(1+g.uniform(0, .012, n)),
+        "low":np.minimum(opening, close)*(1-g.uniform(0, .012, n)), "close":close,
+        "volume":g.integers(100000, 900000, n),
+    }, index=days)

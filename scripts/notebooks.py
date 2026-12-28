@@ -99,3 +99,21 @@ print(model.predict(test,test_history).head())"""),
 # print(model.summary())
 # model.submit(root,'/kaggle/working/submission.csv')
 print('Activate only when the real dataset is attached in your own environment.')""")])
+create("13_marches.ipynb", "Marchés et prévisions",
+       "Cours artificiels. Orientations purement statistiques, sans conseil en investissement.", [
+("## 1. Bougies, volumes et indicateurs", """import polystat as ps
+from polystat.demo_data import market_demo
+data = market_demo()
+result = ps.analyze_market(data, "Démo synthétique")
+print(result.disclaimer)
+print(*result.observations, sep="\\n")
+display(ps.market_plot(data))"""),
+("## 2. Scénarios et incertitude sur trois horizons", """print(result.forecasts.to_string(index=False))
+display(ps.forecast_plot(result))"""),
+("## 3. Comparaison chronologique et formes des bougies", """print(result.backtest.round(4).to_string(index=False))
+print(result.patterns.to_string(index=False))"""),
+("## 4. Données externes facultatives", """# snapshot = ps.fetch_market("BTC/EUR", interval=15)
+# print(snapshot.analysis)
+# display(ps.market_plot(snapshot.chart))
+# ps.market_dashboard(snapshot, "instantane.html")
+# ps.serve_market("BTC/EUR")  # bloque le noyau jusqu’à interruption""")])

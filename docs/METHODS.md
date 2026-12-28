@@ -59,16 +59,15 @@ seulement un filtre préalable; il ne constitue pas de preuve de transportabilit
 Ne jamais utiliser les labels cibles pour régler l'adaptation.
 Le preset n'active pas automatiquement l'adaptation transductive.
 
-## Visualisation
-Les graphiques Matplotlib sont exportés avec thème uniforme. Le dashboard est
-une interface HTML hors ligne de consultation : filtres, tris, exports CSV
-et comparateur de métriques. Aucune intégration serveur ou authentification
-n'est incluse. Si un serveur Dash/Plotly est souhaité, ajouter une couche
-d'interface optionnelle autour des mêmes tables. Aucune comparaison objective
-avec ggplot2 n'est revendiquée.
+## Visualisation et marchés
 
-## Tests externes manquants
-XGBoost/CatBoost et SHAP : adaptateurs optionnels, non exécutés dans cet
-environnement. La vraie base Novartis n'était pas jointe. Le preset et les
-notebooks sont vérifiés sur fixtures synthétiques. Le dépôt v0.1.0 original
-est absent du workspace, la fusion complète reste à effectuer via le script.
+Les figures Plotly sont interactives dans les notebooks compatibles et les rapports autonomes.
+Matplotlib reste disponible dans `polystat.static`. Seul le suivi local demandé explicitement
+ouvre une connexion au fournisseur. Les calculs à partir d’un tableau sont hors ligne.
+Voir [la méthode de prévision et les contrôles chronologiques](MARCHES.md).
+
+## Portée de la validation
+
+Les tests utilisent des jeux synthétiques, y compris pour le préréglage Novartis.
+Les données réelles de compétition, les options XGBoost, CatBoost et SHAP
+et les sources historiques absentes du dépôt ne font pas partie de cette validation.

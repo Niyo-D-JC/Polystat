@@ -1,29 +1,40 @@
-test_duplicate_days (test_advanced.TestFeatures.test_duplicate_days) ... ok
-test_future_excluded (test_advanced.TestFeatures.test_future_excluded) ... ok
-test_history (test_advanced.TestFeatures.test_history) ... ok
-test_preprocess (test_advanced.TestFeatures.test_preprocess) ... ok
-test_recipe (test_advanced.TestFeatures.test_recipe) ... ok
-test_seed (test_advanced.TestFeatures.test_seed) ... ok
-test_asof_count (test_advanced.TestIntegration.test_asof_count) ... ok
-test_novartis_schema (test_advanced.TestIntegration.test_novartis_schema) ... ok
-test_partitions_and_persistence (test_advanced.TestIntegration.test_partitions_and_persistence) ... ok
-test_associations (test_advanced.TestStats.test_associations) ... ok
-test_bh (test_advanced.TestStats.test_bh) ... ok
-test_chimerge (test_advanced.TestStats.test_chimerge) ... ok
-test_inference (test_advanced.TestStats.test_inference) ... ok
-test_permutation (test_advanced.TestStats.test_permutation) ... ok
-test_scorecard (test_advanced.TestStats.test_scorecard) ... ok
-test_cox_inference (test_advanced.TestSurvival.test_cox_inference) ... ok
-test_cox_unit_weights (test_advanced.TestSurvival.test_cox_unit_weights) ... ok
-test_domain (test_advanced.TestSurvival.test_domain) ... ok
-test_models (test_advanced.TestSurvival.test_models) ... ok
-test_nested (test_advanced.TestSurvival.test_nested) ... ok
-test_sample_pairs (test_advanced.TestSurvival.test_sample_pairs) ... ok
-test_ties (test_advanced.TestSurvival.test_ties) ... ok
-test_weighted_cindex_reference (test_advanced.TestSurvival.test_weighted_cindex_reference) ... ok
-test_dashboard (test_advanced.TestVisual.test_dashboard) ... ok
+test_feed_failures (test_market.FeedTests.test_feed_failures) ... ok
+test_forex_without_exchange_timezone (test_market.FeedTests.test_forex_without_exchange_timezone) ... ok
+test_kraken_uses_closed_days_only (test_market.FeedTests.test_kraken_uses_closed_days_only) ... ok
+test_stream_replaces_open_candle (test_market.FeedTests.test_stream_replaces_open_candle) ... ok
+test_twelve_session_zone_and_auth (test_market.FeedTests.test_twelve_session_zone_and_auth) ... ok
+test_calendar_and_uncertainty (test_market.MarketAnalysisTests.test_calendar_and_uncertainty) ... ok
+test_flat_and_missing_volume (test_market.MarketAnalysisTests.test_flat_and_missing_volume) ... ok
+test_no_future_information (test_market.MarketAnalysisTests.test_no_future_information) ... ok
+test_offline (test_market.MarketAnalysisTests.test_offline) ... ok
+test_shapes_and_prior_levels (test_market.MarketAnalysisTests.test_shapes_and_prior_levels) ... ok
+test_validation (test_market.MarketAnalysisTests.test_validation) ... ok
+test_duplicate_days (test_polystat.TestFeatures.test_duplicate_days) ... ok
+test_future_excluded (test_polystat.TestFeatures.test_future_excluded) ... ok
+test_history (test_polystat.TestFeatures.test_history) ... ok
+test_preprocess (test_polystat.TestFeatures.test_preprocess) ... ok
+test_recipe (test_polystat.TestFeatures.test_recipe) ... ok
+test_seed (test_polystat.TestFeatures.test_seed) ... ok
+test_asof_count (test_polystat.TestIntegration.test_asof_count) ... ok
+test_novartis_schema (test_polystat.TestIntegration.test_novartis_schema) ... ok
+test_partitions_and_persistence (test_polystat.TestIntegration.test_partitions_and_persistence) ... ok
+test_associations (test_polystat.TestStats.test_associations) ... ok
+test_bh (test_polystat.TestStats.test_bh) ... ok
+test_chimerge (test_polystat.TestStats.test_chimerge) ... ok
+test_inference (test_polystat.TestStats.test_inference) ... ok
+test_permutation (test_polystat.TestStats.test_permutation) ... ok
+test_scorecard (test_polystat.TestStats.test_scorecard) ... ok
+test_cox_inference (test_polystat.TestSurvival.test_cox_inference) ... ok
+test_cox_unit_weights (test_polystat.TestSurvival.test_cox_unit_weights) ... ok
+test_domain (test_polystat.TestSurvival.test_domain) ... ok
+test_models (test_polystat.TestSurvival.test_models) ... ok
+test_nested (test_polystat.TestSurvival.test_nested) ... ok
+test_sample_pairs (test_polystat.TestSurvival.test_sample_pairs) ... ok
+test_ties (test_polystat.TestSurvival.test_ties) ... ok
+test_weighted_cindex_reference (test_polystat.TestSurvival.test_weighted_cindex_reference) ... ok
+test_dashboard (test_polystat.TestVisual.test_dashboard) ... ok
 
 ----------------------------------------------------------------------
-Ran 24 tests in 9.868s
+Ran 35 tests in 11.518s
 
 OK
