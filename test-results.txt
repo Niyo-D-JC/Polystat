@@ -1,0 +1,29 @@
+test_duplicate_days (test_advanced.TestFeatures.test_duplicate_days) ... ok
+test_future_excluded (test_advanced.TestFeatures.test_future_excluded) ... ok
+test_history (test_advanced.TestFeatures.test_history) ... ok
+test_preprocess (test_advanced.TestFeatures.test_preprocess) ... ok
+test_recipe (test_advanced.TestFeatures.test_recipe) ... ok
+test_seed (test_advanced.TestFeatures.test_seed) ... ok
+test_asof_count (test_advanced.TestIntegration.test_asof_count) ... ok
+test_novartis_schema (test_advanced.TestIntegration.test_novartis_schema) ... ok
+test_partitions_and_persistence (test_advanced.TestIntegration.test_partitions_and_persistence) ... ok
+test_associations (test_advanced.TestStats.test_associations) ... ok
+test_bh (test_advanced.TestStats.test_bh) ... ok
+test_chimerge (test_advanced.TestStats.test_chimerge) ... ok
+test_inference (test_advanced.TestStats.test_inference) ... ok
+test_permutation (test_advanced.TestStats.test_permutation) ... ok
+test_scorecard (test_advanced.TestStats.test_scorecard) ... ok
+test_cox_inference (test_advanced.TestSurvival.test_cox_inference) ... ok
+test_cox_unit_weights (test_advanced.TestSurvival.test_cox_unit_weights) ... ok
+test_domain (test_advanced.TestSurvival.test_domain) ... ok
+test_models (test_advanced.TestSurvival.test_models) ... ok
+test_nested (test_advanced.TestSurvival.test_nested) ... ok
+test_sample_pairs (test_advanced.TestSurvival.test_sample_pairs) ... ok
+test_ties (test_advanced.TestSurvival.test_ties) ... ok
+test_weighted_cindex_reference (test_advanced.TestSurvival.test_weighted_cindex_reference) ... ok
+test_dashboard (test_advanced.TestVisual.test_dashboard) ... ok
+
+----------------------------------------------------------------------
+Ran 24 tests in 9.868s
+
+OK

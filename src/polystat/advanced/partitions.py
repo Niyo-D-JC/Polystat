@@ -1,0 +1,39 @@
+"""Standalone partition contract compatible with Polystat v0.1 DataSplit.xy."""
+from dataclasses import dataclass
+import pandas as pd
+
+@dataclass
+class DataPartitions:
+    train:pd.DataFrame
+    test:pd.DataFrame|None=None
+    oot:pd.DataFrame|None=None
+    target:str|tuple="target"
+    id_cols:tuple=()
+    time_col:str|None=None
+    exclude:tuple=()
+    def __post_init__(self):
+        self.target=(self.target,) if isinstance(self.target,str) else tuple(self.target)
+        if not self.target or not set(self.target).issubset(self.train): raise ValueError("Train targets required.")
+        blocked=set(self.target)|set(self.id_cols)|set(self.exclude)|({self.time_col} if self.time_col else set())
+        self.features=[c for c in self.train if c not in blocked]
+        if not self.features: raise ValueError("No predictors.")
+        for role in ("train","test","oot"):
+            f=getattr(self,role)
+            if f is None: continue
+            if f.empty or not f.columns.is_unique or not set(self.features).issubset(f) or not set(self.id_cols).issubset(f): raise ValueError(f"{role}: invalid schema.")
+            labels=set(self.target)&set(f)
+            if labels and (labels!=set(self.target) or f[list(self.target)].isna().any().any()): raise ValueError(f"{role}: partial or missing targets.")
+            if self.time_col and (self.time_col not in f or f[self.time_col].isna().any()): raise ValueError(f"{role}: missing dates.")
+            setattr(self,role,f.copy())
+        if self.time_col and self.oot is not None:
+            last=max(f[self.time_col].max() for f in (self.train,self.test) if f is not None)
+            if self.oot[self.time_col].min()<=last: raise ValueError("OOT must strictly follow train and test.")
+    def xy(self,role="train"):
+        if role not in ("train","test","oot"): raise ValueError("Unknown partition.")
+        f=getattr(self,role)
+        if f is None: raise ValueError(f"{role} unavailable.")
+        y=f[self.target[0]].copy() if len(self.target)==1 and self.target[0] in f else (f[list(self.target)].copy() if set(self.target).issubset(f) else None)
+        return f[self.features].copy(),y
+    @classmethod
+    def from_csv(cls,train,test=None,oot=None,**kwargs):
+        return cls(pd.read_csv(train),pd.read_csv(test) if test is not None else None,pd.read_csv(oot) if oot is not None else None,**kwargs)

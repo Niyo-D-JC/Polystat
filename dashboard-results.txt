@@ -1,0 +1,4 @@
+PASS: generated self-contained Model Studio HTML; embedded charts and tables.
+PASS: parsed JSON payload; Node.js JavaScript syntax check.
+PASS: representative static figures inspected visually (risk-grade, ROC/PR, survival robustness).
+LIMITATION: Chromium executable unavailable in the restricted environment; live browser interaction/desktop-mobile visual QA was not possible.
