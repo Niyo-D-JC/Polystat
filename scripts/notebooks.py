@@ -181,3 +181,116 @@ display(ps.backtest_plot(result))"""),
 ("## 4. Comparer à une règle de gestion", """equal = ps.backtest_portfolio(prices, benchmark, method="equal", lookback=52, cost_bps=5)
 print(pd.DataFrame({"Réplication":result.summary, "Équipondéré":equal.summary}))
 print(result.disclaimer)""")])
+
+create("16_credit_risk.ipynb", "Risque de crédit à 12 mois",
+       "Cohortes synthétiques. Les modèles et les marges illustrent une analyse statistique. Aucune validation réglementaire.", [
+("## 1. Estimer les paramètres sur des périodes distinctes", """import pandas as pd
+import polystat as ps
+data = ps.credit_risk_demo()
+train = data[data.year < 2022]
+cal = data[data.year == 2022]
+test = data[data.year == 2023]
+features = {"pd": ["segment", "usage", "overdue"],
+            "lgd": ["coverage", "overdue"], "ccf": ["usage", "overdue"]}
+model = ps.CreditRiskModel(
+    features, default_col="default", lgd_col="lgd", ead_col="ead",
+    drawn_col="drawn", limit_col="limit",
+    lgd_model=ps.LGDModel("fractional"), ccf_model=ps.CCFModel("fractional"),
+).fit(train).calibrate_pd(cal)
+pred = model.predict(test)
+errors = model.evaluate(test)
+print(model.counts_)
+print(errors.round(4).to_string())
+print(pred.head())"""),
+("## 2. Contrôler la calibration et la perte attendue", """grades = pd.cut(pred.pd, [0, .04, .07, .12, .20, 1], include_lowest=True,
+                labels=["A", "B", "C", "D", "E"])
+display(ps.pd_calibration_plot(grades, test.default, pred.pd))
+display(ps.credit_loss_plot(pred.pd, pred.lgd, pred.ead))"""),
+("## 3. Calculer une LGD à partir des recouvrements actualisés", """dossiers = pd.DataFrame({"ref": [1], "jour": ["2021-01-01"], "encours": [1000.]})
+flux = pd.DataFrame({"ref": [1, 1], "date": ["2021-01-01", "2022-01-01"],
+                     "recu": [100., 550.], "frais": [10., 0.]})
+print(ps.workout_lgd(dossiers, flux, id_col="ref", default_date_col="jour",
+                     ead_col="encours", date_col="date", recovery_col="recu",
+                     cost_col="frais", discount_rate=.10))
+defo = cal[cal.default.eq(1)]
+ccf = ps.realized_ccf(defo.drawn, defo.limit, defo.ead)
+print(ccf.describe())"""),
+("## 4. Décomposer les marges. A et B sont des hypothèses fictives.", """margins = ps.margin_of_conservatism(
+    cal.default, parameter="pd", segments=cal.segment,
+    category_a=.001, category_b=.002, confidence=.95,
+)
+assert margins.status.eq("ok").all()
+adjusted = model.predict(test, margins={"pd": test.segment.map(margins.moc_total)})
+print(margins.to_string())
+print("Perte de base et scénario avec marge de PD", pred.el.sum(), adjusted.el.sum())
+display(ps.moc_plot(margins))
+for name, values in [("lgd", defo.lgd), ("ccf", ccf), ("ead", defo.ead)]:
+    print(ps.margin_of_conservatism(values, parameter=name).to_string())"""),
+("## 5. Comparer à une estimation directe de l’exposition", """direct = ps.EADModel("ridge")
+cols = ["drawn", "limit", "usage", "overdue"]
+observed = train[train.default.eq(1)]
+holdout = test[test.default.eq(1)]
+direct.fit(observed[cols], observed.ead)
+print(direct.evaluate(holdout[cols], holdout.ead))
+print(errors.loc["ead", ["bias", "mae", "rmse"]])""")])
+
+create("17_credit_lifetime.ipynb", "Crédit · du cycle aux pertes à maturité et aux RWA",
+       "Données simulées. Les seuils, les périodes dégradées et les pondérations sont des hypothèses d’étude. Les montants comptables et prudentiels sont suivis séparément.", [
+("## 1. Décider du stage et conserver le motif", """import numpy as np
+import pandas as pd
+import polystat as ps
+sys.path.insert(0, str(ROOT / 'examples'))
+from credit_lifetime import loans_and_macro, baseline_paths, workout_inputs, migration_example
+loans, history, macro = loans_and_macro()
+decision = ps.ifrs9_stage(loans.dpd, impaired=loans.impaired,
+                          initial_pd=loans.initial_risk, current_pd=loans.current_risk,
+                          relative_threshold=2.)
+loans = loans.join(decision)
+print(loans[["id", "dpd", "initial_risk", "current_risk", "stage", "reason"]])"""),
+("## 2. Caler les PD de long terme et comparer deux lectures du cycle", """active = loans.in_default.eq(0)
+loans["ttc"] = 1.
+loans.loc[active, "ttc"] = ps.calibrate_ttc(loans.loc[active, "annual_score"], .028)
+ttc = loans.loc[active, "ttc"]
+pit = ps.ttc_to_pit(ttc, factor=-1., correlation=.12)
+np.testing.assert_allclose(ps.pit_to_ttc(pit, -1., .12), ttc)
+print(pd.DataFrame({"TTC": ttc, "PIT dégradée": pit}))
+# Pour les projections ci-dessous, le modèle macro remplace le facteur gaussien.
+cycle = ps.MacroPDModel(["unemployment", "growth"]).fit(
+    history, defaults_col="defaults", count_col="accounts")
+print(cycle.coef_)"""),
+("## 3. Projeter les pertes mensuelles et réconcilier la pondération", """paths = ps.scenario_paths(
+    baseline_paths(loans), macro, macro_model=cycle,
+    reference={"unemployment": 7.3, "growth": 1.5},
+    lgd_shift_col="severity_shift", ead_multiplier_col="draw_x",
+    recovery_multiplier_col="recovery_x")
+weights = {"Favorable": .2, "Central": .5, "Dégradé": .3}
+result = ps.ifrs9_ecl(loans, paths, weights)
+print(result.contracts.round(2))
+print(result.by_stage().round(2))
+print(result.scenarios.groupby("scenario")[["loss", "weighted_loss"]].sum().round(2))
+assert np.isclose(result.total, result.contracts.before_floor.clip(lower=0).sum())
+display(ps.ecl_plot(result))"""),
+("## 4. Projeter les recouvrements ouverts à la date d’arrêté", """cases, flows = workout_inputs()
+recovery = ps.project_workouts(
+    cases, flows, id_col="case", default_date_col="start", closed_date_col="end",
+    ead_col="balance", date_col="date", recovery_col="received", cost_col="cost",
+    discount_rate=.05, as_of="2023-12-31", horizon_days=1095)
+recovery = recovery.join(cases.set_index("case")[["year"]])
+print(recovery.groupby("status").size())
+print(recovery.groupby("year")[["observed_lgd", "projected_lgd"]].mean())
+adverse = ps.downturn_lgd(recovery, period_col="year", lgd_col="projected_lgd",
+                          downturn_periods={"2019–2020": [2019, 2020]}, min_defaults=20)
+print(adverse.to_string())"""),
+("## 5. Passer des migrations annuelles aux PD cumulées", """matrix = migration_example()
+print(matrix)
+print(ps.transition_pd(matrix, 5, default_state="D"))
+display(ps.transition_plot(matrix))"""),
+("## 6. Comparer les RWA et simuler le plancher agrégé", """portfolio = loans.set_index("id")
+irb = ps.irb_rwa(portfolio.ttc, portfolio.lgd_base + adverse.uplift.iloc[0],
+                 portfolio.gross, asset_class=portfolio.asset,
+                 maturity=np.maximum(1., portfolio.months / 12),
+                 defaulted=portfolio.in_default, elbe=portfolio.elbe)
+sa = ps.standardized_rwa(portfolio.gross, portfolio.sa_weight)
+print(irb[["asset_class", "defaulted", "risk_weight", "rwa", "capital"]])
+print(ps.capital_summary(irb.rwa, sa.rwa, floor_ratio=.725))
+display(ps.rwa_plot(irb, sa))""")])

@@ -86,6 +86,43 @@ with sync_playwright() as p:
     assert not errors,errors
     assert not requests,requests
     print("Pricing selector, asset management, offline mobile layout: PASS")
+    page.set_viewport_size({"width":1366,"height":920})
+    page.goto((ROOT/"reports/Polystat_Credit.html").as_uri())
+    page.wait_for_selector("#p0g0 .main-svg")
+    assert page.evaluate("document.getElementById('p0g0').data[0].error_y.symmetric === false")
+    assert page.locator("#p0t0 tbody tr").count() == 5
+    page.get_by_role("button", name="Exposition et pertes").click()
+    page.wait_for_selector("#p1g0 .main-svg")
+    assert page.evaluate("document.getElementById('p1g0').data[0].type") == "heatmap"
+    page.locator("#p1chartselect").select_option("Perte avec marge PD")
+    assert page.locator("#p1chartbars .barrow").count() == 3
+    page.screenshot(path=str(ROOT/"reports/preview/credit_risk.png"))
+    page.get_by_role("button", name="Conservatisme").click()
+    page.wait_for_selector("#p2g0 .main-svg")
+    assert page.evaluate("document.getElementById('p2g0').data.length") == 3
+    page.get_by_role("button", name="IFRS 9", exact=True).click()
+    page.wait_for_selector("#p3g1 .main-svg")
+    assert page.evaluate("document.getElementById('p3g0').data.length") == 3
+    assert page.locator("#p3t0 tbody tr").count() == 6
+    assert page.locator("#p3t1 tbody tr").count() == 18
+    page.screenshot(path=str(ROOT/"reports/preview/ifrs9.png"))
+    page.get_by_role("button", name="Recouvrements", exact=True).click()
+    page.wait_for_selector("#p4g0 .main-svg")
+    assert page.locator("#p4t0 tbody tr").count() == 1
+    page.get_by_role("button", name="Migrations et RWA").click()
+    page.wait_for_selector("#p5g1 .main-svg")
+    assert page.evaluate("document.getElementById('p5g0').data[0].type") == "heatmap"
+    assert page.locator("#p5t1 tbody tr").count() == 6
+    page.set_viewport_size({"width":390,"height":844})
+    page.wait_for_function("document.querySelector('#p5g0 .main-svg').getBoundingClientRect().width <= 390")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    page.get_by_role("button", name="Conservatisme").click()
+    page.wait_for_function("document.querySelector('#p2g0 .main-svg').getBoundingClientRect().width <= 390")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    assert not errors,errors
+    assert not requests,requests
+    print("Credit risk, calibration, loss scenarios, MoC and offline mobile layout: PASS")
+    print("IFRS 9 scenarios, recoveries, migrations and capital: PASS")
     data = market_demo()
     snapshot = MarketSnapshot(analyze_market(data[:-1], "Démo"), market_indicators(data),
                               "fixture", 1440, pd.Timestamp.now(tz="UTC"), "Données simulées")

@@ -1,0 +1,171 @@
+"""Link PD, default-conditional severity and exposure at a common horizon."""
+from collections.abc import Mapping
+
+import numpy as np
+import pandas as pd
+from sklearn.base import BaseEstimator, clone
+from sklearn.utils.validation import check_is_fitted
+
+from ..common import finite
+from ..scorecard import binary_metrics
+from .exposure import ead_from_ccf, expected_loss, realized_ccf
+from .models import PDModel, LGDModel, CCFModel, EADModel, credit_metrics, _check_data
+
+
+class CreditRiskModel(BaseEstimator):
+    """Fit explicitly selected features, with rates and amounts in separate units.
+
+    features may be a shared list or a mapping per component (pd, lgd, ccf or ead).
+    Supply realized EAD on defaults. LGD may be missing on open workouts only when
+    a closed_col flag explicitly distinguishes those cases. A direct EAD estimator
+    replaces the CCF branch when ead_model is supplied.
+    """
+    def __init__(self, features, *, default_col, lgd_col, ead_col, drawn_col=None,
+                 limit_col=None, closed_col=None, pd_model=None, lgd_model=None,
+                 ccf_model=None, ead_model=None, min_undrawn=0.):
+        self.features = features
+        self.default_col = default_col
+        self.lgd_col = lgd_col
+        self.ead_col = ead_col
+        self.drawn_col = drawn_col
+        self.limit_col = limit_col
+        self.closed_col = closed_col
+        self.pd_model = pd_model
+        self.lgd_model = lgd_model
+        self.ccf_model = ccf_model
+        self.ead_model = ead_model
+        self.min_undrawn = min_undrawn
+
+    def _schema(self, data):
+        if self.ead_model is not None and self.ccf_model is not None:
+            raise ValueError("Choose either direct EAD or conversion by CCF.")
+        exposure = "ccf" if self.ead_model is None else "ead"
+        roles = [self.default_col, self.lgd_col, self.ead_col]
+        if self.closed_col is not None:
+            roles.append(self.closed_col)
+        targets = set(roles)
+        if exposure == "ccf":
+            roles += [self.drawn_col, self.limit_col]
+        if None in roles or len(set(roles)) != len(roles):
+            raise ValueError("Provide distinct outcome columns and, for CCF, drawn and limit columns.")
+        _check_data(data, columns=roles)
+        groups = ("pd", "lgd", exposure)
+        spec = self.features
+        if not isinstance(spec, Mapping):
+            spec = dict.fromkeys(groups, spec)
+        if set(spec) != set(groups):
+            raise ValueError(f"Provide features for {groups}.")
+        fields = {}
+        for name, cols in spec.items():
+            cols = [cols] if isinstance(cols, str) else list(cols)
+            if not cols or len(set(cols)) != len(cols) or targets.intersection(cols):
+                raise ValueError("Use distinct pre-outcome predictors only.")
+            _check_data(data, columns=cols)
+            fields[name] = cols
+        return fields
+
+    def _outcomes(self, data):
+        labels = finite(data[self.default_col], 1)
+        if not np.isin(labels, [0, 1]).all():
+            raise ValueError("All rows must have a mature binary default label.")
+        defaults = labels == 1
+        resolved = defaults.copy()
+        if self.closed_col is not None:
+            closed = finite(data.loc[defaults, self.closed_col], 1)
+            if not np.isin(closed, [0, 1]).all():
+                raise ValueError("Require a binary closed flag on defaults.")
+            resolved[defaults] = closed.astype(bool)
+        ead = finite(data.loc[defaults, self.ead_col], 1)
+        if (ead < 0).any():
+            raise ValueError("Invalid observed EAD.")
+        lgd = finite(data.loc[resolved, self.lgd_col], 1)
+        return labels, defaults, resolved, lgd, ead
+
+    def _conversion(self, data, defaults, ead):
+        return realized_ccf(data.loc[defaults, self.drawn_col].to_numpy(),
+                            data.loc[defaults, self.limit_col].to_numpy(), ead,
+                            min_undrawn=self.min_undrawn)
+
+    def fit(self, data):
+        fields = self._schema(data)
+        labels, defaults, resolved, lgd, ead = self._outcomes(data)
+        if not resolved.any() or defaults.all():
+            raise ValueError("Need non-defaults and completed default workouts.")
+        exposure = "ccf" if "ccf" in fields else "ead"
+        target = ead
+        usable = defaults.copy()
+        if exposure == "ccf":
+            ratios = self._conversion(data, defaults, ead)
+            usable[defaults] = np.isfinite(ratios)
+            target = ratios[np.isfinite(ratios)]
+            if not usable.any():
+                raise ValueError("No usable CCF observations. Consider a direct EADModel.")
+        specs = {"pd": (self.pd_model, PDModel(), np.ones(len(data), bool), labels),
+                 "lgd": (self.lgd_model, LGDModel(), resolved, lgd),
+                 exposure: (self.ccf_model, CCFModel(), usable, target) if exposure == "ccf"
+                 else (self.ead_model, EADModel(), usable, target)}
+        fitted = {}
+        for name, (given, default, mask, outcome) in specs.items():
+            model = default if given is None else clone(given)
+            fitted[name] = model.fit(data.loc[mask, fields[name]], outcome)
+        self.models_ = fitted
+        self.features_ = fields
+        self.counts_ = {"pd": len(data), "defaults": int(defaults.sum()),
+                        "lgd": int(resolved.sum()), exposure: int(usable.sum())}
+        return self
+
+    def calibrate_pd(self, data, method="intercept"):
+        """Recalibrate only PD on a separate mature cohort."""
+        check_is_fitted(self, "models_")
+        self.models_["pd"].calibrate(data[self.features_["pd"]], data[self.default_col], method)
+        return self
+
+    def predict(self, data, *, margins=None):
+        """Apply optional nonnegative additive shifts before recomputing EAD and EL."""
+        check_is_fitted(self, "models_")
+        margins = {} if margins is None else margins
+        if set(margins).difference(self.models_):
+            raise ValueError("Margin keys must match fitted components.")
+        out = pd.DataFrame(index=data.index)
+        for key, model in self.models_.items():
+            cols = self.features_[key]
+            _check_data(data, columns=cols)
+            delta = margins.get(key, 0.)
+            if isinstance(delta, pd.Series) and not delta.index.equals(data.index):
+                raise ValueError("Margin index must match the scoring rows.")
+            delta = np.asarray(delta, float)
+            if (delta.shape not in ((), (len(data),)) or not np.isfinite(delta).all()
+                    or (delta < 0).any()):
+                raise ValueError("Margins must be nonnegative scalars or aligned vectors.")
+            out[key] = model.predict(data[cols]) + delta
+        out["pd"] = out["pd"].clip(upper=1.)
+        if "ccf" in out:
+            _check_data(data, columns=[self.drawn_col, self.limit_col])
+            drawn = pd.to_numeric(data[self.drawn_col], errors="raise")
+            limit = pd.to_numeric(data[self.limit_col], errors="raise")
+            out["ead"] = ead_from_ccf(drawn, limit, out["ccf"])
+            out.loc[limit <= drawn, "ccf"] = np.nan
+        out["el"] = expected_loss(out["pd"], out["lgd"], out["ead"])
+        return out
+
+    def evaluate(self, data):
+        """Component errors and realized loss on a held-out cohort. Never impute open LGDs."""
+        p = self.predict(data)
+        labels, defaults, resolved, lgd, ead = self._outcomes(data)
+        rows = {"pd": credit_metrics(labels, p["pd"])}
+        if np.unique(labels).size == 2:
+            rows["pd"].update(binary_metrics(labels, p["pd"]))
+        if defaults.any():
+            rows["ead"] = credit_metrics(ead, p.loc[defaults, "ead"])
+            if "ccf" in p:
+                ratios = self._conversion(data, defaults, ead)
+                valid = np.isfinite(ratios)
+                if valid.any():
+                    rows["ccf"] = credit_metrics(ratios[valid], p.loc[defaults, "ccf"].to_numpy()[valid])
+        if resolved.any():
+            rows["lgd"] = credit_metrics(lgd, p.loc[resolved, "lgd"])
+        if np.array_equal(defaults, resolved):
+            losses = np.zeros(len(data))
+            losses[defaults] = ead * lgd
+            rows["el"] = credit_metrics(losses, p["el"])
+        return pd.DataFrame.from_dict(rows, orient="index")

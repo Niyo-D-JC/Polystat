@@ -21,7 +21,17 @@ __version__="0.4.0"
 
 from .partitions import DataPartitions
 from .landmark import LandmarkFeatures
-from .demo_data import credit_demo, survival_demo, longitudinal_demo, market_demo, option_demo, portfolio_demo
+from .demo_data import credit_demo, credit_risk_demo, survival_demo, longitudinal_demo, market_demo, option_demo, portfolio_demo
+from .credit import (
+    PDModel, LGDModel, CCFModel, EADModel, CreditRiskModel, credit_metrics,
+    default_target, default_rates, realized_ccf, ead_from_ccf, realized_lgd,
+    workout_lgd, expected_loss, margin_of_conservatism, pd_calibration_plot,
+    moc_plot, credit_loss_plot,
+    ifrs9_stage, ifrs9_ecl, ECLResult, amortizing_ead,
+    calibrate_ttc, ttc_to_pit, pit_to_ttc, MacroPDModel, rating_pairs, transition_matrix, transition_pd,
+    ecl_plot, transition_plot, rwa_plot,
+    project_workouts, downturn_lgd, irb_rwa, standardized_rwa, capital_summary, scenario_paths,
+)
 from .visuals import (
     missingness, importance_plot, coefficient_plot, roc_pr_plot, bin_plot,
     stability_plot, survival_bootstrap_plot, stress_heatmap, ale_plot, km_by_risk,

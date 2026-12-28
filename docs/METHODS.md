@@ -7,6 +7,13 @@ date de disponibilité pour chaque variable, et exclure variables protégées,
 futures ou proxies inappropriés. La librairie ne détermine pas automatiquement
 l'admissibilité d'une variable métier.
 
+## Risque de crédit
+
+Le [guide Crédit](CREDIT.md) détaille les cohortes de défaut, le choix des modèles,
+l’actualisation des recouvrements et l’estimation des marges de conservatisme.
+Le [guide à maturité](CREDIT_LIFETIME.md) distingue les pertes comptables pondérées
+par scénario des paramètres de capital et expose les limites des simulations.
+
 ## ChiMerge
 Pré-bins de quantiles disjoints, table 2 lignes par paires de bins adjacents,
 colonnes de classes. La plus forte p-value indique le plus faible désaccord

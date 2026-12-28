@@ -1,0 +1,205 @@
+"""General impairment approach on a monthly grid, for assets other than POCI."""
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from .exposure import _inputs
+
+
+def _check_columns(frame, fields):
+    if (not isinstance(frame, pd.DataFrame) or frame.empty or not frame.columns.is_unique
+            or len(set(fields)) != len(fields) or not set(fields).issubset(frame)):
+        raise ValueError(f"Expected a populated table with distinct columns {fields}.")
+
+
+def ifrs9_stage(days_past_due, *, impaired=False, defaulted=False, qualitative_sicr=False,
+                initial_pd=None, current_pd=None, relative_threshold=None, absolute_threshold=None,
+                rebut_30=False, rebut_90=False):
+    """Explain a configurable staging policy. Compare PDs on like-for-like remaining lives.
+
+    Above 30 days suggests SICR. At 90 days the default backstop applies. A rebuttal
+    only disables its own backstop. Explicit credit impairment always takes priority.
+    """
+    use_pd = initial_pd is not None or current_pd is not None
+    if use_pd and (initial_pd is None or current_pd is None):
+        raise ValueError("Both comparable PDs are required.")
+    if use_pd != (relative_threshold is not None or absolute_threshold is not None):
+        raise ValueError("Provide both PDs and at least one explicit SICR threshold together.")
+    inputs = [days_past_due, impaired, defaulted, qualitative_sicr, rebut_30, rebut_90]
+    index, arrays = _inputs(*inputs, *([initial_pd, current_pd] if use_pd else []))
+    dpd, impaired, defaulted, qualitative, r30, r90 = map(np.atleast_1d, arrays[:6])
+    if (dpd < 0).any() or (dpd % 1).any() or not np.isin(arrays[1:6], [0, 1]).all():
+        raise ValueError("Nonnegative integer arrears and binary flags required.")
+    increased = np.zeros(len(dpd), bool)
+    if use_pd:
+        start, now = arrays[-2:]
+        if ((start < 0) | (now < 0) | (start > 1) | (now > 1)).any():
+            raise ValueError("Expected probabilities between 0 and 1.")
+        if relative_threshold is not None:
+            if not np.isfinite(relative_threshold) or relative_threshold <= 1:
+                raise ValueError("Relative threshold must exceed 1.")
+            increased |= (now > start) & (now >= start * relative_threshold)
+        if absolute_threshold is not None:
+            if not 0 < absolute_threshold <= 1:
+                raise ValueError("Absolute threshold must be in (0, 1].")
+            increased |= now >= start + absolute_threshold
+    arrears = (dpd > 30) & (r30 == 0)
+    late_default = (dpd >= 90) & (r90 == 0)
+    triggers = [impaired == 1, defaulted == 1, late_default, qualitative == 1, arrears, increased]
+    reason = np.select(triggers, ["impaired", "default", "90_days", "qualitative", "over_30_days",
+                                  "pd_increase"], default="performing")
+    stage = np.select(triggers, [3, 3, 3, 2, 2, 2], default=1)
+    return pd.DataFrame({"stage": stage, "reason": reason, "pd_trigger": increased,
+                         "arrears_trigger": arrears, "default_backstop": late_default}, index=index)
+
+
+def amortizing_ead(principal, months, annual_rate, *, balloon=0., prepayment_rate=0.):
+    """Opening balances for a level-payment loan, before each monthly instalment.
+
+    The annual effective prepayment rate represents independent full redemptions.
+    Its survival factor affects exposure only, never the default probability.
+    """
+    if (not isinstance(months, (int, np.integer)) or months <= 0
+            or not np.isfinite([principal, annual_rate, balloon, prepayment_rate]).all()
+            or not 0 <= balloon <= principal or annual_rate <= -1 or not 0 <= prepayment_rate <= 1):
+        raise ValueError("Invalid amortization terms.")
+    rate = np.log1p(annual_rate) / 12
+    t = np.arange(months)
+    share = (1 - t/months if rate == 0 else
+             np.expm1(-rate * (months-t)) / np.expm1(-rate * months))
+    balance = balloon + (principal - balloon) * share
+    return balance * (1 - prepayment_rate) ** (t/12)
+
+
+def _monthly_risk(probabilities, kind, groups):
+    if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
+        raise ValueError("Invalid PD curve.")
+    if kind == "cumulative":
+        prior = probabilities.groupby(groups, sort=False).shift(fill_value=0.)
+        marginal = probabilities - prior
+        if (marginal < 0).any():
+            raise ValueError("Cumulative PD must be nondecreasing.")
+        return marginal, 1. - probabilities
+    if kind == "annual":
+        # Convert annual conditional probabilities under constant force within each month.
+        with np.errstate(divide="ignore"):
+            hazard = -np.expm1(np.log1p(-probabilities) / 12)
+    elif kind == "monthly":
+        hazard = probabilities
+    else:
+        raise ValueError("pd_kind must be annual, monthly or cumulative.")
+    survival = (1 - hazard).groupby(groups, sort=False).cumprod()
+    return hazard * survival.groupby(groups, sort=False).shift(fill_value=1.), survival
+
+
+@dataclass
+class ECLResult:
+    contracts: pd.DataFrame
+    scenarios: pd.DataFrame
+    schedule: pd.DataFrame
+
+    @property
+    def total(self):
+        return float(self.contracts.ecl.sum())
+
+    def by_stage(self):
+        return self.contracts.groupby("stage").agg(
+            contracts=("ecl", "size"), lifetime_ecl=("lifetime_ecl", "sum"), ecl=("ecl", "sum"))
+
+
+def ifrs9_ecl(contracts, paths, weights, *, id_col="id", stage_col="stage", months_col="months",
+              eir_col="eir", path_id_col=None, scenario_col="scenario", month_col="month",
+              pd_col="pd", pd_kind="annual", lgd_col="lgd", ead_col="ead",
+              gross_col="gross", cashflow_col="cashflow"):
+    """Monthly scenario-weighted ECL and detailed reconciliation to the reporting date.
+
+    Supply a complete path per contract and scenario, months 1 through months_col.
+    For stages 1 and 2, LGD is valued at the time of default. For stage 3 supply
+    gross carrying amount and monthly expected net receipts through final recovery.
+    """
+    key = id_col if path_id_col is None else path_id_col
+    common = [id_col, stage_col, months_col, eir_col]
+    _check_columns(contracts, common)
+    _check_columns(paths, [key, scenario_col, month_col])
+    ids = pd.Index(contracts[id_col])
+    if ids.hasnans or not ids.is_unique:
+        raise ValueError("One row per unique facility ID required.")
+    w = pd.Series(weights, dtype=float)
+    if (w.empty or w.index.hasnans or not w.index.is_unique or not np.isfinite(w).all()
+            or (w < 0).any() or not np.isclose(w.sum(), 1., rtol=0., atol=1e-10)):
+        raise ValueError("Scenario probabilities must be nonnegative and sum to one.")
+    stage, periods, eir = (contracts[c].to_numpy(float) for c in common[1:])
+    if (not np.isin(stage, [1, 2, 3]).all() or not np.isfinite(periods).all()
+            or (periods < 1).any() or (periods % 1).any()
+            or not np.isfinite(eir).all() or (eir <= -1).any()):
+        raise ValueError("Invalid stage, remaining months or effective interest rate.")
+    impaired = stage == 3
+    path_fields = [key, scenario_col, month_col]
+    if (~impaired).any():
+        path_fields += [pd_col, lgd_col, ead_col]
+    if impaired.any():
+        path_fields.append(cashflow_col)
+        _check_columns(contracts, [*common, gross_col])
+    _check_columns(paths, path_fields)
+
+    # Integer pair codes avoid collisions with any user column or index names.
+    i, j = ids.get_indexer(paths[key]), w.index.get_indexer(paths[scenario_col])
+    months = paths[month_col].to_numpy(float)
+    if ((i < 0).any() or (j < 0).any() or not np.isfinite(months).all()
+            or (months % 1).any() or (months < 1).any() or (months > periods[i]).any()):
+        raise ValueError("Unknown ID, scenario or invalid forecast month.")
+    pair = i * len(w) + j
+    n_pairs = len(ids) * len(w)
+    order = np.lexsort((months, pair))
+    if (not np.array_equal(np.bincount(pair, minlength=n_pairs), np.repeat(periods, len(w)))
+            or ((np.diff(pair[order]) == 0) & (np.diff(months[order]) == 0)).any()):
+        raise ValueError("Require one row per facility, scenario and month through maturity.")
+    i, j, months = i[order], j[order], months[order].astype(int)
+    groups = pd.Series(pair[order])
+    path = paths.iloc[order].reset_index(drop=True)
+    alive = ~impaired[i]
+    discount = (1 + eir[i]) ** (-months/12)
+    detail = pd.DataFrame({"id": ids.take(i), "scenario": w.index.take(j), "month": months,
+                           "stage": stage[i].astype(int), "discount": discount,
+                           "marginal_pd": np.nan, "survival": np.nan,
+                           "pv_loss": 0., "pv_receipt": 0.})
+    if alive.any():
+        p = path.loc[alive, pd_col].astype(float)
+        marginal, survival = _monthly_risk(p, pd_kind, groups[alive])
+        lgd = path.loc[alive, lgd_col].to_numpy(float)
+        ead = path.loc[alive, ead_col].to_numpy(float)
+        if not np.isfinite([lgd, ead]).all() or (lgd < 0).any() or (ead < 0).any():
+            raise ValueError("Nonnegative finite LGD and EAD required.")
+        detail.loc[alive, "marginal_pd"] = marginal
+        detail.loc[alive, "survival"] = survival
+        detail.loc[alive, "pv_loss"] = discount[alive] * marginal * lgd * ead
+    gross = np.zeros(len(ids))
+    if impaired.any():
+        gross[impaired] = contracts.loc[impaired, gross_col].to_numpy(float)
+        receipts = path.loc[~alive, cashflow_col].to_numpy(float)
+        if not np.isfinite(receipts).all() or not np.isfinite(gross).all() or (gross < 0).any():
+            raise ValueError("Stage 3 needs gross balances and finite expected net cash flows.")
+        detail.loc[~alive, "pv_receipt"] = discount[~alive] * receipts
+    first_year = detail.pv_loss.where(months <= 12, 0.).groupby(groups).sum().to_numpy()
+    pv = (detail.pv_loss - detail.pv_receipt).groupby(groups).sum().to_numpy()
+    lifetime = np.repeat(gross, len(w)) + pv
+    if not np.isfinite(lifetime).all():
+        raise ValueError("Non-finite discounted cash flows.")
+    selected = np.where(np.repeat(stage, len(w)) == 1, first_year, lifetime)
+    probs = np.tile(w.to_numpy(), len(ids))
+    scenarios = pd.DataFrame({"id": ids.repeat(len(w)), "scenario": np.tile(w.index, len(ids)),
+                              "weight": probs, "stage": np.repeat(stage.astype(int), len(w)),
+                              "lifetime_loss": lifetime, "loss": selected,
+                              "weighted_loss": selected * probs})
+
+    def weighted(values):
+        return values.reshape(len(ids), len(w)) @ w.to_numpy()
+
+    # Apply the zero floor after weighting, so recoveries in different scenarios offset.
+    result = pd.DataFrame({"stage": stage.astype(int), "months": periods.astype(int),
+                           "ecl_12m": np.where(impaired, np.nan, weighted(first_year)),
+                           "lifetime_ecl": np.maximum(0., weighted(lifetime)),
+                           "before_floor": weighted(selected),
+                           "ecl": np.maximum(0., weighted(selected))}, index=ids.rename("id"))
+    return ECLResult(result, scenarios, detail)

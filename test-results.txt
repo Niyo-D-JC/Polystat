@@ -8,6 +8,38 @@ test_error_uses_active_returns (test_asset_management.TrackingTests.test_error_u
 test_legacy_replication (test_asset_management.TrackingTests.test_legacy_replication) ... ok
 test_no_future_and_no_lost_returns (test_asset_management.TrackingTests.test_no_future_and_no_lost_returns) ... ok
 test_selection_and_mse (test_asset_management.TrackingTests.test_selection_and_mse) ... ok
+test_calendar_horizon_and_censoring (test_credit.CohortTests.test_calendar_horizon_and_censoring) ... ok
+test_cohorts_and_duplicates (test_credit.CohortTests.test_cohorts_and_duplicates) ... ok
+test_binomial_zero_defaults_and_separate_adjustment (test_credit.ConservatismTests.test_binomial_zero_defaults_and_separate_adjustment) ... ok
+test_bootstrap_whole_clusters_and_reproducibility (test_credit.ConservatismTests.test_bootstrap_whole_clusters_and_reproducibility) ... ok
+test_degenerate_and_invalid_segments (test_credit.ConservatismTests.test_degenerate_and_invalid_segments) ... ok
+test_cash_flow_dates_and_unresolved_recoveries (test_credit.ExposureTests.test_cash_flow_dates_and_unresolved_recoveries) ... ok
+test_invalid_inputs (test_credit.ExposureTests.test_invalid_inputs) ... ok
+test_raw_rates_and_full_lines (test_credit.ExposureTests.test_raw_rates_and_full_lines) ... ok
+test_default_only_and_open_workouts (test_credit.ModelTests.test_default_only_and_open_workouts) ... ok
+test_direct_and_fractional_models (test_credit.ModelTests.test_direct_and_fractional_models) ... ok
+test_pd_methods_and_calibration (test_credit.ModelTests.test_pd_methods_and_calibration) ... ok
+test_per_component_inputs_and_no_defaults_at_evaluation (test_credit.ModelTests.test_per_component_inputs_and_no_defaults_at_evaluation) ... ok
+test_reject_leakage_and_bad_labels (test_credit.ModelTests.test_reject_leakage_and_bad_labels) ... ok
+test_relabeling_and_no_future_inputs (test_credit.ModelTests.test_relabeling_and_no_future_inputs) ... ok
+test_aggregate_floor_once (test_credit_lifetime.CapitalTests.test_aggregate_floor_once) ... ok
+test_basel_cre99_table1 (test_credit_lifetime.CapitalTests.test_basel_cre99_table1) ... ok
+test_default_and_parameter_floors (test_credit_lifetime.CapitalTests.test_default_and_parameter_floors) ... ok
+test_institution_multiplier_and_index_integrity (test_credit_lifetime.CapitalTests.test_institution_multiplier_and_index_integrity) ... ok
+test_conditional_and_cumulative_curves (test_credit_lifetime.ImpairmentTests.test_conditional_and_cumulative_curves) ... ok
+test_discount_and_short_terms (test_credit_lifetime.ImpairmentTests.test_discount_and_short_terms) ... ok
+test_invalid_incomplete_or_duplicate_paths (test_credit_lifetime.ImpairmentTests.test_invalid_incomplete_or_duplicate_paths) ... ok
+test_renamed_columns (test_credit_lifetime.ImpairmentTests.test_renamed_columns) ... ok
+test_sicr_priority_and_backstops (test_credit_lifetime.ImpairmentTests.test_sicr_priority_and_backstops) ... ok
+test_stage_three_only_and_floor_after_weighting (test_credit_lifetime.ImpairmentTests.test_stage_three_only_and_floor_after_weighting) ... ok
+test_three_stages_and_reconciliation (test_credit_lifetime.ImpairmentTests.test_three_stages_and_reconciliation) ... ok
+test_calendar_pairs_capture_intervening_default_and_skip_gaps (test_credit_lifetime.MacroTests.test_calendar_pairs_capture_intervening_default_and_skip_gaps) ... ok
+test_factor_scenarios_with_custom_schema (test_credit_lifetime.MacroTests.test_factor_scenarios_with_custom_schema) ... ok
+test_macro_and_joint_shocks (test_credit_lifetime.MacroTests.test_macro_and_joint_shocks) ... ok
+test_migrations (test_credit_lifetime.MacroTests.test_migrations) ... ok
+test_ttc_pit_and_intercept (test_credit_lifetime.MacroTests.test_ttc_pit_and_intercept) ... ok
+test_coverage_and_downturn_floor (test_credit_lifetime.RecoveryTests.test_coverage_and_downturn_floor) ... ok
+test_open_episodes_and_no_future (test_credit_lifetime.RecoveryTests.test_open_episodes_and_no_future) ... ok
 test_prediction_template (test_landmark.TestDomains.test_prediction_template) ... ok
 test_profiles_order_and_ranks (test_landmark.TestDomains.test_profiles_order_and_ranks) ... ok
 test_baseline_only_and_reusable_recipes (test_landmark.TestLandmark.test_baseline_only_and_reusable_recipes) ... ok
@@ -69,6 +101,6 @@ test_surface (test_pricing.VanillaTests.test_surface) ... ok
 test_tree (test_pricing.VanillaTests.test_tree) ... ok
 
 ----------------------------------------------------------------------
-Ran 69 tests in 9.413s
+Ran 101 tests in 19.037s
 
 OK

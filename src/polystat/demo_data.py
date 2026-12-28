@@ -13,6 +13,28 @@ def credit_demo(n=1200,random_state=DEFAULT_RANDOM_STATE):
     X.loc[g.random(n)<.04,"sector"]=None
     return X,pd.Series(y,name="default"),pd.date_range("2020-01-01",periods=n,freq="D")
 
+def credit_risk_demo(n=4800, random_state=DEFAULT_RANDOM_STATE):
+    """Six synthetic annual cohorts. Conditional outcomes are observed only on defaults."""
+    from scipy.special import expit
+    g = rng(random_state)
+    year = 2018 + np.arange(n) * 6 // n
+    product = g.choice(["Particuliers", "Professionnels", "Entreprises"], n)
+    limit = np.round(g.lognormal(9.9, .65, n), 2)
+    utilization = g.beta(2., 2., n)
+    drawn = np.round(limit * utilization, 2)
+    overdue = g.poisson(.55, n)
+    coverage = g.uniform(0., 1., n)
+    p = expit(-3.9 + 2. * utilization + .8 * overdue + .3 * (product == "Professionnels"))
+    default = g.random(n) < p
+    lgd = expit(.5 + .4 * overdue - 2. * coverage + g.normal(0., .6, n))
+    ccf = expit(-1.3 + 1.8 * utilization + .3 * overdue + g.normal(0., .6, n))
+    ead = drawn + (limit - drawn) * ccf
+    return pd.DataFrame({"year": year, "segment": product, "limit": limit, "drawn": drawn,
+                         "usage": utilization, "overdue": overdue, "coverage": coverage,
+                         "default": default.astype(int), "lgd": np.where(default, lgd, np.nan),
+                         "ead": np.where(default, ead, np.nan)})
+
+
 def survival_demo(n=300,random_state=DEFAULT_RANDOM_STATE):
     g=rng(random_state); age=g.normal(60,9,n); bio=g.normal(size=n); history=g.poisson(1.7,n); treatment=g.binomial(1,.5,n)
     marker=bio+g.normal(0,.5,n); rate=.045*np.exp(.035*(age-60)+.65*bio+.21*history-.4*treatment)

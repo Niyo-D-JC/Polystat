@@ -26,7 +26,7 @@
 | chi_merge.py | evaluate_discretized_column, regroup_modalities | bin_performance, grade_calibration, regroup_modalities | taux/fréquence/IC Wilson, temps paramétrable |
 | Notebook score | logit / modèle, valeurs nominales | Scorecard, InferenceRegression | WOE + pénalité ; inference logit séparée, sans p-values invalides |
 | Notebook score | AUC/Gini/KS/PR, score / 1000, score periods | binary_metrics, score_1000, score_points, bin_performance | échelle PDO additive et échelle affichage séparées |
-| Notebook score | CHR et MoC | grade_calibration, Wilson CI | diagnostic statistique, pas provision ni MoC réglementaire |
+| Notebook score | CHR et MoC | grade_calibration, margin_of_conservatism | Intervalles de Wilson par grade et marges A, B et C par segment |
 | Notebook score | tuning RF/XGB/SVM/Optuna | bibliothèque initiale Experiment et extension survival | les détails spécifiques de l'optimisation test ne sont pas repris ; ne pas optimiser sur test |
 
 Les règles bancaires peuvent être exprimées via `FeatureRecipe` et `regroup_modalities`.

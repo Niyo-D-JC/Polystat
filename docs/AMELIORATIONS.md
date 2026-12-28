@@ -1,5 +1,12 @@
 # Améliorations prioritaires
 
+## Risque de crédit
+
+- Valider les projections des dossiers ouverts sur plusieurs arrêtés historiques. Modéliser les cures, les redéfauts et les tirages après défaut. Justifier le choix des fenêtres de ralentissement par segment.
+- Réentraîner les modèles dans le bootstrap, mesurer la dépendance temporelle et tester la robustesse des marges sur plusieurs cycles. Conserver un registre des anomalies et des décisions de revue.
+- Mesurer les erreurs des scénarios macroéconomiques hors période. Étendre le calcul aux actifs acquis ou créés dépréciés, aux restructurations et aux règles de sortie de défaut de chaque établissement.
+- Versionner les règles locales d’éligibilité, planchers, pondérations et garanties. Rapprocher les RWA du crédit avec les autres risques avant tout calcul à l’échelle de l’établissement.
+
 ## Pricing et gestion de portefeuille
 
 - Intégrer calendriers de paiement, conventions de décompte des jours, intérêts courus et courbes distinctes pour projection et actualisation.

@@ -1,4 +1,6 @@
 CSV download OK polystat_p0t0.csv
 Offline desktop/mobile, tabs, filter, sorting, metric selector, CSV, zoom, legend, candlesticks: PASS
 Pricing selector, asset management, offline mobile layout: PASS
+Credit risk, calibration, loss scenarios, MoC and offline mobile layout: PASS
+IFRS 9 scenarios, recoveries, migrations and capital: PASS
 Local server with simulated stream, pause, price update, interruption: PASS

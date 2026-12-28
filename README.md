@@ -4,6 +4,8 @@ Librairie Python de statistique, scoring, survie et analyse de marchés.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
 - [Ouvrir Model Studio](reports/Polystat_Model_Studio.html) pour explorer les quatre domaines.
+- [Rapport Crédit](reports/Polystat_Credit.html) et [guide de modélisation](docs/CREDIT.md) pour la PD, la LGD, le CCF, l’EAD et les marges de conservatisme.
+- [Crédit à maturité](docs/CREDIT_LIFETIME.md) pour les stages IFRS 9, les projections macroéconomiques, les recouvrements et les RWA.
 - [Ouvrir le rapport Finance](reports/Polystat_Finance.html) pour le pricing et la gestion de portefeuille.
 - [Guide Finance](docs/FINANCE.md) avec les conventions et la correspondance des cinq scripts.
 - [Ouvrir le rapport Marchés](reports/Polystat_Marches.html) pour la démonstration hors ligne.
@@ -161,7 +163,33 @@ d’entraînement. Pour choisir un profil par groupe, utiliser par exemple
 L’option `rank_within=True` recalcule les rangs dans chaque groupe du lot de prédiction.
 Le résultat dépend alors des autres observations du lot.
 
-## 3. Scorecard crédit réutilisable
+## 3. Risque de crédit
+
+Le module `polystat.credit` permet d’estimer les paramètres séparément ou de les combiner.
+Le [notebook Crédit](notebooks/16_credit_risk.ipynb) compare l’exposition directe et
+la conversion du disponible, puis étudie l’effet des marges sur les pertes.
+
+```python
+import polystat as ps
+
+data = ps.credit_risk_demo()
+model = ps.CreditRiskModel(
+    features=["segment", "usage", "overdue", "coverage"],
+    default_col="default", lgd_col="lgd", ead_col="ead",
+    drawn_col="drawn", limit_col="limit",
+).fit(data[data.year < 2022]).calibrate_pd(data[data.year == 2022])
+test = data[data.year == 2023]
+print(model.evaluate(test))
+print(model.predict(test).el.sum())
+```
+
+Le [guide Crédit](docs/CREDIT.md) précise les conventions des modèles à douze mois.
+Le [notebook à maturité](notebooks/17_credit_lifetime.ipynb) traite les stages 1 à 3,
+les PD PIT et TTC, les migrations, les recouvrements incomplets, la LGD dégradée
+et la comparaison des RWA standard et IRB. Les hypothèses des simulations
+sont documentées dans le [guide à maturité](docs/CREDIT_LIFETIME.md).
+
+### Scorecard réutilisable
 
 ```python
 from polystat import Scorecard, DataPartitions
@@ -266,11 +294,12 @@ python -m unittest discover -s tests -v
 python scripts/notebooks.py
 python examples/model_studio.py
 python examples/finance.py
+python examples/credit_risk.py
 python -m polystat.market --demo --export reports/Polystat_Marches.html
 python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les sept notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Les neuf notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
 Les tests de flux utilisent des réponses simulées et ne nécessitent aucune clé.
 Voir les [méthodes](docs/METHODS.md) et la [correspondance des sources](docs/MAPPING.md).

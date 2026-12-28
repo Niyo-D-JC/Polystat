@@ -1,0 +1,177 @@
+"""Estimators for single-horizon default, conditional loss, conversion and exposure."""
+import numpy as np
+import pandas as pd
+from scipy.optimize import brentq
+from scipy.special import expit, logit
+from sklearn.base import BaseEstimator
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.isotonic import IsotonicRegression
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.utils.validation import check_is_fitted
+
+from ..common import DEFAULT_RANDOM_STATE, binary, finite
+from ..features import RobustPreprocessor
+from ..scorecard import Scorecard, binary_metrics
+from .exposure import _inputs
+
+
+def _check_data(X, y=None, columns=None):
+    if not isinstance(X, pd.DataFrame) or X.empty or not X.columns.is_unique:
+        raise ValueError("Provide a nonempty feature DataFrame with unique columns.")
+    if columns is not None and not set(columns).issubset(X):
+        raise ValueError(f"Missing predictors: {set(columns).difference(X)}")
+    if y is not None:
+        if isinstance(y, pd.Series) and not y.index.equals(X.index):
+            raise ValueError("Target index must match X in the same order.")
+        if len(finite(y, 1)) != len(X):
+            raise ValueError("One target per row required.")
+
+
+def credit_metrics(observed, predicted, *, weights=None):
+    """Weighted mean error (prediction minus actual), MAE and RMSE in target units."""
+    if np.shape(observed) != np.shape(predicted):
+        raise ValueError("Provide one prediction per observation.")
+    _, (y, p, w) = _inputs(observed, predicted, 1. if weights is None else weights)
+    if (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Weights must be nonnegative with positive sum.")
+    error = p - y
+    return {"n": y.size, "observed": np.average(y, weights=w),
+            "predicted": np.average(p, weights=w), "bias": np.average(error, weights=w),
+            "mae": np.average(abs(error), weights=w),
+            "rmse": np.sqrt(np.average(error ** 2, weights=w))}
+
+
+class PDModel(BaseEstimator):
+    """Logistic, WOE scorecard or forest PD with optional held-out calibration."""
+    def __init__(self, method="logit", *, random_state=DEFAULT_RANDOM_STATE):
+        self.method = method
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        _check_data(X, y)
+        labels = binary(y)
+        if self.method == "scorecard":
+            self.pre_ = None
+            self.model_ = Scorecard(random_state=self.random_state).fit(X, labels)
+        else:
+            if self.method == "logit":
+                model = LogisticRegression(max_iter=1000, random_state=self.random_state)
+            elif self.method == "forest":
+                model = RandomForestClassifier(n_estimators=150, min_samples_leaf=8,
+                                               random_state=self.random_state)
+            else:
+                raise ValueError("Use logit, scorecard or forest for PD.")
+            self.pre_ = RobustPreprocessor(gaussian=False)
+            self.model_ = model.fit(self.pre_.fit_transform(X), labels)
+        self.columns_ = list(X)
+        self.calibration_ = None
+        self.classes_ = np.array([0, 1])
+        return self
+
+    def _raw(self, X):
+        check_is_fitted(self, "columns_")
+        _check_data(X, columns=self.columns_)
+        Z = X if self.pre_ is None else self.pre_.transform(X)
+        return self.model_.predict_proba(Z)[:, 1]
+
+    @staticmethod
+    def _log_odds(p):
+        return logit(np.clip(p, 1e-10, 1 - 1e-10))
+
+    def calibrate(self, X, y, method="intercept"):
+        """Use an independent calibration set, distinct from training and final evaluation."""
+        _check_data(X, y)
+        labels = binary(y)
+        raw = self._raw(X)
+        if method == "intercept":
+            odds = self._log_odds(raw)
+            self.calibration_ = brentq(lambda b: expit(odds + b).mean() - labels.mean(), -80, 80)
+        elif method == "isotonic":
+            self.calibration_ = IsotonicRegression(out_of_bounds="clip").fit(raw, labels)
+        else:
+            raise ValueError("Use intercept or isotonic calibration.")
+        return self
+
+    def predict(self, X):
+        raw = self._raw(X)
+        if self.calibration_ is None:
+            return raw
+        if isinstance(self.calibration_, IsotonicRegression):
+            return self.calibration_.predict(raw)
+        return expit(self._log_odds(raw) + self.calibration_)
+
+    predict_pd = predict
+
+    def predict_proba(self, X):
+        p = self.predict(X)
+        return np.column_stack((1 - p, p))
+
+    def evaluate(self, X, y):
+        _check_data(X, y)
+        return binary_metrics(y, self.predict(X))
+
+
+class _ConditionalModel(BaseEstimator):
+    """Fit on observed defaults only. Fractional logit accepts targets including 0 and 1."""
+    def __init__(self, method="forest", *, random_state=DEFAULT_RANDOM_STATE):
+        self.method = method
+        self.random_state = random_state
+
+    def fit(self, X, y):
+        _check_data(X, y)
+        target = finite(y, 1)
+        if self.method not in ("fractional", "ridge", "forest"):
+            raise ValueError("Use fractional, ridge or forest.")
+        if self.method == "fractional" and (isinstance(self, EADModel) or
+                                            ((target < 0) | (target > 1)).any()):
+            raise ValueError("Fractional logit requires LGD or CCF observations in [0, 1].")
+        if isinstance(self, EADModel) and (target < 0).any():
+            raise ValueError("EAD cannot be negative.")
+        self.columns_ = list(X)
+        self.constant_ = float(target[0]) if np.ptp(target) == 0 else None
+        if self.constant_ is not None:
+            self.model_ = self.pre_ = None
+            return self
+        self.pre_ = RobustPreprocessor(gaussian=False, quantiles=(0., 1.))
+        Z = self.pre_.fit_transform(X)
+        if self.method == "fractional":
+            # The weighted binary likelihood equals the fractional logit objective.
+            n = len(target)
+            self.model_ = LogisticRegression(max_iter=1000, random_state=self.random_state)
+            self.model_.fit(np.vstack([Z, Z]), np.r_[np.ones(n), np.zeros(n)],
+                            sample_weight=np.r_[target, 1 - target])
+        elif self.method == "ridge":
+            self.model_ = Ridge(alpha=1.).fit(Z, target)
+        else:
+            self.model_ = RandomForestRegressor(n_estimators=150, min_samples_leaf=5,
+                                                random_state=self.random_state).fit(Z, target)
+        return self
+
+    def predict(self, X):
+        check_is_fitted(self, "columns_")
+        _check_data(X, columns=self.columns_)
+        if self.constant_ is not None:
+            values = np.full(len(X), self.constant_)
+        else:
+            Z = self.pre_.transform(X)
+            values = (self.model_.predict_proba(Z)[:, 1] if self.method == "fractional"
+                      else self.model_.predict(Z))
+        return np.maximum(values, 0.) if isinstance(self, (LGDModel, EADModel)) else values
+
+    def evaluate(self, X, y, *, weights=None):
+        _check_data(X, y)
+        if isinstance(weights, pd.Series) and not weights.index.equals(X.index):
+            raise ValueError("Weights must align with X.")
+        return credit_metrics(y, self.predict(X), weights=weights)
+
+
+class LGDModel(_ConditionalModel):
+    """Conditional loss rate. Preserve raw training data and floor predictions at zero."""
+
+
+class CCFModel(_ConditionalModel):
+    """Conditional conversion factor. Ridge and forest allow observations outside [0, 1]."""
+
+
+class EADModel(_ConditionalModel):
+    """Direct nonnegative exposure estimate in currency units, using ridge or forest."""
