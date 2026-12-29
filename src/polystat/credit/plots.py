@@ -104,3 +104,19 @@ def rwa_plot(irb, standard):
                     hovertemplate="%{x} · %{y:,.2f}<br>Pondération %{customdata:.2%}")
     fig.update_xaxes(type="category")
     return _style(fig, "Actifs pondérés par contrat", 420, True)
+
+
+def class_validation_plot(validation):
+    """Compare frozen grade estimates with observed outcomes and uncertainty."""
+    z = validation.classes
+    fig = go.Figure()
+    fig.add_scatter(x=z.index, y=z.estimate, name="Calibration", mode="lines+markers")
+    fig.add_scatter(x=z.index, y=z.observed, name="Validation", mode="markers",
+                    customdata=z.n, marker=dict(size=9),
+                    hovertemplate="%{x} · %{y:.4g} · n = %{customdata}",
+                    error_y=dict(type="data", symmetric=False,
+                                 array=(z.upper_ci-z.observed).clip(lower=0),
+                                 arrayminus=(z.observed-z.lower_ci).clip(lower=0)))
+    if str(z.index[0]).startswith(("PD", "LGD", "CCF")):
+        fig.update_yaxes(tickformat=".1%")
+    return _style(fig, "Niveaux par classe", legend=True)

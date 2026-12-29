@@ -184,7 +184,10 @@ le risque de changement de régime.
 
 ## Contrôles et périmètre
 
-`evaluate` rapporte le biais moyen (prévision moins observation), la MAE et la RMSE.
+`CreditRiskModel.evaluate` rapporte le biais moyen (prévision moins observation), la MAE,
+la RMSE, le R², le D de Somers et la concordance. Le [guide des classes](CLASSES.md)
+présente la construction des échelles PD, LGD, CCF et EAD sur une cohorte dédiée,
+la séparation entre classes et la comparaison des segments dans chaque classe.
 Les métriques de discrimination de la PD demandent les deux classes. Pour la
 stabilité, suivre les grades, les cohortes et le PSI avec les outils du scorecard.
 Les intervalles de Wilson du graphique de calibration décrivent les fréquences par grade.
@@ -193,3 +196,5 @@ Les intervalles de Wilson du graphique de calibration décrivent les fréquences
 présente le calcul mensuel des pertes IFRS 9, les migrations, les scénarios,
 la projection des recouvrements incomplets et les calculs prudentiels.
 Les hypothèses sont illustratives et nécessitent une validation avant usage réel.
+Le [guide climat et ESG](CLIMAT_ESG.md) décrit les chocs appliqués aux paramètres
+individuels et aux trajectoires de pertes et de recouvrements.

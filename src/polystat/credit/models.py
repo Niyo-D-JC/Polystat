@@ -13,6 +13,7 @@ from ..common import DEFAULT_RANDOM_STATE, binary, finite
 from ..features import RobustPreprocessor
 from ..scorecard import Scorecard, binary_metrics
 from .exposure import _inputs
+from .discrimination import somers_d
 
 
 def _check_data(X, y=None, columns=None):
@@ -28,17 +29,21 @@ def _check_data(X, y=None, columns=None):
 
 
 def credit_metrics(observed, predicted, *, weights=None):
-    """Weighted mean error (prediction minus actual), MAE and RMSE in target units."""
+    """Weighted error, out-of-sample R² and D(predicted | observed)."""
     if np.shape(observed) != np.shape(predicted):
         raise ValueError("Provide one prediction per observation.")
     _, (y, p, w) = _inputs(observed, predicted, 1. if weights is None else weights)
     if (w < 0).any() or w.sum() <= 0:
         raise ValueError("Weights must be nonnegative with positive sum.")
     error = p - y
+    variance = np.average((y - np.average(y, weights=w))**2, weights=w)
+    mse = np.average(error ** 2, weights=w)
+    rank = somers_d(np.atleast_1d(y), np.atleast_1d(p), weights=np.atleast_1d(w))
     return {"n": y.size, "observed": np.average(y, weights=w),
             "predicted": np.average(p, weights=w), "bias": np.average(error, weights=w),
             "mae": np.average(abs(error), weights=w),
-            "rmse": np.sqrt(np.average(error ** 2, weights=w))}
+            "rmse": np.sqrt(mse), "r2": 1 - mse / variance if variance > 0 and np.ptp(y[w > 0]) else np.nan,
+            "somers_d": rank, "concordance": (1 + rank) / 2}
 
 
 class PDModel(BaseEstimator):

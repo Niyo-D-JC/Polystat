@@ -294,3 +294,79 @@ sa = ps.standardized_rwa(portfolio.gross, portfolio.sa_weight)
 print(irb[["asset_class", "defaulted", "risk_weight", "rwa", "capital"]])
 print(ps.capital_summary(irb.rwa, sa.rwa, floor_ratio=.725))
 display(ps.rwa_plot(irb, sa))""")])
+
+create("18_classes_climat_esg.ipynb", "Classes de risque, climat et ESG",
+       "Entreprises et contrats simulés. Les coefficients illustrent des hypothèses de stress. "
+       "Aucune calibration réglementaire ni recommandation financière.", [
+("## 1. Figer les seuils en 2022 et contrôler 2023", """import numpy as np
+import pandas as pd
+import polystat as ps
+sys.path.insert(0, str(ROOT / 'examples'))
+from climate_esg import companies, stress_example
+data = ps.credit_risk_demo(12000)
+model = ps.CreditRiskModel(
+    ["overdue", "usage", "coverage", "segment"], default_col="default", lgd_col="lgd",
+    ead_col="ead", drawn_col="drawn", limit_col="limit",
+    lgd_model=ps.LGDModel("fractional"), ccf_model=ps.CCFModel("fractional"))
+model.fit(data[data.year < 2021]).calibrate_pd(data[data.year == 2021])
+model.fit_classes(data[data.year == 2022], settings={"pd": {"min_events": 8}})
+test = data[data.year == 2023]
+validation = model.validate_classes(test, subgroup_cols=["segment"],
+    tolerances={"pd": .05, "lgd": .1, "ccf": .1, "ead": 5000})
+print(model.predict_classes(test).head())
+print(pd.DataFrame({k: v.summary for k, v in validation.items()}).round(4))
+print(validation["pd"].adjacent.round(4))
+display(ps.class_validation_plot(validation["pd"]))"""),
+("## 2. Mesurer la discrimination de la LGD et analyser les écarts internes", """resolved = test[test.default == 1]
+y, prediction = resolved.lgd, model.predict(resolved).lgd
+print(ps.somers_interval(y, prediction, n_resamples=500))
+print("D pondéré par les expositions", ps.somers_d(y, prediction, weights=resolved.ead))
+print(validation["lgd"].within.round(4).to_string(index=False))
+print(validation["lgd"].subgroups.round(4))
+display(ps.class_validation_plot(validation["lgd"]))"""),
+("## 3. Contrôler les publications et la couverture carbone", """prices, firms, footprint, scores = companies()
+print(firms[["period", "released", "age_days", "stale"]])
+print(ps.esg_coverage(firms.exposure, firms, ["direct", "purchased", "upstream"]))
+print(footprint.summary.round(3))
+print(footprint.by_group.round(3).to_string())
+print(scores.round(2))
+display(ps.esg_plot(scores))"""),
+("## 4. Simuler des crues et un changement de prix du carbone", """stress, sites = stress_example(firms, year=2030, price=140., depth_factor=1.5)
+print(stress.name, stress.horizon_year, stress.source)
+print(sites[["issuer", "gross_aal", "avoided_aal", "insured_aal", "net_aal"]])
+print(stress.effects.round(4).to_string())
+# Rapprochement fictif de quatre lignes entreprises avec les quatre émetteurs.
+lines = test.loc[test.segment == "Entreprises"].head(4).set_axis(firms.index)
+baseline = model.predict(lines).join(lines[["drawn", "limit"]])
+stressed = ps.stress_credit(baseline, stress, ccf_col="ccf", drawn_col="drawn", limit_col="limit")
+print(stressed.round(4))
+for key in ("pd", "lgd", "ead", "ccf"):
+    scale = model.classes_[key]
+    comparison = pd.DataFrame({"avant": scale.transform(baseline[key]),
+                               "après": scale.transform(stressed[key])})
+    print(comparison)
+display(ps.climate_plot(stress))"""),
+("## 5. Comparer les ECL des trois stages sur deux années de scénario", """loans = pd.DataFrame(dict(id=["A","B","C"], stage=[1,2,3], months=24, eir=.04, gross=100.))
+path = loans.loc[loans.index.repeat(24), ["id", "stage"]].reset_index(drop=True)
+path["month"] = np.tile(np.arange(1,25), 3)
+path["year"] = 2029 + (path.month-1)//12
+path["company"] = path.id.map({"A":"Alpha","B":"Gamma","C":"Delta"})
+base = path.assign(pd=.04, lgd=.4, ead=100., cashflow=2., scenario="Référence")
+shocks = {2029: stress_example(firms, year=2029, price=100., depth_factor=1.2)[0], 2030: stress}
+alternative = ps.stress_credit_paths(base, shocks, issuer_col="company", stage_col="stage",
+                                     year_col="year").assign(scenario="Choc")
+result = ps.ifrs9_ecl(loans, pd.concat([base, alternative]), {"Référence": .75, "Choc": .25})
+print(result.scenarios.round(4))
+print(result.contracts.round(4))
+display(ps.ecl_plot(result))"""),
+("## 6. Réallouer avec exclusions et budget carbone, puis revaloriser", """book = ps.Portfolio.from_prices(prices)
+reference = book.evaluate(firms.exposure/firms.exposure.sum())
+allocation = ps.optimize_esg(book, firms.intensity, carbon_budget=120., scores=scores.esg,
+    min_esg=70., excluded=scores.excluded, max_weight=.6, benchmark=reference.weights)
+print(ps.stress_market(prices.iloc[-1], stress).round(4))
+print(ps.stress_portfolio(allocation.weights, stress).round(4))
+print(ps.stress_option(stress, "Alpha", S=100, K=100, T=1, r=.025, sigma=.2))
+curve = ps.ZeroCurve([1, 3, 5], [.025, .03, .032])
+print(ps.stress_bond(stress, "Alpha", curve, maturity=5, coupon_rate=.04, base_spread_bps=100))
+assert allocation.weights @ firms.intensity <= 120.000001
+display(ps.allocation_plot({"Référence": reference, "Contraintes ESG": allocation}))""")])

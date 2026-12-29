@@ -63,7 +63,8 @@ def build(path):
                 ps.credit_loss_plot(pred.pd, pred.lgd, pred.ead)},
         tables={"Montants par segment en euros": results,
                 "Erreurs sur 2023, biais égal à la prévision moins le réalisé":
-                errors[["n", "observed", "predicted", "bias", "mae", "rmse"]]},
+                errors[["n", "observed", "predicted", "bias", "mae", "rmse",
+                        "somers_d", "concordance", "r2"]]},
         interactive=results[["Perte attendue", "Perte observée", "Perte avec marge PD"]])
     report.add(
         "Conservatisme",

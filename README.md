@@ -1,11 +1,13 @@
 # Polystat 0.4.0
 
-Librairie Python de statistique, scoring, survie et analyse de marchés.
+Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
 - [Ouvrir Model Studio](reports/Polystat_Model_Studio.html) pour explorer les quatre domaines.
 - [Rapport Crédit](reports/Polystat_Credit.html) et [guide de modélisation](docs/CREDIT.md) pour la PD, la LGD, le CCF, l’EAD et les marges de conservatisme.
 - [Crédit à maturité](docs/CREDIT_LIFETIME.md) pour les stages IFRS 9, les projections macroéconomiques, les recouvrements et les RWA.
+- [Rapport Crédit, climat et ESG](reports/Polystat_ESG.html) et [aperçu](reports/preview/esg.png) pour examiner les classes, les données carbone et les effets financiers d’un choc.
+- [Validation des classes et D de Somers](docs/CLASSES.md) et [guide climat et ESG](docs/CLIMAT_ESG.md) pour les méthodes, les exemples et leurs limites.
 - [Ouvrir le rapport Finance](reports/Polystat_Finance.html) pour le pricing et la gestion de portefeuille.
 - [Guide Finance](docs/FINANCE.md) avec les conventions et la correspondance des cinq scripts.
 - [Ouvrir le rapport Marchés](reports/Polystat_Marches.html) pour la démonstration hors ligne.
@@ -189,6 +191,22 @@ les PD PIT et TTC, les migrations, les recouvrements incomplets, la LGD dégrad�
 et la comparaison des RWA standard et IRB. Les hypothèses des simulations
 sont documentées dans le [guide à maturité](docs/CREDIT_LIFETIME.md).
 
+### Classes de risque, de perte et d’exposition
+
+`fit_classes` construit des échelles distinctes de PD, LGD, EAD et, si applicable, CCF.
+`predict_classes` affecte de nouveaux dossiers sans connaître leur résultat.
+`validate_classes` mesure la séparation, les écarts internes, la concentration et la dérive sur
+une autre période. [Le guide des classes](docs/CLASSES.md) détaille les populations éligibles,
+la définition du D de Somers, la pondération et le bootstrap par emprunteur.
+
+### Climat et ESG
+
+Le [notebook 18](notebooks/18_classes_climat_esg.ipynb) relie les classes à un scénario
+de crues et de transition. Il couvre les trois stages IFRS 9, l’allocation sous contraintes,
+le choc de marché, les options et les obligations. Les données et coefficients sont simulés.
+Le [guide climat et ESG](docs/CLIMAT_ESG.md) explique comment renseigner ses propres colonnes,
+vérifier la couverture des encours et définir les hypothèses par émetteur.
+
 ### Scorecard réutilisable
 
 ```python
@@ -295,11 +313,12 @@ python scripts/notebooks.py
 python examples/model_studio.py
 python examples/finance.py
 python examples/credit_risk.py
+python examples/climate_esg.py
 python -m polystat.market --demo --export reports/Polystat_Marches.html
 python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les neuf notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Les dix notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
 Les tests de flux utilisent des réponses simulées et ne nécessitent aucune clé.
 Voir les [méthodes](docs/METHODS.md) et la [correspondance des sources](docs/MAPPING.md).

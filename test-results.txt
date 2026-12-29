@@ -22,6 +22,16 @@ test_pd_methods_and_calibration (test_credit.ModelTests.test_pd_methods_and_cali
 test_per_component_inputs_and_no_defaults_at_evaluation (test_credit.ModelTests.test_per_component_inputs_and_no_defaults_at_evaluation) ... ok
 test_reject_leakage_and_bad_labels (test_credit.ModelTests.test_reject_leakage_and_bad_labels) ... ok
 test_relabeling_and_no_future_inputs (test_credit.ModelTests.test_relabeling_and_no_future_inputs) ... ok
+test_facilities_workout_masks_and_recalibration (test_credit_classes.GradeTests.test_facilities_workout_masks_and_recalibration) ... ok
+test_frozen_boundaries_drift_and_empty_grade (test_credit_classes.GradeTests.test_frozen_boundaries_drift_and_empty_grade) ... ok
+test_internal_contrast_one_pool (test_credit_classes.GradeTests.test_internal_contrast_one_pool) ... ok
+test_materiality_distinct_from_significance (test_credit_classes.GradeTests.test_materiality_distinct_from_significance) ... ok
+test_small_pools_ties_and_events (test_credit_classes.GradeTests.test_small_pools_ties_and_events) ... ok
+test_validation_controls (test_credit_classes.GradeTests.test_validation_controls) ... ok
+test_borrower_resampling (test_credit_classes.SomersTests.test_borrower_resampling) ... ok
+test_degenerate_and_invalid_inputs (test_credit_classes.SomersTests.test_degenerate_and_invalid_inputs) ... ok
+test_scipy_both_directions_and_gini (test_credit_classes.SomersTests.test_scipy_both_directions_and_gini) ... ok
+test_weighted_continuous_vs_explicit_pairs (test_credit_classes.SomersTests.test_weighted_continuous_vs_explicit_pairs) ... ok
 test_aggregate_floor_once (test_credit_lifetime.CapitalTests.test_aggregate_floor_once) ... ok
 test_basel_cre99_table1 (test_credit_lifetime.CapitalTests.test_basel_cre99_table1) ... ok
 test_default_and_parameter_floors (test_credit_lifetime.CapitalTests.test_default_and_parameter_floors) ... ok
@@ -40,6 +50,17 @@ test_migrations (test_credit_lifetime.MacroTests.test_migrations) ... ok
 test_ttc_pit_and_intercept (test_credit_lifetime.MacroTests.test_ttc_pit_and_intercept) ... ok
 test_coverage_and_downturn_floor (test_credit_lifetime.RecoveryTests.test_coverage_and_downturn_floor) ... ok
 test_open_episodes_and_no_future (test_credit_lifetime.RecoveryTests.test_open_episodes_and_no_future) ... ok
+test_book_reconciliation_includes_missing_companies (test_esg.ESGDataTests.test_book_reconciliation_includes_missing_companies) ... ok
+test_carbon_coverage_and_attribution (test_esg.ESGDataTests.test_carbon_coverage_and_attribution) ... ok
+test_exceedance_not_sum_of_overlapping_probabilities (test_esg.ESGDataTests.test_exceedance_not_sum_of_overlapping_probabilities) ... ok
+test_physical_waterfall_and_curves (test_esg.ESGDataTests.test_physical_waterfall_and_curves) ... ok
+test_publication_cutoff_revisions_and_staleness (test_esg.ESGDataTests.test_publication_cutoff_revisions_and_staleness) ... ok
+test_scores_direction_coverage_and_controversies (test_esg.ESGDataTests.test_scores_direction_coverage_and_controversies) ... ok
+test_esg_optimization_coverage_and_reconciliation (test_esg.StressTests.test_esg_optimization_coverage_and_reconciliation) ... ok
+test_ifrs9_stages_and_year_mapping (test_esg.StressTests.test_ifrs9_stages_and_year_mapping) ... ok
+test_market_and_pricing (test_esg.StressTests.test_market_and_pricing) ... ok
+test_multiple_facilities_conversion_and_direct_exposure (test_esg.StressTests.test_multiple_facilities_conversion_and_direct_exposure) ... ok
+test_sources_of_stress_and_no_double_count (test_esg.StressTests.test_sources_of_stress_and_no_double_count) ... ok
 test_prediction_template (test_landmark.TestDomains.test_prediction_template) ... ok
 test_profiles_order_and_ranks (test_landmark.TestDomains.test_profiles_order_and_ranks) ... ok
 test_baseline_only_and_reusable_recipes (test_landmark.TestLandmark.test_baseline_only_and_reusable_recipes) ... ok
@@ -101,6 +122,6 @@ test_surface (test_pricing.VanillaTests.test_surface) ... ok
 test_tree (test_pricing.VanillaTests.test_tree) ... ok
 
 ----------------------------------------------------------------------
-Ran 101 tests in 19.037s
+Ran 122 tests in 47.353s
 
 OK

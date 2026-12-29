@@ -10,6 +10,7 @@ from ..common import finite
 from ..scorecard import binary_metrics
 from .exposure import ead_from_ccf, expected_loss, realized_ccf
 from .models import PDModel, LGDModel, CCFModel, EADModel, credit_metrics, _check_data
+from .classes import HomogeneousClasses
 
 
 class CreditRiskModel(BaseEstimator):
@@ -109,6 +110,7 @@ class CreditRiskModel(BaseEstimator):
             model = default if given is None else clone(given)
             fitted[name] = model.fit(data.loc[mask, fields[name]], outcome)
         self.models_ = fitted
+        self.__dict__.pop("classes_", None)
         self.features_ = fields
         self.counts_ = {"pd": len(data), "defaults": int(defaults.sum()),
                         "lgd": int(resolved.sum()), exposure: int(usable.sum())}
@@ -118,6 +120,7 @@ class CreditRiskModel(BaseEstimator):
         """Recalibrate only PD on a separate mature cohort."""
         check_is_fitted(self, "models_")
         self.models_["pd"].calibrate(data[self.features_["pd"]], data[self.default_col], method)
+        self.__dict__.pop("classes_", None)
         return self
 
     def predict(self, data, *, margins=None):
@@ -148,24 +151,74 @@ class CreditRiskModel(BaseEstimator):
         out["el"] = expected_loss(out["pd"], out["lgd"], out["ead"])
         return out
 
-    def evaluate(self, data):
-        """Component errors and realized loss on a held-out cohort. Never impute open LGDs."""
-        p = self.predict(data)
+    def _samples(self, data, p):
         labels, defaults, resolved, lgd, ead = self._outcomes(data)
-        rows = {"pd": credit_metrics(labels, p["pd"])}
-        if np.unique(labels).size == 2:
-            rows["pd"].update(binary_metrics(labels, p["pd"]))
+        yield "pd", np.ones(len(data), bool), labels
         if defaults.any():
-            rows["ead"] = credit_metrics(ead, p.loc[defaults, "ead"])
+            yield "ead", defaults, ead
             if "ccf" in p:
                 ratios = self._conversion(data, defaults, ead)
                 valid = np.isfinite(ratios)
                 if valid.any():
-                    rows["ccf"] = credit_metrics(ratios[valid], p.loc[defaults, "ccf"].to_numpy()[valid])
+                    usable = defaults.copy()
+                    usable[defaults] = valid
+                    yield "ccf", usable, ratios[valid]
         if resolved.any():
-            rows["lgd"] = credit_metrics(lgd, p.loc[resolved, "lgd"])
+            yield "lgd", resolved, lgd
         if np.array_equal(defaults, resolved):
             losses = np.zeros(len(data))
             losses[defaults] = ead * lgd
-            rows["el"] = credit_metrics(losses, p["el"])
+            yield "el", np.ones(len(data), bool), losses
+
+    def evaluate(self, data):
+        """Check errors and discrimination on eligible observations per component."""
+        p = self.predict(data)
+        rows = {}
+        for key, mask, outcome in self._samples(data, p):
+            rows[key] = credit_metrics(outcome, p.loc[mask, key])
+            if key == "pd" and np.unique(outcome).size == 2:
+                rows[key].update(binary_metrics(outcome, p["pd"]))
         return pd.DataFrame.from_dict(rows, orient="index")
+
+    def fit_classes(self, data, *, settings=None):
+        """Fit separate ordered scales on a labelled calibration cohort."""
+        p = self.predict(data)
+        settings = {} if settings is None else settings
+        required = set(p.columns) - {"el"}
+        if set(settings) - required:
+            raise ValueError("Class settings must refer to fitted components.")
+        fitted = {}
+        for key, mask, outcome in self._samples(data, p):
+            if key in required:
+                spec = HomogeneousClasses(key, **settings.get(key, {}))
+                fitted[key] = spec.fit(p.loc[mask, key], outcome)
+        if set(fitted) != required:
+            raise ValueError(f"No calibration outcomes for {required - set(fitted)}.")
+        self.classes_ = fitted
+        return self
+
+    def predict_classes(self, data):
+        """Assign classes without outcomes. Leave undefined conversion factors ungraded."""
+        check_is_fitted(self, "classes_")
+        p = self.predict(data)
+        result = pd.DataFrame(index=data.index)
+        for key, spec in self.classes_.items():
+            available = p[key].notna()
+            column = key + "_class"
+            result[column] = pd.Series(pd.NA, index=data.index, dtype="string")
+            if available.any():
+                result.loc[available, column] = spec.transform(p.loc[available, key]).to_numpy()
+        return result
+
+    def validate_classes(self, data, *, subgroup_cols=(), tolerances=None, **kwargs):
+        """Check frozen scales on an independent cohort, using only eligible rows."""
+        check_is_fitted(self, "classes_")
+        tolerances = {} if tolerances is None else tolerances
+        if set(tolerances).difference(self.classes_):
+            raise ValueError("Specify tolerances only for calibrated parameters.")
+        if isinstance(subgroup_cols, str):
+            subgroup_cols = [subgroup_cols]
+        p = self.predict(data)
+        return {key: self.classes_[key].validate(p.loc[mask, key], outcome,
+                    subgroups=data.loc[mask, list(subgroup_cols)], tolerance=tolerances.get(key), **kwargs)
+                for key, mask, outcome in self._samples(data, p) if key in self.classes_}

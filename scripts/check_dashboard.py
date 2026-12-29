@@ -123,6 +123,25 @@ with sync_playwright() as p:
     assert not requests,requests
     print("Credit risk, calibration, loss scenarios, MoC and offline mobile layout: PASS")
     print("IFRS 9 scenarios, recoveries, migrations and capital: PASS")
+    page.set_viewport_size({"width":1366,"height":920})
+    page.goto((ROOT/"reports/Polystat_ESG.html").as_uri())
+    page.wait_for_selector("#p0g1 .main-svg")
+    assert page.evaluate("document.getElementById('p0g1').data[1].error_y.symmetric === false")
+    page.get_by_role("button", name="Homogénéité", exact=True).click()
+    assert page.locator("#p1t2 tbody tr").count() > 0
+    page.get_by_role("button", name="Climat et ESG", exact=True).click()
+    page.wait_for_selector("#p2g1 .main-svg")
+    assert page.evaluate("document.getElementById('p2g1').data.length") == 4
+    page.mouse.move(0,0)
+    page.screenshot(path=str(ROOT/"reports/preview/esg.png"))
+    page.set_viewport_size({"width":390,"height":844})
+    page.get_by_role("button", name="Impacts financiers", exact=True).click()
+    page.wait_for_selector("#p3g0 .main-svg")
+    page.locator("#p3chartselect").select_option("delta_el")
+    assert page.locator("#p3chartbars .barrow").count() == 4
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    assert not errors and not requests,(errors, requests)
+    print("Frozen classes, ESG pillars, physical and transition risk, portfolio stress: PASS")
     data = market_demo()
     snapshot = MarketSnapshot(analyze_market(data[:-1], "Démo"), market_indicators(data),
                               "fixture", 1440, pd.Timestamp.now(tz="UTC"), "Données simulées")

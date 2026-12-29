@@ -9,3 +9,4 @@ from .simulation import (
     simulate_black_scholes, asian_option_monte_carlo, barrier_option, finite_greeks,
 )
 from .rates import ZeroCurve, Zero_Coupons, nelson_siegel, fit_nelson_siegel
+from .climate import stress_bond, stress_option

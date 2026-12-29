@@ -18,3 +18,7 @@ from .migration import (
 from .recovery import project_workouts, downturn_lgd
 from .capital import irb_rwa, standardized_rwa, capital_summary
 from .scenarios import scenario_paths
+from .classes import HomogeneousClasses, ClassValidation
+from .discrimination import somers_d, somers_interval
+from .plots import class_validation_plot
+from .climate import stress_credit, stress_credit_paths

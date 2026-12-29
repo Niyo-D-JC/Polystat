@@ -2,10 +2,19 @@
 
 ## Risque de crédit
 
+- Valider les seuils des classes sur plusieurs cohortes matures. Définir les tolérances par produit et unité de risque, analyser les inversions récurrentes et mesurer la perte de discrimination liée au regroupement.
 - Valider les projections des dossiers ouverts sur plusieurs arrêtés historiques. Modéliser les cures, les redéfauts et les tirages après défaut. Justifier le choix des fenêtres de ralentissement par segment.
 - Réentraîner les modèles dans le bootstrap, mesurer la dépendance temporelle et tester la robustesse des marges sur plusieurs cycles. Conserver un registre des anomalies et des décisions de revue.
 - Mesurer les erreurs des scénarios macroéconomiques hors période. Étendre le calcul aux actifs acquis ou créés dépréciés, aux restructurations et aux règles de sortie de défaut de chaque établissement.
 - Versionner les règles locales d’éligibilité, planchers, pondérations et garanties. Rapprocher les RWA du crédit avec les autres risques avant tout calcul à l’échelle de l’établissement.
+
+## Climat et ESG
+
+- Rapprocher les identifiants groupe, entreprise, facilité, titre et site sur un portefeuille réel autorisé. Mesurer les expositions sans données, les retards et la part de proxies par secteur.
+- Intégrer des cartes d’aléas et des trajectoires macroclimatiques versionnées. Valider les courbes de dommage sur sinistres observés, la corrélation spatiale, les cumuls de périls et les clauses d’assurance.
+- Calibrer les sensibilités par secteur, zone et horizon. Tester des variantes de répercussion du coût carbone, d’adaptation et de couverture d’assurance. Rapprocher le choc du scénario macroéconomique pour isoler les doubles comptes.
+- Étendre l’attribution des émissions aux autres classes d’actifs et contrôler les doubles comptes de chaîne de valeur. Faire valider les conventions de qualité et les règles d’exclusion par une fonction indépendante.
+- Backtester les allocations sur données datées avec frais de transaction, limites de rotation et contraintes sectorielles. Tester des structures de spreads et de volatilité par maturité.
 
 ## Pricing et gestion de portefeuille
 

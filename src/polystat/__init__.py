@@ -31,6 +31,13 @@ from .credit import (
     calibrate_ttc, ttc_to_pit, pit_to_ttc, MacroPDModel, rating_pairs, transition_matrix, transition_pd,
     ecl_plot, transition_plot, rwa_plot,
     project_workouts, downturn_lgd, irb_rwa, standardized_rwa, capital_summary, scenario_paths,
+    HomogeneousClasses, ClassValidation, somers_d, somers_interval,
+    class_validation_plot, stress_credit, stress_credit_paths,
+)
+from .esg import (
+    ESGIndicator, CarbonFootprint, esg_snapshot, esg_scores, carbon_footprint,
+    ClimateStress, ClimateSensitivity, climate_stress, damage_curve, physical_risk,
+    climate_plot, esg_plot, esg_coverage, exceedance_aal,
 )
 from .visuals import (
     missingness, importance_plot, coefficient_plot, roc_pr_plot, bin_plot,
@@ -40,6 +47,7 @@ from .market import (
     DISCLAIMER, MarketAnalysis, MarketDataError, MarketSnapshot, analyze_market,
     fetch_market, watch_market, serve_market, market_dashboard, add_market_section,
     market_indicators, market_plot, forecast_plot,
+    stress_market,
 )
 from .yahoo import download_prices, option_chain
 from .pricing import (
@@ -48,10 +56,12 @@ from .pricing import (
     finite_greeks, simulate_black_scholes, asian_option_monte_carlo, barrier_option,
     ExoticOptions, Optional_Excotic, MonteCarloResult, ZeroCurve, Zero_Coupons,
     nelson_siegel, fit_nelson_siegel,
+    stress_option, stress_bond,
 )
 from .asset_management import (
     Allocation, Portfolio, Management, price_returns, historical_risk, IndexReplication,
     BacktestResult, backtest_portfolio, backtest_replication, replicate_index, tracking_error,
+    optimize_esg, stress_portfolio,
 )
 from .finance_plots import (
     option_plot, volatility_plot, curve_plot, bond_sensitivity_plot,
