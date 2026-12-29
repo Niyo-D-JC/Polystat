@@ -4,4 +4,5 @@ Pricing selector, asset management, offline mobile layout: PASS
 Credit risk, calibration, loss scenarios, MoC and offline mobile layout: PASS
 IFRS 9 scenarios, recoveries, migrations and capital: PASS
 Frozen classes, ESG pillars, physical and transition risk, portfolio stress: PASS
+Independent validation, competition, financial attribution, scenario bridge: PASS
 Local server with simulated stream, pause, price update, interruption: PASS

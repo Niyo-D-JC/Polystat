@@ -205,7 +205,7 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
             if self.prefixes and not str(c).startswith(tuple(self.prefixes)): continue
             s=X[c]
             if pd.api.types.is_numeric_dtype(s):
-                a=pd.to_numeric(s,errors="coerce").replace([np.inf,-np.inf],np.nan); v=a.dropna()
+                a=pd.to_numeric(s,errors="coerce").astype(float).replace([np.inf,-np.inf],np.nan); v=a.dropna()
                 if len(v)<max(2,self.min_nonmissing*len(X)) or v.nunique()<2 or len(v)-v.value_counts().max()<max(1,self.min_support*len(X)): continue
                 q=v.quantile(list(self.quantiles)).to_numpy(); m=v.median()
                 clipped=np.clip(v.to_numpy(),*q); levels=np.sort(clipped) if self.gaussian and v.nunique()>10 else None
@@ -235,7 +235,7 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
         for c,spec in self.specs_.items():
             s=X[c] if c in X else pd.Series(np.nan,index=X.index)
             if spec["kind"]=="num":
-                s=pd.to_numeric(s,errors="coerce").replace([np.inf,-np.inf],np.nan)
+                s=pd.to_numeric(s,errors="coerce").astype(float).replace([np.inf,-np.inf],np.nan)
                 blocks.append(np.clip((self._numeric(s,spec)-spec["mu"])/spec["sd"],-8,8)[:,None])
                 if spec["flag"]: blocks.append(s.isna().to_numpy(float)[:,None])
             else:

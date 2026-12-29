@@ -33,9 +33,20 @@ class StressScenario:
         gen=rng(seed); out=X.copy(); ix=np.arange(len(X))
         if not 0<=self.fraction<1 or self.scale<0: raise ValueError("Invalid scenario parameters.")
         cols=list(self.columns) if self.columns else list(X.columns)
-        if self.kind=="missing":
-            rows=gen.random(len(X))<self.fraction
-            out.loc[rows,cols]=np.nan
+        if self.kind in ("missing", "outage", "selective_missing"):
+            probability = self.fraction
+            if self.kind == "outage":
+                probability = 1.
+            if self.kind == "selective_missing":
+                if self.case_mix_column is None:
+                    raise ValueError("Supply a missingness driver.")
+                x = pd.to_numeric(X[self.case_mix_column], errors="coerce")
+                cutoff = pd.to_numeric(reference[self.case_mix_column], errors="coerce").median()
+                high = x.ge(cutoff) if self.higher_probability else x.le(cutoff)
+                probability = np.minimum(1., self.fraction*np.where(high.fillna(False), 1.8, .2))
+            rows = gen.random(len(X)) < probability
+            for c in cols:
+                out[c] = out[c].mask(rows)
         elif self.kind=="marginal":
             for c in cols:
                 if not pd.api.types.is_numeric_dtype(out[c]): continue

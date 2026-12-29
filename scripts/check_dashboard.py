@@ -142,6 +142,23 @@ with sync_playwright() as p:
     assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
     assert not errors and not requests,(errors, requests)
     print("Frozen classes, ESG pillars, physical and transition risk, portfolio stress: PASS")
+    page.set_viewport_size({"width":1366,"height":920})
+    page.goto((ROOT/"reports/Polystat_Risques.html").as_uri())
+    page.wait_for_selector("#p0g1 .main-svg")
+    assert page.locator("#p0t0 tbody tr").count() > 5
+    page.screenshot(path=str(ROOT/"reports/preview/risk_review.png"))
+    page.get_by_role("button", name="Compétition", exact=True).click()
+    page.wait_for_selector("#p4g0 .main-svg")
+    assert page.evaluate("document.getElementById('p4g0').data[0].type") == "heatmap"
+    page.get_by_role("button", name="Attribution", exact=True).click()
+    page.wait_for_selector("#p5g0 .main-svg")
+    assert page.evaluate("document.getElementById('p5g0').data[0].type") == "waterfall"
+    page.set_viewport_size({"width":390,"height":844})
+    page.get_by_role("button", name="Scénarios", exact=True).click()
+    page.wait_for_selector("#p6g0 .main-svg")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    assert not errors and not requests,(errors, requests)
+    print("Independent validation, competition, financial attribution, scenario bridge: PASS")
     data = market_demo()
     snapshot = MarketSnapshot(analyze_market(data[:-1], "Démo"), market_indicators(data),
                               "fixture", 1440, pd.Timestamp.now(tz="UTC"), "Données simulées")

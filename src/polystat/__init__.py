@@ -38,6 +38,7 @@ from .esg import (
     ESGIndicator, CarbonFootprint, esg_snapshot, esg_scores, carbon_footprint,
     ClimateStress, ClimateSensitivity, climate_stress, damage_curve, physical_risk,
     climate_plot, esg_plot, esg_coverage, exceedance_aal,
+    HazardResult, hazard_portfolio, collateral_stress,
 )
 from .visuals import (
     missingness, importance_plot, coefficient_plot, roc_pr_plot, bin_plot,
@@ -67,3 +68,20 @@ from .finance_plots import (
     option_plot, volatility_plot, curve_plot, bond_sensitivity_plot,
     frontier_plot, allocation_plot, backtest_plot,
 )
+from .data import SQLSource, as_frame, aggregate, iter_batches, score_batches, streaming_metrics, to_backend
+from .monitoring import (
+    DomainReport, adversarial_validation, population_stability_index, covariate_shift, concept_drift,
+)
+from .uncertainty import (
+    BootstrapResult, SplitConformal, bayesian_rate, bootstrap_interval, refit_uncertainty,
+)
+from .interpretation import interpret_test, interpret_tests, recommend_methods, local_explanation
+from .benchmarking import AutoCompetition, StudyFold, validation_folds
+from .attribution import Attribution, financial_attribution, ifrs9_attribution
+from .validation import ModelValidation, ValidationResult
+from .governance import WorkRegistry, data_fingerprint
+from .scenarios import (
+    StressResult, climate_accounts, climate_paths, contagion, factor_scenarios, reverse_stress,
+    stress_book, stress_losses,
+)
+from .reporting import RiskReport

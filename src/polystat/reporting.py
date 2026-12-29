@@ -1,0 +1,179 @@
+"""One source of truth for offline HTML, Excel, Word, PDF and PowerPoint."""
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+
+from .dashboard import Dashboard
+from .visuals import _style
+
+
+def _number(value):
+    if value is None or value is pd.NA:
+        return "—"
+    if isinstance(value, (float, np.floating, int, np.integer)):
+        if not np.isfinite(value):
+            return "—"
+        return (f"{value:,.0f}" if float(value).is_integer() else f"{value:,.4f}").replace(",", " ").replace(".", ",")
+    return str(value)
+
+
+def _flat(df):
+    return df.reset_index() if not isinstance(df.index, pd.RangeIndex) or df.index.name else df.copy()
+
+
+def _bars(frame, field, title):
+    fig = go.Figure(go.Bar(x=frame.index.astype(str), y=frame[field],
+        marker_color=np.where(frame[field] >= 0, "#087e72", "#ba3e59"),
+        hovertemplate="%{x} · %{y:,.5g}<extra></extra>"))
+    return _style(fig, title, 390)
+
+
+@dataclass
+class ReportPage:
+    title: str
+    narrative: str
+    facts: dict = field(default_factory=dict)
+    tables: dict = field(default_factory=dict)
+    charts: dict = field(default_factory=dict)
+    display: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+
+class RiskReport:
+    def __init__(self, title="Polystat | Revue des risques", subtitle="Validation indépendante"):
+        self.title, self.subtitle, self.pages = title, subtitle, []
+
+    def add(self, title, narrative, *, facts=None, tables=None, charts=None, display=None):
+        """display is an explicit executive extract. Full tables remain in HTML/Excel."""
+        tables = tables or {}
+        if display is None:
+            display = _flat(next(iter(tables.values()))) if tables else pd.DataFrame()
+        if any(page.title == title for page in self.pages):
+            raise ValueError("Section titles must be unique.")
+        self.pages.append(ReportPage(title, narrative, facts or {}, tables, charts or {}, display))
+        return self
+
+    @classmethod
+    def from_validation(cls, result, **kwargs):
+        out = cls(**kwargs)
+        totals, checks, tables = result.metrics, result.issues, result.tables
+        alerts = checks[checks.status != "ok"]
+        facts = {"Observations": totals.n, "D de Somers": totals.somers_d, "Biais": totals.bias,
+                 "À examiner": len(alerts)}
+        display = checks[["control", "value", "threshold", "status"]].copy()
+        display["threshold"] = checks.criterion.replace({"≥": ">=", "≤": "<="})+" "+checks.threshold.map(_number)
+        display["status"] = display.status.map({"ok": "Dans la limite", "review": "À revoir",
+                                                "unavailable": "Indéterminé"})
+        display.columns = ["Contrôle", "Valeur", "Seuil", "Conclusion"]
+        display = display.loc[alerts.index.union(display.index, sort=False)]
+        narrative = ("Les contrôles à examiner en priorité concernent " + ", ".join(alerts.control.head(3)) + "."
+                     if len(alerts) else "Les contrôles calculables respectent les limites retenues.")
+        narrative += " " + " ".join(result.notes)
+        charts = {}
+        cal = tables["Calibration"]
+        sub = cal[cal.axis != "Ensemble"].copy()
+        if len(sub):
+            sub["label"] = sub.axis.astype(str)+" · "+sub.level
+            fig = go.Figure()
+            for field_name, label in [("observed", "Réalisé"), ("predicted", "Prévu")]:
+                fig.add_bar(name=label, x=sub.label, y=sub[field_name])
+            charts["Calibration par groupe"] = _style(fig, "Prévision et réalisation", 405, True)
+        if "Incertitude" in tables:
+            ci = tables["Incertitude"]
+            per = go.Figure()
+            for name, row in ci.iterrows():
+                per.add_scatter(x=[row.lower, row.upper], y=[name, name], mode="lines",
+                                line=dict(width=5, color="#8fb5cd"), showlegend=False)
+            per.add_scatter(x=ci.estimate, y=ci.index, mode="markers", marker=dict(color="#087e72", size=11))
+            charts["Estimations et intervalles marginaux"] = _style(per, "Incertitude par rééchantillonnage", 405)
+        out.add("Synthèse", narrative, facts=facts, charts=charts, display=display,
+                tables={"Contrôles": checks, "Mesures": totals.rename("value").rename_axis("metric").to_frame(),
+                        "Actions à examiner": result.recommendations()})
+        view = cal[["axis", "level", "n", "observed", "predicted", "bias"]].copy()
+        view.columns = ["Axe", "Groupe", "N", "Réalisé", "Prévu", "Biais"]
+        out.add("Calibration", "Comparer les moyennes sur des observations matures. Les valeurs q corrigent les tests multiples.",
+                tables={k: v for k, v in tables.items() if k not in ("Qualité", "Méthodes", "Population",
+                        "Dérive conditionnelle", "Règles", "Fiche de validation", "Plan de remédiation")}, display=view)
+        if "Population" in tables:
+            drift = tables["Population"]
+            out.add("Population", "Le PSI mesure un changement de distribution. La dérive des erreurs à score comparable exige des résultats observés.",
+                    charts={"Variables triées par PSI": _bars(drift.set_index("feature"), "psi", "Stabilité des variables")},
+                    tables={k: tables[k] for k in ("Population", "Dérive conditionnelle") if k in tables},
+                    display=drift[["feature", "psi", "reference_missing", "target_missing"]].rename(columns={
+                        "feature": "Variable", "reference_missing": "Absence initiale", "target_missing": "Absence finale"}))
+        methods = tables.get("Méthodes", pd.DataFrame()).rename(columns={
+            "trigger": "Déclencheur", "value": "Mesure", "recommendation": "Recommandation", "verification": "Contrôle"})
+        out.add("Méthodes", "Les recommandations locales reposent sur des règles explicites et requièrent une revue métier.",
+                tables={k: tables[k] for k in ("Méthodes", "Qualité", "Règles", "Fiche de validation",
+                                              "Plan de remédiation") if k in tables},
+                display=methods if len(methods) else None)
+        return out
+
+    def add_competition(self, study, evaluation=None):
+        ranking = study.leaderboard_
+        tests = study.scores_.groupby(["model", "scenario"]).score.mean().unstack()
+        fig = go.Figure(go.Heatmap(x=tests.columns, y=tests.index, z=tests.to_numpy(),
+            colorscale="Teal", hovertemplate="%{y} · %{x}<br>Score %{z:.5f}<extra></extra>"))
+        tables = {"Comparaison": ranking, "Scénarios": tests, "Résultats par pli": study.scores_,
+                  "Dates et tailles": study.fold_info_, "Sélection des variables": study.feature_plan_,
+                  "Pistes méthodologiques": study.recommendations_}
+        if len(study.gates_):
+            tables["Adaptation des domaines"] = study.gates_
+        if evaluation is not None:
+            tables["Validation finale"] = study.evaluate(evaluation).to_frame("value")
+            tables["Importance par permutation"] = study.explain(evaluation)
+        view = _flat(ranking)[["model", "clean", "worst", "dispersion", "objective"]]
+        view.columns = ["Modèle", "Initial", "Pire stress", "Dispersion", "Objectif"]
+        return self.add("Compétition", study.decision(),
+                        facts={"Modèle retenu": study.champion_, "Critère": study.metric_, "Plis": len(study.splits_)},
+                        tables=tables, display=view, charts={"Comparaison des scénarios": _style(fig, "Résistance des modèles")})
+
+    def add_attribution(self, bridge, *, include_positions=False):
+        totals = bridge.totals
+        summary = totals.reindex(["opening", "entries", "exits", *bridge.drivers, "residual", "closing"]).rename(
+            index={"opening":"Ouverture", "entries":"Entrées", "exits":"Sorties", "residual":"Résiduel",
+                   "closing":"Clôture"}).rename("Montant").rename_axis("Facteur").to_frame()
+        tables = {"Réconciliation": summary}
+        if include_positions:
+            tables["Détail des positions"] = bridge.detail
+            tables["Erreur de simulation"] = bridge.standard_errors
+        return self.add("Attribution", "Les entrées et sorties sont isolées des variations à périmètre commun. "
+                        f"Méthode retenue · {bridge.method}.",
+                        facts={"Ouverture": totals.opening, "Clôture": totals.closing,
+                               "Écart résiduel": totals.residual}, tables=tables,
+                        charts={"Pont de variation": bridge.plot()})
+
+    def add_stress(self, result):
+        z = result.summary.copy()
+        z["label"] = z.scenario.astype(str)+" · "+z.year.astype(str)
+        view = z[["label", "combined_loss"]].rename(columns={"label": "Scénario", "combined_loss": "Perte cumulée"})
+        return self.add("Scénarios", "Les pertes positives indiquent une dégradation. Vérifier les doubles comptes entre métiers. "
+                        "Les RWA restent séparés de la somme des pertes.",
+                        charts={"Effet financier par horizon": _bars(z.set_index("label"), "combined_loss", "Pertes sous stress")},
+                        tables={"Résultats par scénario": result.summary}, display=view)
+
+    def export(self, path):
+        if not self.pages:
+            raise ValueError("Add at least one section.")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        suffix = path.suffix.lower()
+        if suffix == ".html":
+            board = Dashboard(self.title, self.subtitle)
+            for page in self.pages:
+                board.add(page.title, page.narrative, {k: _number(v) for k, v in page.facts.items()},
+                          charts=page.charts, tables=page.tables)
+            html = board.to_html().replace('lang="en"', 'lang="fr"', 1)
+            path.write_text(html, encoding="utf-8")
+        else:
+            from .documents import writers
+            if suffix not in writers:
+                raise ValueError("Use html, xlsx, docx, pdf or pptx.")
+            writers[suffix](self, path)
+        return path
+
+    def bundle(self, directory, stem="Polystat"):
+        return {ext: self.export(Path(directory)/f"{stem}.{ext}") for ext in
+                ("html", "xlsx", "docx", "pdf", "pptx")}

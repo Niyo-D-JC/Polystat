@@ -1,0 +1,358 @@
+"""Structure-aware competition for tabular and censored outcomes."""
+from dataclasses import dataclass
+from inspect import signature
+
+import numpy as np
+import pandas as pd
+from sklearn.base import clone
+from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor, RandomForestClassifier, RandomForestRegressor
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import roc_auc_score, log_loss, average_precision_score
+from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold, TimeSeriesSplit
+from sklearn.pipeline import make_pipeline
+
+from .common import DEFAULT_RANDOM_STATE, finite, survival_target
+from .competition import StressScenario
+from .data import as_frame
+from .features import RobustPreprocessor
+from .interpretation import recommend_methods
+from .monitoring import adversarial_validation
+from .survival import concordance, WeightedCox, PairwiseRanker, MartingaleForest
+from .uncertainty import bootstrap_interval
+
+
+@dataclass
+class StudyFold:
+    name: str
+    train: np.ndarray
+    test: np.ndarray
+
+
+def validation_folds(data, *, folds=3, time_col=None, domain_col=None, group_col=None,
+                     available_col=None, gap=0, stratify=None, random_state=DEFAULT_RANDOM_STATE):
+    """Split distinct dates, purge immature labels and overlapping entities, hold out domains."""
+    x = as_frame(data)
+    if (not isinstance(folds, int) or folds < 2 or not isinstance(gap, int) or gap < 0
+            or time_col is None and (gap or available_col is not None)):
+        raise ValueError("Check fold count, time key and embargo.")
+    roles = [c for c in (time_col, domain_col, group_col, available_col) if c is not None]
+    if x[roles].isna().any().any():
+        raise ValueError("Split keys cannot be missing.")
+    idx = np.arange(len(x))
+    if time_col is not None:
+        times = x[time_col]
+        if not (pd.api.types.is_numeric_dtype(times) or pd.api.types.is_datetime64_any_dtype(times)):
+            raise ValueError("Convert the time field to a number or datetime first.")
+        if available_col is not None and (x[available_col] < times).any():
+            raise ValueError("Outcome availability precedes observation.")
+        levels = np.sort(times.unique())
+        blocks = [(idx[times.isin(levels[i])], idx[times.isin(levels[j])])
+                  for i, j in TimeSeriesSplit(folds, gap=gap).split(levels)]
+    elif domain_col is not None:
+        blocks = [(idx, idx)]
+    elif group_col is not None:
+        blocks = list(GroupKFold(folds).split(idx, groups=x[group_col]))
+    elif stratify is not None:
+        blocks = list(StratifiedKFold(folds, shuffle=True, random_state=random_state).split(idx, stratify))
+    else:
+        blocks = list(KFold(folds, shuffle=True, random_state=random_state).split(idx))
+    result = []
+    for k, (train, test) in enumerate(blocks):
+        if available_col is not None:
+            train = train[(x[available_col].iloc[train] < x[time_col].iloc[test].min()).to_numpy()]
+        domains = pd.unique(x[domain_col].iloc[test]) if domain_col is not None else [None]
+        for domain in domains:
+            a, b = train, test
+            if domain_col is not None:
+                a = a[x[domain_col].iloc[a].ne(domain).to_numpy()]
+                b = b[x[domain_col].iloc[b].eq(domain).to_numpy()]
+            if group_col is not None:
+                a = a[~x[group_col].iloc[a].isin(x[group_col].iloc[b]).to_numpy()]
+            if not len(a) or not len(b) or np.intersect1d(a, b).size:
+                raise ValueError("No independent fold after purging. Review repeated entities, dates and domains.")
+            result.append(StudyFold(f"{k+1}" if domain is None else f"{k+1} / {domain}", a, b))
+    return result
+
+
+def _target(data, target, task):
+    if task == "survival":
+        y = data[list(target)].to_numpy(float)
+        survival_target(y)
+        return y
+    raw = data[target]
+    if raw.isna().any():
+        raise ValueError("Incomplete target.")
+    if task == "multiclass":
+        return raw.to_numpy()
+    y = finite(raw, 1)
+    if task == "binary" and not np.isin(y, [0, 1]).all():
+        raise ValueError("Binary response must be coded 0/1.")
+    return y
+
+
+def _metrics(task, y, p, labels=None):
+    if not np.isfinite(p).all():
+        raise ValueError("Invalid prediction.")
+    if task == "survival":
+        return dict(score=concordance(y, p))
+    if task == "binary":
+        if ((p < 0) | (p > 1)).any():
+            raise ValueError("Probabilities required.")
+        return dict(score=-np.mean((y-p)**2), bias=np.mean(p-y),
+                    auc=roc_auc_score(y, p) if len(np.unique(y)) == 2 else np.nan,
+                    average_precision=average_precision_score(y, p) if y.sum() else np.nan)
+    if task == "multiclass":
+        if not np.isin(y, labels).all():
+            raise ValueError("New class outside the training domain.")
+        return dict(score=-log_loss(y, p, labels=labels), accuracy=np.mean(labels[p.argmax(axis=1)] == y))
+    return dict(score=-np.sqrt(np.mean((y-p)**2)), mae=np.abs(y-p).mean(), bias=(p-y).mean())
+
+
+def _predict(model, x, task):
+    if task in ("binary", "multiclass"):
+        proba = model.predict_proba(x)
+        return proba[:, 1] if task == "binary" else proba
+    return np.asarray(model.predict(x), float)
+
+
+def _models(task, n, d, imbalance, seed):
+    if task == "survival":
+        return dict(cox=WeightedCox(), pair=PairwiseRanker(random_state=seed, max_pairs=40000),
+                    forest=MartingaleForest(n_estimators=60, random_state=seed))
+    tree_params = dict(n_estimators=80, min_samples_leaf=max(3, min(30, n//100)), random_state=seed)
+    classification = task != "regression"
+    regularization = {"alpha": 5.} if "alpha" in signature(LogisticRegression).parameters else {"C": .2}
+    base = (LogisticRegression(max_iter=1000, **(regularization if d > n//3 else {}))
+            if classification else Ridge(alpha=5.))
+    forest = RandomForestClassifier if classification else RandomForestRegressor
+    extra = ExtraTreesClassifier if classification else ExtraTreesRegressor
+    catalogue = dict(linear=base, forest=forest(**tree_params), extra=extra(**tree_params))
+    if classification and imbalance < .15:
+        catalogue["balanced"] = clone(base).set_params(class_weight="balanced")
+    return catalogue
+
+
+class AutoCompetition:
+    """Compare candidates on identical, fold-local stresses. Higher score is better.
+
+    Selection uses development data only. With adapt=True, add importance-weighted
+    challengers using each validation batch's *features* and a separate deployment
+    population. evaluate() never changes the selected candidate.
+    """
+    def __init__(self, target, *, task="auto", features=None, exclude=(), time_col=None,
+                 domain_col=None, group_col=None, available_col=None, folds=3, gap=0,
+                 models=None, scenarios=None, repeats=2, adapt=False, stability_penalty=.1,
+                 random_state=DEFAULT_RANDOM_STATE):
+        self.target, self.task, self.features, self.exclude = target, task, features, exclude
+        self.time_col, self.domain_col, self.group_col = time_col, domain_col, group_col
+        self.available_col, self.folds, self.gap = available_col, folds, gap
+        self.models, self.scenarios, self.repeats = models, scenarios, repeats
+        self.adapt, self.stability_penalty, self.random_state = adapt, stability_penalty, random_state
+
+    def _plan(self, data, columns):
+        rows = []
+        for c in columns:
+            x = data[c]
+            count = x.nunique()
+            numeric = pd.api.types.is_numeric_dtype(x)
+            targets = self.response_ if isinstance(self.response_, list) else [self.response_]
+            if count > 1 and any(x.astype(object).equals(data[t].astype(object)) for t in targets):
+                raise ValueError(f"Possible target copy in {c}. Exclude it and verify its origin.")
+            rationale = ("constant" if count < 2 else "date" if pd.api.types.is_datetime64_any_dtype(x)
+                         else "rare_coverage" if x.notna().mean() < .1 else
+                         "likely_identifier" if not numeric and count > .9*len(data)
+                         else "ordinal_identifier" if numeric and count == len(data) and
+                         (x.is_monotonic_increasing or x.is_monotonic_decreasing) else "candidate")
+            rows.append(dict(feature=c, distinct=count, missing=x.isna().mean(), rationale=rationale,
+                             retained=rationale == "candidate" or self.features is not None))
+        self.feature_plan_ = pd.DataFrame(rows)
+        self.features_ = self.feature_plan_.loc[self.feature_plan_.retained, "feature"].tolist()
+        if not self.features_:
+            raise ValueError("No usable predictor. Specify features explicitly if appropriate.")
+        x = data[self.features_]
+        numeric = [c for c in x if pd.api.types.is_numeric_dtype(x[c]) and not pd.api.types.is_bool_dtype(x[c])]
+        scenarios = [StressScenario("missing", "missing", fraction=.2),
+                     StressScenario("outage", "outage", columns=(x.isna().mean().idxmax(),))]
+        if numeric:
+            scenarios += [StressScenario("measurement", "marginal", columns=tuple(numeric)),
+                          StressScenario("population", "case_mix", case_mix_column=numeric[0]),
+                          StressScenario("selective_missing", "selective_missing",
+                                         case_mix_column=numeric[0], columns=tuple(numeric))]
+        self.scenarios_ = list(self.scenarios) if self.scenarios is not None else scenarios
+        names = [s.name for s in self.scenarios_]
+        if (len(set(names)) != len(names) or "clean" in names or any(
+                set(s.columns)-set(self.features_) or s.case_mix_column is not None
+                and s.case_mix_column not in x for s in self.scenarios_)):
+            raise ValueError("Scenarios need unique names and valid features.")
+
+    def _fit_one(self, prototype, x, y, weights):
+        model = clone(prototype)
+        if self.task_ == "survival":
+            return model.fit(x, y, **({} if weights is None else {"sample_weight": weights}))
+        pipeline = make_pipeline(RobustPreprocessor(gaussian=False, min_support=.002), model)
+        kwargs = {} if weights is None else {pipeline.steps[-1][0]+"__sample_weight": weights}
+        return pipeline.fit(x, y, **kwargs)
+
+    def fit(self, data, *, deployment=None):
+        d = as_frame(data)
+        if (not isinstance(self.repeats, int) or self.repeats < 1 or not np.isfinite(self.stability_penalty)
+                or self.stability_penalty < 0 or self.adapt != (deployment is not None)):
+            raise ValueError("Check repeats and penalty. Deployment features required exactly when adapting.")
+        response = [self.target] if isinstance(self.target, str) else list(self.target)
+        if len(response) not in (1, 2) or len(response) != len(set(response)):
+            raise ValueError("Specify a target or a duration/event pair.")
+        self.task_ = self.task
+        if self.task == "auto":
+            s = d[response[0]]
+            self.task_ = ("survival" if len(response) == 2 else "binary" if set(s.dropna()) <= {0, 1}
+                          else "multiclass" if not pd.api.types.is_numeric_dtype(s) else "regression")
+        if (self.task_ not in ("binary", "regression", "multiclass", "survival")
+                or (self.task_ == "survival") != (len(response) == 2)):
+            raise ValueError("Check task and label fields.")
+        self.response_ = response if len(response) == 2 else response[0]
+        y = _target(d, self.response_, self.task_)
+        is_class = self.task_ in ("binary", "multiclass")
+        self.labels_ = np.unique(y) if is_class else None
+        if is_class and len(self.labels_) < 2:
+            raise ValueError("At least two outcome classes required.")
+        strata = y if is_class else y[:, 1] if self.task_ == "survival" else None
+        self.splits_ = validation_folds(d, folds=self.folds, time_col=self.time_col, group_col=self.group_col,
+            domain_col=self.domain_col, available_col=self.available_col, gap=self.gap,
+            stratify=strata, random_state=self.random_state)
+        roles = {self.time_col, self.domain_col, self.group_col, self.available_col}
+        if roles.intersection(response):
+            raise ValueError("Target fields cannot be split keys.")
+        excluded = set(response) | set(self.exclude) | roles
+        columns = [c for c in d if c not in excluded] if self.features is None else list(self.features)
+        if not columns or set(columns) & excluded or len(columns) != len(set(columns)):
+            raise ValueError("Use unique pre-outcome predictors only.")
+        first = self.splits_[0].train
+        self._plan(d.iloc[first], columns)
+        self.recommendations_ = recommend_methods(d.iloc[first], target=self.response_,
+            features=self.features_, time_col=self.time_col, group_col=self.group_col, domain_col=self.domain_col)
+        x = d[self.features_]
+        ratio = pd.Series(y[first]).value_counts(normalize=True).min() if is_class else 1.
+        models = (_models(self.task_, len(first), x.shape[1], ratio, self.random_state)
+                  if self.models is None else dict(self.models))
+        if not models or any(not isinstance(n, str) or not n or n.endswith("+iw") for n in models):
+            raise ValueError("Supply named candidates. The +iw suffix is reserved.")
+        candidates = {name: (prototype, False) for name, prototype in models.items()}
+        if self.adapt:
+            candidates.update({name+"+iw": (model, True) for name, model in models.items()
+                               if "sample_weight" in signature(model.fit).parameters})
+        rows, gates, held, fold_info = [], [], [], []
+        for k, split in enumerate(self.splits_):
+            i, j = split.train, split.test
+            if is_class and not np.array_equal(np.unique(y[i]), self.labels_):
+                raise ValueError(f"Missing training class in {split.name}.")
+            train, test = x.iloc[i], x.iloc[j]
+            fold_info.append(dict(fold=split.name, train=len(i), validation=len(j),
+                                  train_end=d[self.time_col].iloc[i].max() if self.time_col else None,
+                                  validation_start=d[self.time_col].iloc[j].min() if self.time_col else None))
+            weights = None
+            if self.adapt:
+                gate = adversarial_validation(train, test, columns=self.features_, folds=min(4, len(j), len(i)),
+                                              random_state=self.random_state+k)
+                gates.append(dict(fold=split.name, auc=gate.auc, ess=gate.effective_n, reason=gate.reason))
+                weights = gate.weights.to_numpy() if gate.used else None
+            batches = [("clean", 0, test, y[j])]
+            for h, s in enumerate(self.scenarios_):
+                for r in range(self.repeats):
+                    z, sub = s.apply(test, train, self.random_state+100000*k+1000*h+r)
+                    batches.append((s.name, r, z, y[j][sub]))
+            for name, (prototype, adapted) in candidates.items():
+                model = self._fit_one(prototype, train, y[i], weights if adapted else None)
+                for scenario, repeat, batch, target in batches:
+                    p = _predict(model, batch, self.task_)
+                    metrics = _metrics(self.task_, target, p, self.labels_)
+                    rows.append(dict(fold=split.name, scenario=scenario, repeat=repeat, model=name,
+                                     n=len(batch), **metrics))
+                    if scenario == "clean":
+                        block = pd.DataFrame(dict(row=j, model=name, fold=split.name))
+                        if self.task_ == "multiclass":
+                            for h in range(len(self.labels_)):
+                                block[f"p{h}"] = p[:, h]
+                        else:
+                            block["prediction"] = p
+                        held.append(block)
+        scores = pd.DataFrame(rows)
+        if not np.isfinite(scores.score).all():
+            raise ValueError("Unscorable fold. Check comparable pairs and stress support.")
+        self.scores_, self.gates_, self.fold_info_ = scores, pd.DataFrame(gates), pd.DataFrame(fold_info)
+        self.oof_ = pd.concat(held, ignore_index=True)
+        means = scores.groupby(["model", "fold", "scenario"], sort=False).score.mean().unstack()
+        baseline = means.clean
+        stresses = means.drop(columns="clean")
+        if stresses.empty:
+            stresses = means
+        per_fold = pd.DataFrame(dict(clean=baseline, stressed=stresses.mean(axis=1), worst=stresses.min(axis=1)))
+        rank = per_fold.groupby(level=0, sort=False).mean()
+        rank["dispersion"] = baseline.groupby(level=0).std(ddof=0)
+        rank["objective"] = (.45*rank.clean + .35*rank.stressed + .20*rank.worst
+                             - self.stability_penalty*rank.dispersion)
+        self.leaderboard_ = rank.sort_values("objective", ascending=False, kind="stable")
+        self.champion_ = self.leaderboard_.index[0]
+        self.metric_ = dict(binary="negative_brier", regression="negative_rmse",
+                            multiclass="negative_log_loss", survival="concordance")[self.task_]
+        self.domain_ = None
+        if self.adapt:
+            destination = as_frame(deployment)
+            self.domain_ = adversarial_validation(x, destination[self.features_],
+                                                   columns=self.features_, random_state=self.random_state)
+        prototype, adapted = candidates[self.champion_]
+        self.model_ = self._fit_one(prototype, x, y,
+                                    self.domain_.weights.to_numpy() if adapted and self.domain_.used else None)
+        return self
+
+    def predict(self, data):
+        return _predict(self.model_, as_frame(data)[self.features_], self.task_)
+
+    def decision(self):
+        """Explain the selection in French without inferring out-of-sample guarantees."""
+        z = self.leaderboard_
+        best = z.iloc[0]
+        clean = z.clean.idxmax()
+        tests = self.scores_[self.scores_.model == self.champion_]
+        stress = tests[tests.scenario != "clean"].groupby("scenario").score.mean()
+        lines = [f"{self.champion_} maximise l’objectif de développement ({best.objective:.4f}).",
+                 f"Le meilleur score sans choc revient à {clean} ({z.loc[clean, 'clean']:.4f})."]
+        if not stress.empty:
+            lines.append(f"Le scénario le plus défavorable en moyenne est {stress.idxmin()} "
+                         f"({stress.min():.4f}, variation de {stress.min()-best.clean:+.4f}).")
+        if self.adapt:
+            applied = self.champion_.endswith("+iw") and self.domain_.used
+            lines.append("Pondération de déploiement " + ("activée." if applied else "inactive."))
+        lines.append("Les scores de sélection nécessitent une confirmation sur une population indépendante.")
+        return " ".join(lines)
+
+    def evaluate(self, data):
+        d = as_frame(data)
+        return pd.Series(_metrics(self.task_, _target(d, self.response_, self.task_), self.predict(d), self.labels_))
+
+    def compare(self, challenger, *, n_resamples=500):
+        """Paired uncertainty over fold scores, descriptive when training sets overlap."""
+        pivot = self.scores_.query("scenario == 'clean'").pivot(index="fold", columns="model", values="score")
+        return bootstrap_interval(lambda a, b: np.mean(a-b), pivot[self.champion_], pivot[challenger],
+                                  n_resamples=n_resamples, random_state=self.random_state)
+
+    def explain(self, data, *, repeats=5):
+        """Held-out permutation importance, including negative drops and uncertainty."""
+        d = as_frame(data)
+        if repeats < 1:
+            raise ValueError("At least one permutation.")
+        x = d[self.features_].copy()
+        y = _target(d, self.response_, self.task_)
+        def score(z):
+            return _metrics(self.task_, y, _predict(self.model_, z, self.task_), self.labels_)["score"]
+        baseline = score(x)
+        rng = np.random.default_rng(self.random_state)
+        rows = []
+        for c in x:
+            perturbed = x.copy()
+            drops = []
+            for _ in range(repeats):
+                perturbed[c] = rng.permutation(x[c].to_numpy())
+                drops.append(baseline-score(perturbed))
+            rows.append(dict(feature=c, mean_drop=np.mean(drops), sd=np.std(drops),
+                             positive_fraction=np.mean(np.array(drops) > 0)))
+        return pd.DataFrame(rows).sort_values("mean_drop", ascending=False, ignore_index=True)

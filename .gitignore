@@ -7,3 +7,8 @@ __pycache__/
 build/
 .pytest_cache/
 .env
+.polystat/
+spark-warehouse/
+metastore_db/
+derby.log
+artifacts/

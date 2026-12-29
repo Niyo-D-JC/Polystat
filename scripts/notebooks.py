@@ -370,3 +370,59 @@ curve = ps.ZeroCurve([1, 3, 5], [.025, .03, .032])
 print(ps.stress_bond(stress, "Alpha", curve, maturity=5, coupon_rate=.04, base_spread_bps=100))
 assert allocation.weights @ firms.intensity <= 120.000001
 display(ps.allocation_plot({"Référence": reference, "Contraintes ESG": allocation}))""")])
+
+create("19_validation_et_competition.ipynb", "Revue indépendante et compétition",
+       "Étude hors ligne sur des prêts simulés. Les limites de revue sont illustratives. "
+       "Toutes les décisions de sélection utilisent les données de développement.", [
+("## 1. Comparer les modèles sur les mêmes périodes et les mêmes chocs", """import numpy as np
+import pandas as pd
+import polystat as ps
+sys.path.insert(0, str(ROOT/'examples'))
+from risk_study import compare, loss_bridge, climate
+run, result, train, test = compare()
+print(run.metric_, run.champion_)
+print(run.fold_info_)
+print(run.leaderboard_.round(5))
+print(run.scores_.groupby(["model", "scenario"]).score.mean().unstack().round(4))
+print(run.evaluate(test).round(5))"""),
+("## 2. Détecter les changements de population sans utiliser les cibles externes", """audit = ps.adversarial_validation(
+    train, test[run.features_], columns=run.features_)
+print("AUC de domaine", round(audit.auc, 4), "Décision", audit.reason)
+print("Effectif pondéré", round(audit.effective_n, 1))
+print(audit.shifts.round(4).to_string(index=False))
+print(result.tables["Dérive conditionnelle"].round(4).to_string(index=False))"""),
+("## 3. Examiner les diagnostics et les inconnues", """print(result.findings().round(4).to_string(index=False))
+print(result.tables["Calibration"][["level","bias","interpretation"]].to_string(index=False))
+print(result.tables["Incertitude"].round(4))
+print(result.tables["Méthodes"].to_string(index=False))"""),
+("## 4. Expliquer une prévision par rapport à une ligne de référence", """print(run.explain(test).round(4))
+local = ps.local_explanation(run.predict, test[run.features_].iloc[[0]],
+    train[run.features_].iloc[[1]], permutations=64)
+print(local.round(5))
+print(local.attrs)
+assert abs(local.attrs["residual"]) < 1e-8"""),
+("## 5. Rapprocher les variations et tester des scénarios climatiques", """bridge = loss_bridge()
+print(bridge.totals.round(2))
+display(bridge.plot())
+stress, accounts = climate()
+print(stress.summary.round(2).to_string(index=False))
+print(accounts[["id", "year", "scenario", "stressed_ebitda", "stressed_pd"]].round(4))"""),
+("## 6. Simuler des facteurs dépendants et rechercher un seuil de rupture", """factors = ps.factor_scenarios({"rates":0., "stocks":0.}, [[.0001,-.0002],[-.0002,.0064]],
+                              draws=20000, df=6)
+tail = ps.stress_losses(factors, lambda f: pd.DataFrame({
+    "obligations": 500000*4*f.rates, "actions": -300000*f.stocks}))
+print("Perte moyenne en queue", round(tail["expected_shortfall"], 2))
+print(tail["contributions"].round(2))
+print(ps.reverse_stress(lambda x: 100000*x+25000*x*x, 50000))"""),
+("## 7. Archiver une version et la recharger sur la même population", """from tempfile import TemporaryDirectory
+with TemporaryDirectory() as folder:
+    store = ps.WorkRegistry(folder)
+    key = store.save("etude", run, author="Démo", description="Sélection sur périodes disjointes",
+                     data=train, metrics=run.evaluate(test), revision="v1")
+    restored = store.load("etude", key, trusted=True)
+    print(store.history("etude")[["revision","status","metric.auc"]])
+    np.testing.assert_allclose(restored.predict(test), run.predict(test))
+report = ps.RiskReport.from_validation(result).add_competition(run, test)
+report.add_attribution(bridge).add_stress(stress)
+print([page.title for page in report.pages])
+# report.bundle(ROOT/"reports", "Revue")  # éditions HTML, Excel, Word, PDF, PowerPoint""")])
