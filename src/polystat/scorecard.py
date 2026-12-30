@@ -143,6 +143,9 @@ class Scorecard(BaseEstimator):
         from .discretization.design import BinnedDesign, configured
         if isinstance(y,pd.Series) and not y.index.equals(X.index):
             raise ValueError("Target index must match X.")
+        if (isinstance(y,pd.Series) and y.name in X and y.name not in self.exclude
+                and X[y.name].astype(object).equals(y.astype(object))):
+            raise ValueError("Retirer la colonne cible des covariables.")
         y=binary(y)
         if self.base_odds<=0 or self.pdo<=0 or self.n_grades<1 or len(X)!=len(y): raise ValueError("Invalid score scale or data.")
         self.columns_=[c for c in X if c not in self.exclude]

@@ -59,8 +59,10 @@ for key, estimator in [("lgd", ps.LGDModel), ("ccf", ps.CCFModel), ("ead", ps.EA
     fitted.contrasts().to_csv(OUTPUT / (key + "_contrasts.csv"))
 display(pd.DataFrame(metrics).T)"""),
     ])
+    for index, cell in enumerate(notebook.cells):
+        cell.id = f"step-{index:02d}"
     nbformat.validate(notebook)
-    nbformat.write(notebook,path)
+    path.write_text(nbformat.writes(notebook) + "\n", encoding="utf-8", newline="\n")
     return path
 
 

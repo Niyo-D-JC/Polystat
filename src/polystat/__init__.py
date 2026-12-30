@@ -17,7 +17,7 @@ from .domain import (
 )
 from .explain import grouped_permutation,partial_dependence,ale,native_importance,shap_values
 from .dashboard import Dashboard,credit_dashboard,survival_dashboard
-__version__="0.4.0"
+__version__="0.1.0"
 
 from .partitions import DataPartitions
 from .landmark import LandmarkFeatures

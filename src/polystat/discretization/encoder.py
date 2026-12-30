@@ -71,10 +71,14 @@ class Discretizer(TransformerMixin, BaseEstimator):
         for key in ("fixed_splits","special_values"):
             if cfg[key] is None:
                 cfg[key] = []
-        if self.reference == "manual" and not (isinstance(choice,dict) or
+        self._check_reference(name,choice)
+        return cfg,choice
+
+    def _check_reference(self, name, choice):
+        """Enforce the manual reference contract on both initial assignments and later edits."""
+        if self.reference == "manual" and not (isinstance(choice,dict) and set(choice) == {"value"} or
                 isinstance(choice,str) and choice not in ("manual","lowest","highest","first","auto")):
             raise ValueError(f"Référence explicite requise pour {name}.")
-        return cfg,choice
 
     def fit(self, X, y=None):
         """Learn cuts, level maps, references and statistics from aligned training pairs only.
@@ -100,6 +104,8 @@ class Discretizer(TransformerMixin, BaseEstimator):
         if (self.encoding == "woe" and not binary) or (self.encoding in ("woe","mean") and y is None):
             raise ValueError("Le codage demandé est incompatible avec la cible.")
         z = None if y is None else response(y,d.index,self.target,True)
+        if isinstance(y,pd.Series) and y.name in d and d[y.name].astype(object).equals(y.astype(object)):
+            raise ValueError("Retirer la colonne cible des covariables avant l’apprentissage.")
         specs = {}
         for name in track(selected,"Discrétisation des covariables"):
             cfg,choice = self._options(name)
@@ -184,6 +190,7 @@ class Discretizer(TransformerMixin, BaseEstimator):
         """Change one fitted contrast by code, anchor or direction. Refit any downstream estimator."""
         check_is_fitted(self,"specs_")
         spec = self.specs_[variable]
+        self._check_reference(variable,reference)
         spec["reference"] = choose_reference(spec,reference)
         self.references = {**(self.references or {}),variable:deepcopy(reference)}
         self.revision_ += 1
@@ -203,6 +210,7 @@ class Discretizer(TransformerMixin, BaseEstimator):
             raise ValueError("Révision réservée à la variable numérique et aux données d’apprentissage initiales.")
         cfg,choice = self._options(variable)
         if reference is not None:
+            self._check_reference(variable,reference)
             choice = reference
         elif self.reference == "manual" or isinstance(choice,dict) or choice not in ("auto","first","lowest","highest"):
             raise ValueError("Confirmer explicitement la référence après changement des bornes.")

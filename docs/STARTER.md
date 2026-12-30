@@ -6,7 +6,7 @@ Consulter `ps.transpositions()` pour les changements de cible et d’unité poss
 
 `ps.starter_notebook` inspecte les données et écrit un fichier Jupyter modifiable. L’apprentissage,
 les figures, les interprétations et l’export s’exécutent ensuite dans le noyau Python de l’analyste.
-Les cinq exemples sont exécutés sur des données artificielles.
+Les six exemples sont exécutés sur des données artificielles.
 
 Le [notebook temporel](../notebooks/23_series_temporelles.ipynb) illustre la sélection à origines
 glissantes, les modèles à correction d'erreur et les projections ARIMA–GARCH. Renseigner
@@ -19,6 +19,14 @@ comparer des [stratégies d'imputation](IMPUTATION.md) avec `imputation`.
 | [Crédit](../notebooks/20_starter_credit.ipynb) | Le classement et la calibration tiennent-ils sur les dates suivantes ? | 240 probabilités dans l’ordre du gabarit |
 | [Marché](../notebooks/21_starter_marche.ipynb) | La médiane des modèles progresse-t-elle face au cours inchangé ? | 3 prix projetés et un tableau des erreurs |
 | [Survie](../notebooks/22_starter_survie.ipynb) | Quel modèle classe le mieux les risques en présence de censure ? | 80 scores de risque relatif |
+| [Séries](../notebooks/23_series_temporelles.ipynb) | Quel modèle retenir par horizon ? | Prévisions et volatilité à 1, 5 et 10 pas |
+| [Imputation](../notebooks/24_imputation_credit.ipynb) | Quelle méthode améliore le modèle final ? | Comparaison par pli et soumission |
+| [Discrétisation](../notebooks/25_discretisation_credit.ipynb) | Comment choisir les seuils et lire les contrastes ? | Classes, références, tests, PSI et JSON |
+
+Les parcours de crédit activent la [discrétisation](DISCRETISATION.md) sur tous les prédicteurs
+par défaut. `discretization={"columns":["usage"],"reference":"highest"}` limite les classes
+à l’utilisation du crédit et choisit la moyenne de cible la plus élevée pour référence.
+Pour une étude supervisée générale binaire ou continue, activer explicitement ce paramètre.
 
 ## Démarrer en deux étapes
 

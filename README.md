@@ -22,6 +22,32 @@ des entrées dans `etude_inputs/`. Si la cible reste ambiguë, le parcours d’e
 
 [Guide du générateur](docs/STARTER.md) · [Crédit](notebooks/20_starter_credit.ipynb) · [Marché](notebooks/21_starter_marche.ipynb) · [Survie](notebooks/22_starter_survie.ipynb)
 
+## Discrétiser les variables d’un modèle de crédit
+
+Par défaut, les modèles PD, LGD, CCF et EAD discrétisent toutes les covariables.
+L’option `columns` limite cette étape aux champs choisis et `discretization=False`
+conserve le prétraitement continu des régressions et forêts.
+
+```python
+import polystat as ps
+
+data = ps.credit_risk_demo()
+train = data.loc[data.year < 2022]
+X = train[["usage", "coverage", "overdue", "segment"]]
+model = ps.PDModel(discretization={
+    "columns": ["usage", "coverage", "segment"],
+    "method": "quantile", "reference": "lowest",
+    "per_column": {
+        "usage": {"method": "tree", "fixed_splits": [.5]},
+        "coverage": {"method": "merge", "reference": "highest"},
+    },
+}).fit(X, train["default"])
+print(model.discretizer_.reference_table_)
+print(model.contrasts())
+```
+
+[Guide des coupures et références](docs/DISCRETISATION.md) · [Notebook de crédit exécuté](notebooks/25_discretisation_credit.ipynb)
+
 ## Prévoir une série et sa volatilité
 
 Installer les dépendances facultatives avec `python -m pip install -e ".[timeseries]"`.
@@ -120,7 +146,7 @@ Les exemples livrés utilisent uniquement des données artificielles.
 Avec Python 3.10 ou plus récent, activer un environnement virtuel et exécuter
 `python -m pip install -e .` à la racine du dépôt pour utiliser les sources locales.
 Les options disponibles sont `.[yahoo]`, `.[boosting]`, `.[shap]`, `.[notebooks]`, `.[qa]`,
-`.[data]`, `.[spark]`, `.[timeseries]`, `.[progress]`, `.[umap]` et `.[reports]`. Pour les cinq éditions du rapport, installer
+`.[data]`, `.[spark]`, `.[timeseries]`, `.[binning]`, `.[progress]`, `.[umap]` et `.[reports]`. Pour les cinq éditions du rapport, installer
 `python -m pip install -e ".[reports]"`. Le moteur de recommandations et les interprétations
 fonctionnent sans serveur ni clé. Les sources externes de cours restent facultatives.
 
@@ -423,10 +449,11 @@ python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les onze notebooks thématiques et les cinq exemples générés enregistrent les figures au format Plotly
+Les onze notebooks thématiques et les six exemples générés enregistrent les figures au format Plotly
 pour un lecteur compatible. `scripts/check_starters.py` utilise `.[notebooks]` et réexécute les
 trois premières démonstrations artificielles dans des noyaux indépendants.
 `python scripts/check_econometrics.py` vérifie les notebooks 23 et 24 avec `.[timeseries,notebooks]`.
+`python scripts/check_discretization.py` exécute le notebook 25, contrôle la soumission et recharge les partitions JSON.
 Le test d’intégration Spark utilise une session Java locale. Pour l’activer dans PowerShell,
 définir `$env:POLYSTAT_SPARK_TEST="1"` avant les tests. Les agrégations peuvent être
 exécutées sur le moteur de données. L’ajustement des modèles est local et borné en nombre de lignes.

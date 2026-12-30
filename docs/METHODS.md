@@ -15,6 +15,10 @@ Le [guide à maturité](CREDIT_LIFETIME.md) distingue les pertes comptables pond
 par scénario des paramètres de capital et expose les limites des simulations.
 
 ## ChiMerge
+
+Les [partitions de covariables](DISCRETISATION.md) sont apprises séparément dans chaque pli.
+Leurs tests de séparation et de stabilité doivent être examinés sur une population indépendante.
+
 Pré-bins de quantiles disjoints, table 2 lignes par paires de bins adjacents,
 colonnes de classes. La plus forte p-value indique le plus faible désaccord
 statistique (contrairement à la fusion du p minimal dans le script fourni).

@@ -249,4 +249,8 @@ def boundaries(x, y, cfg, locks, categorical=False):
         if method in ("merge","chimerge"):
             cuts = _merge(x,y,cuts,cfg,locks)
     result, direction = _partition(x,y,cuts,locks,cfg)
+    while method in ("merge","chimerge") and len(result) < len(cuts):
+        # A constraint-driven merge changes both adjacent tests. Recheck the new neighbors.
+        cuts = _merge(x,y,result,cfg,locks)
+        result, direction = _partition(x,y,cuts,locks,cfg)
     return [float(v) for v in result], direction, status

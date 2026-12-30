@@ -79,6 +79,7 @@ test_rare_and_unseen (test_discretization.DiscretizerTests.test_rare_and_unseen)
 test_reference_extrema_and_ties (test_discretization.DiscretizerTests.test_reference_extrema_and_ties) ... ok
 test_scorecard_reference_points (test_discretization.DiscretizerTests.test_scorecard_reference_points) ... ok
 test_sklearn_cv_training_only (test_discretization.DiscretizerTests.test_sklearn_cv_training_only) ... ok
+test_target_column_is_not_a_predictor (test_discretization.DiscretizerTests.test_target_column_is_not_a_predictor) ... ok
 test_validation_and_stability (test_discretization.DiscretizerTests.test_validation_and_stability) ... ok
 test_arima_garch_random_walk_variance (test_econometrics.EconometricsTests.test_arima_garch_random_walk_variance) ... ok
 test_autoregression_smoothing_and_seasonality (test_econometrics.EconometricsTests.test_autoregression_smoothing_and_seasonality) ... ok
@@ -229,6 +230,6 @@ test_target_transpositions (test_tasks.SpecializedTasks.test_target_transpositio
 test_temporal (test_tasks.SpecializedTasks.test_temporal) ... ok
 
 ----------------------------------------------------------------------
-Ran 229 tests in 77.648s
+Ran 230 tests in 108.753s
 
 OK (skipped=1)

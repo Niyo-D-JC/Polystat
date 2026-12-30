@@ -17,7 +17,7 @@ from .exposure import _inputs
 from .discrimination import somers_d
 
 
-def _check_data(X, y=None, columns=None):
+def _check_data(X, y=None, columns=None, *, fitting=False):
     """Validate a predictor DataFrame and its response alignment or compatibility with a previously
     fitted schema.
     """
@@ -28,6 +28,9 @@ def _check_data(X, y=None, columns=None):
     if y is not None:
         if isinstance(y, pd.Series) and not y.index.equals(X.index):
             raise ValueError("Target index must match X in the same order.")
+        if (fitting and isinstance(y,pd.Series) and y.name in X
+                and X[y.name].astype(object).equals(y.astype(object))):
+            raise ValueError("Retirer la colonne cible des covariables.")
         if len(finite(y, 1)) != len(X):
             raise ValueError("One target per row required.")
 
@@ -69,7 +72,7 @@ class PDModel(BaseEstimator):
         """Learn preprocessing and a probability-of-default model on aligned predictors and binary
         outcomes containing both classes. Reset previous calibration and return self.
         """
-        _check_data(X, y)
+        _check_data(X, y, fitting=True)
         labels = binary(y)
         if self.method == "scorecard":
             self.pre_ = None
@@ -167,7 +170,7 @@ class _ConditionalModel(BaseEstimator):
         """Learn the conditional parameter from finite outcomes and aligned predictors. Store a
         constant predictor when the eligible outcome is constant.
         """
-        _check_data(X, y)
+        _check_data(X, y, fitting=True)
         target = finite(y, 1)
         if self.method not in ("fractional", "ridge", "forest"):
             raise ValueError("Use fractional, ridge or forest.")

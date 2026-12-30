@@ -1,5 +1,9 @@
 # Définir et valider les classes de crédit
 
+Ce guide traite des classes de scores après modélisation. Pour construire les intervalles
+des variables explicatives et fixer les modalités de référence avant estimation, consulter
+le [guide de discrétisation](DISCRETISATION.md).
+
 Le [rapport interactif](../reports/Polystat_ESG.html) et le [notebook 18](../notebooks/18_classes_climat_esg.ipynb)
 illustrent la démarche sur six cohortes simulées. Les bornes et seuils de l’exemple ne constituent
 aucun minimum prudentiel. L’établissement doit justifier les segments, l’unité d’observation,

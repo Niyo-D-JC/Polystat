@@ -6,6 +6,14 @@ Le module `polystat.credit` estime le risque de contrats sains à un horizon com
 On peut aussi importer les fonctions directement depuis `polystat`. Les colonnes
 d’entrée sont configurables. Utiliser des taux en décimales et une monnaie commune.
 
+## Discrétisation et références
+
+Les nouveaux ajustements PD, LGD, CCF et EAD discrétisent par défaut les prédicteurs de chaque composante.
+Le [guide de discrétisation](DISCRETISATION.md) décrit les seuils protégés, le codage, les références
+manuelles et l’évaluation hors période. Le [notebook 25](../notebooks/25_discretisation_credit.ipynb)
+illustre les quatre paramètres. Dans un portefeuille ajusté, consulter par exemple
+`model.models_["lgd"].discretizer_.reference_table_`.
+
 ## Première analyse
 
 ```python

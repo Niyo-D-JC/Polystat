@@ -33,7 +33,7 @@ def main():
         assert ps.Discretizer.from_json(folder/(target+"_bins.json")).target == target
     assert pd.read_csv(folder/"fold_bins.csv").fold.nunique() == 3
     assert pd.read_csv(folder/"bin_psi.csv").psi.ge(0).all()
-    nbformat.write(book,path)
+    path.write_text(nbformat.writes(book) + "\n", encoding="utf-8", newline="\n")
     log = ROOT/"notebook-results.txt"
     lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     lines = [entry for entry in lines if not entry.startswith("PASS 25_")]

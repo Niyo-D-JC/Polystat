@@ -145,8 +145,9 @@ def plot(tables, name, monitoring):
     else:
         subset = monitoring.detail[monitoring.detail.variable == name]
         for label,group in subset.groupby("bin",sort=False):
-            fig.add_bar(x=group.period,y=group.frequency,name=label,legendgroup=label)
-            fig.add_scatter(x=group.period,y=group.target_mean,mode="lines+markers",name=label+" · cible",
+            periods = group.period.astype(str) if isinstance(group.period.dtype,pd.PeriodDtype) else group.period
+            fig.add_bar(x=periods,y=group.frequency,name=label,legendgroup=label)
+            fig.add_scatter(x=periods,y=group.target_mean,mode="lines+markers",name=label+" · cible",
                             secondary_y=True,legendgroup=label)
         fig.update_layout(barmode="stack")
     fig.update_yaxes(title="Part de la population",tickformat=".0%",secondary_y=False)

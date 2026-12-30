@@ -93,6 +93,8 @@ class DiscretizerTests(unittest.TestCase):
         self.assertEqual(z.region__MISSING.tolist(),[0,0,1,0])
         self.assertEqual(z.drop(columns="other").sum(axis=1).tolist(),[1.,0.,1.,1.])
         pd.testing.assert_series_equal(z.other,x.other)
+        with self.assertRaises(ValueError):
+            m.set_reference("region","lowest")
 
     def test_rare_and_unseen(self):
         d = pd.DataFrame(dict(code=["X"]*60+["Y"]*34+["R1"]*3+["R2"]*3))
@@ -162,6 +164,14 @@ class DiscretizerTests(unittest.TestCase):
         self.assertGreater(drift.summary.psi.max(),0.)
         self.assertIsInstance(m.plot("x",drift).to_json(),str)
         self.assertIsInstance(m.plot("x").to_json(),str)
+        months = pd.date_range("2020-01-01",periods=len(x)).to_period("M")
+        self.assertIsInstance(m.plot("x",m.stability(x,y,period=months)).to_json(),str)
+
+    def test_target_column_is_not_a_predictor(self):
+        d = self.d.assign(default=self.y)
+        for model in (ps.Discretizer(), ps.PDModel(), ps.Scorecard()):
+            with self.assertRaises(ValueError):
+                model.fit(d,d.default)
 
     def test_fail_incompatible(self):
         for cfg in [dict(max_bins=1,fixed_splits=[0.]),dict(fixed_splits=[-30.]),dict(min_events=480),
