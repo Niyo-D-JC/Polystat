@@ -7,6 +7,10 @@ vides dans `artifacts/starters/`, lancer `python examples/task_starters.py` depu
 
 ## Un même contrat pour le code et Jupyter
 
+Le [guide des séries temporelles](SERIES_TEMPORELLES.md) détaille les modèles disponibles
+avec `task="time_series"`. Le [guide de l'imputation](IMPUTATION.md) explique comment
+ajuster les variables prédictives dans chaque bloc d'apprentissage et contrôler les masques.
+
 ```python
 import polystat as ps
 

@@ -60,16 +60,22 @@ def generation(s):
     o, rng = s.options, np.random.default_rng(s.seed)
     n = positive(o.get("samples", 100), "samples")
     method = o.get("method", "tabular")
-    data = s.d[s.cols]
+    data, = s.complete(s.d)
+    # Missingness indicators are auxiliary model inputs, never synthetic output fields or pixels.
+    data = data[s.cols]
     if n*max(len(s.cols), o.get("length", 40) if method == "text" else 1) > 10_000_000:
         raise ValueError("Réduire le volume de génération.")
     if method == "text":
         if len(s.cols) != 1:
             raise ValueError("Préciser une seule colonne de texte.")
-        return _text(data.iloc[:, 0], n, positive(o.get("length", 40), "length"), rng)
-    if method == "image":
+        generated = _text(data.iloc[:, 0], n, positive(o.get("length", 40), "length"), rng)
+    elif method == "image":
         k = positive(o.get("components", min(12, len(data)-1, len(s.cols))), "components")
-        return _images(data, o.get("image_shape", []), n, k, rng)
+        generated = _images(data, o.get("image_shape", []), n, k, rng)
+    if method in ("text","image"):
+        generated.tables.update(s.tables)
+        generated.fitted.update(s.fitted)
+        return generated
     if method != "tabular" or len(data) < 2 or len(s.cols) > 1000:
         raise ValueError("Méthodes tabular, text et image. Table de 2 lignes minimum et 1000 variables maximum.")
     latent, marginals = [], {}
@@ -94,4 +100,4 @@ def generation(s):
     out = out.mask(missing)
     shift = covariate_shift(data, out)
     duplicates = pd.util.hash_pandas_object(out, index=False).isin(pd.util.hash_pandas_object(data, index=False))
-    return TaskResult(out, dict(samples=n, exact_match_share=duplicates.mean()), dict(stability=shift))
+    return TaskResult(out, dict(samples=n, exact_match_share=duplicates.mean()), dict(s.tables, stability=shift), s.fitted)

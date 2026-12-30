@@ -97,7 +97,7 @@ print("Polystat", ps.__version__, "· Graine", PLAN.random_state)
         """)
 
 
-def exploratory(cells):
+def exploratory(cells, plan):
     """Emit quality, association and problem-definition cells for an undetermined supervised
     objective.
     """
@@ -108,6 +108,19 @@ def exploratory(cells):
         display(quality.sort_values("missing_fraction", ascending=False))
         display(ps.missingness(quality))
         """)
+    if plan.imputation is not None:
+        cells.section("Reconstituer les valeurs absentes",
+            "Les erreurs sur les cellules masquées mesurent la reconstruction. Conserver les données brutes pour "
+            "toute évaluation ultérieure et réapprendre l’imputation dans chaque pli.",
+            """
+            comparison = ps.compare_imputations(raw, PLAN.imputation, columns=PLAN.features,
+                time_col=PLAN.time_col, group_col=PLAN.group_col, folds=PLAN.folds,
+                gap=PLAN.gap, random_state=PLAN.random_state, history_col=PLAN.history_col)
+            display(comparison.leaderboard)
+            display(comparison.imputer.audit_)
+            completed = comparison.imputer.transform(raw)
+            display(completed.describe(include="all").T)
+            """)
     cells.section("Relations exploratoires",
         "Les corrélations sont descriptives. Identifier les clés, les dépendances temporelles et la cible avant toute sélection.",
         """
@@ -246,7 +259,7 @@ def tabular(cells, plan, has_test):
                                    dev[PLAN.target].value_counts(normalize=True).rename("part")], axis=1))
                 """)
     cells.section("Prétraitement et compétition",
-        "Le moteur apprend dans les plis un filtre de support, une imputation médiane, le traitement des extrêmes "
+        "Le moteur apprend dans les plis le filtre de support, l’imputation, le traitement des extrêmes "
         "et le codage des catégories. Il compare les candidats sur les mêmes perturbations. "
         "Lire les scores par scénario et les modèles écartés avant de figer les choix.",
         """
@@ -255,16 +268,59 @@ def tabular(cells, plan, has_test):
                 target=PLAN.target, task=PLAN.task, features=PLAN.features,
                 time_col=PLAN.time_col, group_col=PLAN.group_col, domain_col=PLAN.domain_col,
                 available_col=PLAN.available_col, folds=split.folds, gap=PLAN.gap,
+                imputation=PLAN.imputation, history_col=PLAN.history_col,
+                discretization=PLAN.discretization,
                 repeats=2 if PLAN.rigorous else 1, random_state=PLAN.random_state,
             ).fit(dev)
         display(study.fold_info_)
         display(study.feature_plan_)
         display(study.leaderboard_)
+        if PLAN.imputation is not None:
+            display(study.imputation_results_)
+            print("Imputation retenue", study.best_imputation_)
+            if study.imputer_ is not None:
+                display(study.imputer_.audit_)
         print(study.decision())
         performance = study.scores_.groupby(["model", "scenario"]).score.mean().unstack()
         display(go.Figure(go.Heatmap(z=performance.to_numpy(), x=performance.columns, y=performance.index,
                                     colorscale="Teal")).update_layout(title="Scores par scénario"))
         """)
+    if plan.discretization is not False:
+        cells.section("Classes des covariables et modalités de référence",
+            "Les seuils et les références sont appris par pli, puis réestimés sur le développement. "
+            "Chaque indicatrice s’interprète par rapport à la classe omise pour la même variable. "
+            "Les écarts bruts de cible peuvent différer des effets conditionnels du modèle. "
+            "Ne pas modifier les classes à partir des résultats de validation.",
+            """
+            disc = study.discretizer_
+            display(disc.reference_table_)
+            display(study.fold_bins_.head(15))
+            profiles = pd.concat(disc.tables_, names=["variable", "bin"])
+            display(profiles)
+            focus = disc.columns_[0]
+            display(disc.plot(focus))
+            if hasattr(study.model_.steps[-1][1], "coef_"):
+                display(study.contrasts())
+            """)
+        cells.section("Homogénéité, séparation et dérive hors apprentissage",
+            "Examiner les différences entre classes adjacentes et les écarts internes. Un test non significatif "
+            "ne démontre pas l’homogénéité. Les valeurs q corrigent les comparaisons multiples par famille. "
+            "Adapter le regroupement mensuel à la maturité des cibles et aux effectifs observés.",
+            """
+            frozen = study.binning_inputs(validation)
+            outcome = validation[PLAN.target]
+            segment = validation[PLAN.segment_col] if PLAN.segment_col else None
+            checks = disc.validate(frozen, outcome, subgroup=segment if segment is not None and segment.notna().all() else None)
+            display(checks.between)
+            display(checks.adjacent)
+            display(checks.within)
+            period = validation[PLAN.time_col] if PLAN.time_col else None
+            if period is not None and pd.api.types.is_datetime64_any_dtype(period):
+                period = period.dt.strftime("%Y-%m")
+            drift_bins = disc.stability(frozen, outcome, period=period)
+            display(drift_bins.summary)
+            display(disc.plot(focus, drift_bins))
+            """)
     cells.section("Geler le modèle et préparer les prévisions",
         "Le modèle retenu reste entraîné sur le développement. La calibration sert aux diagnostics et aux intervalles. "
         "Les contraintes de sortie sont appliquées de la même façon à chaque population. "
@@ -512,6 +568,62 @@ def market(cells):
         """)
 
 
+def temporal_review(cells):
+    """Display uncertainty, dependence, residual checks and variance forecasts in the time-series notebook."""
+    cells.section("Prévisions et incertitude",
+        "Survoler les points pour lire les valeurs et utiliser la légende pour isoler un modèle. "
+        "La sélection économétrique utilise les erreurs arrivées à maturité au début de la validation. "
+        "Contrôler le nombre d’origines et la couverture. Les bandes finales réutilisent les erreurs disponibles.",
+        """
+        out = study.output
+        low, high = ("lower", "upper") if "lower" in out else ("lower90", "upper90")
+        fig = go.Figure()
+        fig.add_scatter(x=out.index, y=out[low], mode="lines", line_width=0, showlegend=False)
+        fig.add_scatter(x=out.index, y=out[high], mode="lines", line_width=0, fill="tonexty",
+                        fillcolor="rgba(13,148,136,0.18)", name="Bande empirique")
+        fig.add_scatter(x=out.index, y=out.prediction, mode="lines+markers", name="Prévision", line_color="#0F766E")
+        if "forecasts" in study.tables:
+            for name, group in study.tables["forecasts"].groupby("model"):
+                fig.add_scatter(x=group.horizon, y=group.prediction, name=name, visible="legendonly")
+        display(fig.update_layout(template="plotly_white", xaxis_title="Horizon en pas", yaxis_title=PLAN.target))
+        """)
+    cells.section("Dépendance et équilibre de long terme",
+        "ADF et Phillips–Perron testent une racine unitaire. KPSS teste la stationnarité. "
+        "Examiner les niveaux et les différences, la tendance déterministe et les ruptures. "
+        "Justifier l’ordre d’intégration avant d’interpréter Engle–Granger, le rang de Johansen et la correction. "
+        "Le pouvoir prédictif au sens de Granger ne suffit pas à démontrer une causalité.",
+        """
+        if "correlogram" in study.tables:
+            corr = study.tables["correlogram"].iloc[1:]
+            fig = go.Figure()
+            for column in ["acf", "pacf"]:
+                fig.add_bar(x=corr.lag, y=corr[column], name=column.upper())
+            display(fig.update_layout(template="plotly_white", xaxis_title="Retard", yaxis_title="Corrélation"))
+            display(study.tables["stationarity"])
+            for name in ("engle_granger", "johansen", "ecm_cointegration", "vecm_alpha", "vecm_beta"):
+                if name in study.tables:
+                    print(name)
+                    display(study.tables[name])
+        else:
+            print("Ajouter models dans PLAN.task_options pour lancer les diagnostics économétriques.")
+        """)
+    cells.section("Résidus et volatilité conditionnelle",
+        "Examiner Ljung–Box sur les résidus et leurs carrés, puis ARCH LM. La volatilité concerne chaque pas "
+        "futur séparément. En mode residuals, elle porte sur l’erreur de prévision à l’horizon considéré. "
+        "Comparer les pertes QLIKE sur les mêmes échéances, à unité identique.",
+        """
+        if "volatility_backtest" in study.tables:
+            display(study.tables["volatility_backtest"])
+            fig = go.Figure()
+            for name, group in study.tables["volatility_forecasts"].groupby("model"):
+                fig.add_scatter(x=group.horizon, y=group.volatility, mode="lines+markers", name=name)
+            display(fig.update_layout(template="plotly_white", xaxis_title="Horizon en pas", yaxis_title="Volatilité"))
+        diagnostics = {k:v for k,v in study.tables.items() if k.endswith("_residuals")}
+        if diagnostics:
+            display(pd.concat(diagnostics, names=["diagnostic", "ligne"]))
+        """)
+
+
 def specialized(cells, plan, rename):
     """Write editable inputs, task-specific diagnostics, native exports and optional row submission."""
     spec = TASKS[plan.task]
@@ -521,6 +633,7 @@ def specialized(cells, plan, rename):
         """
         display(ps.task_catalog().loc[[PLAN.task]].T)
         print("Paramètres modifiables", PLAN.task_options)
+        print("Imputation des prédicteurs", PLAN.imputation)
         if PLAN.features:
             display(ps.profile(raw[PLAN.features]))
         if PLAN.outcomes:
@@ -540,6 +653,8 @@ def specialized(cells, plan, rename):
         display(study.plot())
         """)
     cells.section(*REVIEWS[plan.task])
+    if plan.task == "time_series":
+        temporal_review(cells)
     cells.section("Diagnostics et résultats", "Examiner la couverture des observations et les limites de chaque mesure.",
         """
         for name, table in study.tables.items():
@@ -578,7 +693,21 @@ study.forecasts.to_csv(OUTPUT / "forecasts.csv", index=False)'''
     else:
         extra = '''split.audit.to_csv(OUTPUT / "split.csv", index=False)
 study.leaderboard_.to_csv(OUTPUT / "leaderboard.csv")
+study.imputation_results_.to_csv(OUTPUT / "imputations.csv")
 study.scores_.to_csv(OUTPUT / "scenarios.csv", index=False)'''
+        if plan.discretization is not False:
+            extra += '''
+disc.to_json(OUTPUT / "bins.json")
+disc.reference_table_.to_csv(OUTPUT / "references.csv")
+profiles.to_csv(OUTPUT / "bin_profiles.csv")
+study.fold_bins_.to_csv(OUTPUT / "fold_bins.csv", index=False)
+drift_bins.detail.to_csv(OUTPUT / "bin_stability.csv", index=False)
+drift_bins.summary.to_csv(OUTPUT / "bin_psi.csv", index=False)
+checks.between.to_csv(OUTPUT / "between_bins.csv", index=False)
+checks.within.to_csv(OUTPUT / "within_bins.csv", index=False)
+checks.adjacent.to_csv(OUTPUT / "adjacent_bins.csv", index=False)
+if hasattr(study.model_.steps[-1][1], "coef_"):
+    study.contrasts().to_csv(OUTPUT / "contrasts.csv")'''
         if plan.stability:
             extra += '\nstability.to_csv(OUTPUT / "stability.csv")\nby_fold.to_csv(OUTPUT / "folds.csv", index=False)'
         extra += '\nif "test" in SOURCES:\n    scoring_shift.to_csv(OUTPUT / "scoring_shift.csv", index=False)'

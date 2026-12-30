@@ -98,18 +98,19 @@ def segmentation(s):
     g, cx, cy = s.plan.group_col, s.options["x_col"], s.options["y_col"]
     k = positive(s.options.get("k", 3), "k")
     weight = s.options.get("spatial_weight", .2)
+    channels, = s.complete(s.d)
     if (s.d.duplicated([g, cx, cy]).any() or not np.isfinite(weight) or weight < 0
-            or not np.isfinite(s.d[s.cols+[cx, cy]].to_numpy(float)).all()):
+            or not np.isfinite(s.d[[cx, cy]].to_numpy(float)).all() or not np.isfinite(channels.to_numpy(float)).all()):
         raise ValueError("Pixels uniques, coordonnées et canaux finis et poids spatial non négatif requis.")
     labels = np.zeros(len(s.d), int)
     for ids in track(s.d.groupby(g, observed=True).indices.values(), "Images"):
         pixels = s.d.iloc[ids]
-        x = np.c_[StandardScaler().fit_transform(pixels[s.cols]),
+        x = np.c_[StandardScaler().fit_transform(channels.iloc[ids]),
                   weight*StandardScaler().fit_transform(pixels[[cx, cy]])]
         if len(np.unique(x, axis=0)) < k:
             raise ValueError("Pixels distincts insuffisants pour le nombre de régions demandé.")
         labels[ids] = KMeans(k, n_init=10, random_state=s.seed).fit_predict(x)
-        if not s.tables and pixels[cx].nunique()*pixels[cy].nunique() <= 1_000_000:
+        if "image" not in s.tables and pixels[cx].nunique()*pixels[cy].nunique() <= 1_000_000:
             s.tables["image"] = pd.Series(labels[ids], index=pd.MultiIndex.from_frame(pixels[[cy, cx]])).unstack()
     return s.result(s.d, dict(region=labels), images=s.d[g].nunique(), k=k)
 

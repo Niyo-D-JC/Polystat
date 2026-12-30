@@ -22,6 +22,44 @@ des entrées dans `etude_inputs/`. Si la cible reste ambiguë, le parcours d’e
 
 [Guide du générateur](docs/STARTER.md) · [Crédit](notebooks/20_starter_credit.ipynb) · [Marché](notebooks/21_starter_marche.ipynb) · [Survie](notebooks/22_starter_survie.ipynb)
 
+## Prévoir une série et sa volatilité
+
+Installer les dépendances facultatives avec `python -m pip install -e ".[timeseries]"`.
+Le [notebook 23](notebooks/23_series_temporelles.ipynb) compare les prévisions à plusieurs horizons,
+teste la cointégration et estime la volatilité des erreurs de prévision.
+
+```python
+import polystat as ps
+
+etude = ps.time_series_study(
+    "data/starter_dynamics.csv", target="mesure", time_col="date", features=["facteur"],
+    models=["arima", "sarima", "ecm", "ardl", "vecm"], season=5, order=(1, 1, 0),
+    volatility=["arch", "garch", "egarch"], volatility_input="residuals", mean_model="arima",
+    horizons=[1, 5, 10], origins=10, step=5, imputation="ffill", target_fill="ffill",
+)
+print(etude.output)
+print(etude.tables["volatility_backtest"])
+```
+
+[Guide des séries temporelles](docs/SERIES_TEMPORELLES.md) · [Exemples reproductibles](examples/econometrics.py)
+
+## Choisir une imputation
+
+```python
+import polystat as ps
+
+ps.starter_notebook(
+    "data/credit_train.csv", "comparaison.ipynb", target="default", time_col="date",
+    id_col="id", imputation=["median", "predictive", "ffill"],
+)
+```
+
+`DataImputer` applique les règles apprises à un nouveau jeu de données. `compare_imputations`
+compare la reconstruction sur des observations masquées. `AutoCompetition` évalue chaque
+couple modèle et imputation sur les mêmes plis et scénarios.
+
+[Guide de l’imputation](docs/IMPUTATION.md) · [Notebook crédit exécuté](notebooks/24_imputation_credit.ipynb)
+
 ## Explorer les 19 tâches spécialisées
 
 ```python
@@ -82,7 +120,7 @@ Les exemples livrés utilisent uniquement des données artificielles.
 Avec Python 3.10 ou plus récent, activer un environnement virtuel et exécuter
 `python -m pip install -e .` à la racine du dépôt pour utiliser les sources locales.
 Les options disponibles sont `.[yahoo]`, `.[boosting]`, `.[shap]`, `.[notebooks]`, `.[qa]`,
-`.[data]`, `.[spark]` et `.[reports]`. Pour les cinq éditions du rapport, installer
+`.[data]`, `.[spark]`, `.[timeseries]`, `.[progress]`, `.[umap]` et `.[reports]`. Pour les cinq éditions du rapport, installer
 `python -m pip install -e ".[reports]"`. Le moteur de recommandations et les interprétations
 fonctionnent sans serveur ni clé. Les sources externes de cours restent facultatives.
 
@@ -385,9 +423,10 @@ python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les onze notebooks thématiques et les trois exemples générés enregistrent les figures au format Plotly
+Les onze notebooks thématiques et les cinq exemples générés enregistrent les figures au format Plotly
 pour un lecteur compatible. `scripts/check_starters.py` utilise `.[notebooks]` et réexécute les
-trois démonstrations artificielles dans des noyaux indépendants.
+trois premières démonstrations artificielles dans des noyaux indépendants.
+`python scripts/check_econometrics.py` vérifie les notebooks 23 et 24 avec `.[timeseries,notebooks]`.
 Le test d’intégration Spark utilise une session Java locale. Pour l’activer dans PowerShell,
 définir `$env:POLYSTAT_SPARK_TEST="1"` avant les tests. Les agrégations peuvent être
 exécutées sur le moteur de données. L’ajustement des modèles est local et borné en nombre de lignes.

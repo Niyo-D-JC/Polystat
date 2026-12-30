@@ -9,7 +9,8 @@ class Spec:
     """Describe the required roles, adjustable parameters, method and alternative estimand.
 
     'target', 'time_col' and 'group_col' are standard plan fields. Other role
-    names map to source columns. Only row tasks accept an independent score table.
+    names map to source columns. Row tasks accept an independent score table.
+    Time series can receive a separate scenario table for future regressors.
     """
     title: str
     roles: str
@@ -36,8 +37,9 @@ TASKS = {
     "density": Spec("Estimation de densité", "", "bandwidth",
         "Comparer les largeurs de noyau par log-vraisemblance hors pli sur des variables continues.",
         "Utiliser la log-densité négative comme score d’anomalie avec un seuil validé indépendamment."),
-    "time_series": Spec("Prévision, ruptures et volatilité", "target time_col", "horizons season decay window",
-        "Comparer des prévisions directes à origine glissante. Examiner les ruptures et la volatilité des variations.",
+    "time_series": Spec("Prévision, ruptures et volatilité", "target time_col",
+        "horizons season decay window models volatility origins step train_window order seasonal_order order_grid lags driver_lags rank trend distribution volatility_options volatility_input mean_model exog_mode target_fill",
+        "Comparer des modèles à origine glissante. Examiner la saisonnalité, les résidus, la cointégration et la variance conditionnelle.",
         "Construire une régression retardée avec lagged_supervised. Respecter les dates de maturité des cibles.", False, False),
     "ranking": Spec("Classement par requête", "target group_col", "top_k max_pairs",
         "Comparer les éléments d’une même requête par paires puis mesurer le NDCG sur des requêtes inédites.",

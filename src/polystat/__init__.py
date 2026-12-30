@@ -86,6 +86,11 @@ from .scenarios import (
 )
 from .reporting import RiskReport
 from .progress import progress
+from .imputation import DataImputer, ImputationStudy, compare_imputations, impute
+from .discretization import Discretizer, BinValidation, BinStability
+from .time_series import (
+    TimeSeriesModel, VolatilityModel, series_diagnostics, residual_tests, cointegration_tests, time_series_study,
+)
 from .tasks import (
     TaskResult, run_task, task_catalog, transpositions,
     survival_to_ordinal, person_period, ordinal_thresholds, lagged_supervised,

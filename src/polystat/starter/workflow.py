@@ -12,6 +12,7 @@ from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 from ..benchmarking import validation_folds
 from ..common import bh, survival_target
+from ..imputation import imputation_grid, _roles
 from ..monitoring import covariate_shift
 
 
@@ -34,9 +35,13 @@ def prepare_starter(data, plan, *, scoring=False):
     needed = set(plan.features)
     if plan.id_col:
         needed.add(plan.id_col)
+    if scoring and plan.imputation is not None:
+        for config in imputation_grid(plan.imputation).values():
+            if config is not None:
+                needed.update(c for c in _roles(config, plan.time_col, plan.history_col or plan.group_col) if c)
     if not scoring:
         needed.update(plan.outcomes)
-        needed.update(c for c in (plan.default_col, plan.closed_col, plan.group_col, plan.domain_col,
+        needed.update(c for c in (plan.default_col, plan.closed_col, plan.group_col, plan.domain_col, plan.history_col,
                                   plan.time_col, plan.available_col, plan.segment_col, plan.exposure_col) if c)
     if needed-set(d):
         raise ValueError(f"Champs manquants {sorted(needed-set(d))}.")

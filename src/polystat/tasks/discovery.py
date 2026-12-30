@@ -17,6 +17,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from ..progress import track
+from ..benchmarking import validation_folds
 from .core import TaskResult, positive
 
 
@@ -155,22 +156,33 @@ def density(s):
     Output log densities in the input coordinates, not probabilities.
     """
     target = s.d if s.test is None else s.test
-    x, z = (f[s.cols].to_numpy(float) for f in (s.d, target))
-    if not np.isfinite(x).all() or not np.isfinite(z).all() or len(x) < 4 or (np.ptp(x, axis=0) == 0).any():
-        raise ValueError("Variables numériques complètes non constantes et au moins quatre lignes requises.")
+    if len(s.d) < 4:
+        raise ValueError("Au moins quatre observations requises.")
+    def numeric(*blocks):
+        """Complete density coordinates within a split and exclude artificial missingness indicators."""
+        values = [frame[s.cols].to_numpy(float) for frame in s.complete(*blocks)]
+        if not all(np.isfinite(v).all() for v in values):
+            raise ValueError("Coordonnées numériques finies requises. Choisir une imputation adaptée.")
+        return values
+    folds = validation_folds(s.d, folds=min(s.plan.folds,len(s.d)), time_col=s.plan.time_col,
+                             group_col=s.plan.group_col, random_state=s.seed)
+    samples = [numeric(s.d.iloc[f.train],s.d.iloc[f.test]) for f in folds]
     widths = [s.options["bandwidth"]] if "bandwidth" in s.options else [.1, .25, .5, 1., 2.]
     rows = []
     for width in track(widths, "Largeurs du noyau"):
         if not np.isfinite(width) or width <= 0:
             raise ValueError("Largeur de noyau strictement positive requise.")
         pipe = make_pipeline(StandardScaler(), KernelDensity(bandwidth=width))
-        ll = np.empty(len(x))
-        for tr, va in KFold(min(s.plan.folds, len(x)), shuffle=True, random_state=s.seed).split(x):
-            pipe.fit(x[tr])
-            ll[va] = pipe.score_samples(x[va])-np.log(pipe[0].scale_).sum()
-        rows.append(dict(bandwidth=width, mean_log_density=ll.mean()))
+        ll = []
+        for train, validation in samples:
+            pipe.fit(train)
+            ll.extend(pipe.score_samples(validation)-np.log(pipe[0].scale_).sum())
+        rows.append(dict(bandwidth=width, mean_log_density=np.mean(ll)))
     table = pd.DataFrame(rows).sort_values("mean_log_density", ascending=False)
     best = table.bandwidth.iloc[0]
+    x, z = numeric(s.d, target)
+    if (np.ptp(x, axis=0) == 0).any():
+        raise ValueError("Coordonnées constantes après imputation.")
     model = make_pipeline(StandardScaler(), KernelDensity(bandwidth=best)).fit(x)
     s.tables["bandwidths"], s.fitted["model"] = table, model
     return s.result(target, dict(log_density=model.score_samples(z)-np.log(model[0].scale_).sum()), bandwidth=best)

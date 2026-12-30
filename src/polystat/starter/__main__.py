@@ -18,6 +18,9 @@ def main(args=None):
                                       "regression", "survival", "market", *TASKS], default="auto")
     cli.add_argument("--task-options", type=json.loads, help="Objet JSON des paramètres propres à la tâche")
     cli.add_argument("--progress", action="store_true")
+    cli.add_argument("--imputation", nargs="+", help="Stratégie ou liste de stratégies à comparer")
+    cli.add_argument("--discretization", type=json.loads, help="Booléen ou configuration JSON de discrétisation")
+    cli.add_argument("--history-col", help="Clé des historiques d’imputation")
     cli.add_argument("--domain", choices=["auto", "general", "credit", "market"], default="auto")
     cli.add_argument("--parameter", choices=["pd", "lgd", "ead", "ccf"])
     for name in ("id-col", "time-col", "group-col", "domain-col", "segment-col", "available-col", "exposure-col",
@@ -31,8 +34,9 @@ def main(args=None):
     cli.add_argument("--symbol", default="Série")
     cli.add_argument("--overwrite", action="store_true")
     options = vars(cli.parse_args(args))
-    if options["target"] and len(options["target"]) == 1:
-        options["target"] = options["target"][0]
+    for key in ("target", "imputation"):
+        if options[key] and len(options[key]) == 1:
+            options[key] = options[key][0]
     try:
         print(starter_notebook(**options))
     except (ValueError, FileExistsError, FileNotFoundError) as error:

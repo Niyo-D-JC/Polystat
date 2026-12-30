@@ -16,6 +16,8 @@ from .common import DEFAULT_RANDOM_STATE, finite, survival_target
 from .competition import StressScenario
 from .data import as_frame
 from .features import RobustPreprocessor
+from .imputation import imputation_grid, make_imputer
+from .discretization.design import BinnedDesign, contrast_table
 from .interpretation import recommend_methods
 from .monitoring import adversarial_validation
 from .survival import concordance, WeightedCox, PairwiseRanker, MartingaleForest
@@ -164,16 +166,28 @@ class AutoCompetition:
     def __init__(self, target, *, task="auto", features=None, exclude=(), time_col=None,
                  domain_col=None, group_col=None, available_col=None, folds=3, gap=0,
                  models=None, scenarios=None, repeats=2, adapt=False, stability_penalty=.1,
-                 random_state=DEFAULT_RANDOM_STATE):
+                 random_state=DEFAULT_RANDOM_STATE, imputation=None, history_col=None, discretization=False):
         """Configure response fields, protected split keys, candidate estimators and stress settings.
         adapt enables importance-weighted challengers and requires a separate deployment
-        population during fit.
+        population during fit. imputation may be a strategy name, an option
+        mapping, or a list of candidates. Each model and imputation combination
+        is estimated within every training fold and scored on identical stresses.
+        None preserves the original estimator-specific preprocessing.
+        history_col groups imputation histories without group_col's entity
+        purge. Use it for future observations of already known entities.
+        For binary or regression tasks, discretization=True learns all
+        predictor bins and reference dummies separately inside every fold.
+        A method or mapping configures the partition. Any explicitly selected
+        imputation runs before discretization.
         """
         self.target, self.task, self.features, self.exclude = target, task, features, exclude
         self.time_col, self.domain_col, self.group_col = time_col, domain_col, group_col
         self.available_col, self.folds, self.gap = available_col, folds, gap
         self.models, self.scenarios, self.repeats = models, scenarios, repeats
         self.adapt, self.stability_penalty, self.random_state = adapt, stability_penalty, random_state
+        self.imputation = imputation
+        self.history_col = history_col
+        self.discretization = discretization
 
     def _plan(self, data, columns):
         """Assess predictor support and suspected leakage on the first fitting block, then specify
@@ -214,14 +228,23 @@ class AutoCompetition:
                 and s.case_mix_column not in x for s in self.scenarios_)):
             raise ValueError("Scenarios need unique names and valid features.")
 
-    def _fit_one(self, prototype, x, y, weights):
+    def _fit_one(self, prototype, x, y, weights, config):
         """Clone and fit one candidate with fold-specific preprocessing and optional observation
         weights.
         """
         model = clone(prototype)
-        if self.task_ == "survival":
+        if self.task_ == "survival" and config is None:
             return model.fit(x, y, **({} if weights is None else {"sample_weight": weights}))
-        pipeline = make_pipeline(RobustPreprocessor(gaussian=False, min_support=.002), model)
+        steps = []
+        if config is not None:
+            steps.append(make_imputer(config, self.features_, self.time_col, self.history_col or self.group_col,
+                                      self.random_state))
+        if self.discretization is not False:
+            target = "binary" if self.task_ == "binary" else "continuous"
+            steps.append(BinnedDesign(target,self.discretization,random_state=self.random_state))
+        elif self.task_ != "survival":
+            steps.append(RobustPreprocessor(gaussian=False, min_support=.002))
+        pipeline = make_pipeline(*steps, model)
         kwargs = {} if weights is None else {pipeline.steps[-1][0]+"__sample_weight": weights}
         return pipeline.fit(x, y, **kwargs)
 
@@ -230,7 +253,7 @@ class AutoCompetition:
         Pass unlabeled deployment features only when adapt=True. Return self with leaderboard_,
         scores_ and model_.
         """
-        d = as_frame(data)
+        d = as_frame(data).reset_index(drop=True)
         if (not isinstance(self.repeats, int) or self.repeats < 1 or not np.isfinite(self.stability_penalty)
                 or self.stability_penalty < 0 or self.adapt != (deployment is not None)):
             raise ValueError("Check repeats and penalty. Deployment features required exactly when adapting.")
@@ -246,6 +269,8 @@ class AutoCompetition:
                 or (self.task_ == "survival") != (len(response) == 2)):
             raise ValueError("Check task and label fields.")
         self.response_ = response if len(response) == 2 else response[0]
+        if self.discretization is not False and self.task_ not in ("binary","regression"):
+            raise ValueError("Discrétisation supervisée disponible pour les tâches binaires et continues.")
         y = _target(d, self.response_, self.task_)
         is_class = self.task_ in ("binary", "multiclass")
         self.labels_ = np.unique(y) if is_class else None
@@ -255,7 +280,10 @@ class AutoCompetition:
         self.splits_ = validation_folds(d, folds=self.folds, time_col=self.time_col, group_col=self.group_col,
             domain_col=self.domain_col, available_col=self.available_col, gap=self.gap,
             stratify=strata, random_state=self.random_state)
-        roles = {self.time_col, self.domain_col, self.group_col, self.available_col}
+        roles = {self.time_col, self.domain_col, self.group_col, self.available_col, self.history_col}
+        if self.history_col and (self.history_col not in d or self.history_col == self.time_col
+                                 or d[self.history_col].isna().any()):
+            raise ValueError("Clé d’historique incomplète ou invalide.")
         if roles.intersection(response):
             raise ValueError("Target fields cannot be split keys.")
         excluded = set(response) | set(self.exclude) | roles
@@ -276,7 +304,24 @@ class AutoCompetition:
         if self.adapt:
             candidates.update({name+"+iw": (model, True) for name, model in models.items()
                                if "sample_weight" in signature(model.fit).parameters})
+        grid = imputation_grid(self.imputation)
+        candidates = {(name if len(grid) == 1 else f"{name} [{label}]"):(model, adapted, label, name)
+                      for name,(model,adapted) in candidates.items() for label in grid}
+        self.imputation_grid_ = grid
+        inputs = {}
+        for label, config in grid.items():
+            imp = None if config is None else make_imputer(config, self.features_, self.time_col,
+                                                           self.history_col or self.group_col, self.random_state)
+            keys = [] if imp is None else [c for c in (imp.time_col, imp.group_col) if c]
+            inputs[label] = self.features_+keys
+        def bind(frame, label):
+            """Restore protected structural keys after stressing predictors, never perturbing the keys."""
+            if len(inputs[label]) == len(self.features_):
+                return frame
+            keys = inputs[label][len(self.features_):]
+            return pd.concat([frame, d.loc[frame.index, keys]], axis=1)
         rows, gates, held, fold_info = [], [], [], []
+        partitions = []
         for k, split in enumerate(track(self.splits_, "Validation des candidats")):
             i, j = split.train, split.test
             if is_class and not np.array_equal(np.unique(y[i]), self.labels_):
@@ -297,13 +342,18 @@ class AutoCompetition:
                 for r in range(self.repeats):
                     z, sub = s.apply(test, train, self.random_state+100000*k+1000*h+r)
                     batches.append((s.name, r, z, y[j][sub]))
-            for name, (prototype, adapted) in candidates.items():
-                model = self._fit_one(prototype, train, y[i], weights if adapted else None)
+            for name, (prototype, adapted, label, base) in candidates.items():
+                model = self._fit_one(prototype, bind(train, label), y[i], weights if adapted else None, grid[label])
+                if self.discretization is not False:
+                    disc = model.named_steps["binneddesign"].discretizer_
+                    for c,spec in disc.specs_.items():
+                        partitions.append(dict(fold=split.name,model=name,variable=c,train_n=sum(spec["counts"]),
+                            reference=spec["reference"],cuts=tuple(spec["cuts"]),groups=spec["groups"]))
                 for scenario, repeat, batch, target in batches:
-                    p = _predict(model, batch, self.task_)
+                    p = _predict(model, bind(batch, label), self.task_)
                     metrics = _metrics(self.task_, target, p, self.labels_)
                     rows.append(dict(fold=split.name, scenario=scenario, repeat=repeat, model=name,
-                                     n=len(batch), **metrics))
+                                     imputation=label, estimator=base, n=len(batch), **metrics))
                     if scenario == "clean":
                         block = pd.DataFrame(dict(row=j, model=name, fold=split.name))
                         if self.task_ == "multiclass":
@@ -329,6 +379,8 @@ class AutoCompetition:
                              - self.stability_penalty*rank.dispersion)
         self.leaderboard_ = rank.sort_values("objective", ascending=False, kind="stable")
         self.champion_ = self.leaderboard_.index[0]
+        self.imputation_results_ = self.leaderboard_.join(
+            scores.drop_duplicates("model").set_index("model")[["estimator", "imputation"]])
         self.metric_ = dict(binary="negative_brier", regression="negative_rmse",
                             multiclass="negative_log_loss", survival="concordance")[self.task_]
         self.domain_ = None
@@ -336,16 +388,35 @@ class AutoCompetition:
             destination = as_frame(deployment)
             self.domain_ = adversarial_validation(d, destination, group_col=self.group_col,
                                                    columns=self.features_, random_state=self.random_state)
-        prototype, adapted = candidates[self.champion_]
-        self.model_ = self._fit_one(prototype, x, y,
-                                    self.domain_.weights.to_numpy() if adapted and self.domain_.used else None)
+        prototype, adapted, label, _ = candidates[self.champion_]
+        self.best_imputation_, self.input_columns_ = label, inputs[label]
+        self.model_ = self._fit_one(prototype, bind(x, label), y,
+                                    self.domain_.weights.to_numpy() if adapted and self.domain_.used else None,
+                                    grid[label])
+        self.imputer_ = self.model_.steps[0][1] if grid[label] is not None else None
+        self.fold_bins_ = pd.DataFrame(partitions)
+        self.discretizer_ = (None if self.discretization is False else
+                             self.model_.named_steps["binneddesign"].discretizer_)
         return self
+
+    def binning_inputs(self, data):
+        """Return the exact input to the champion's frozen bins after any upstream imputation."""
+        if getattr(self,"discretizer_",None) is None:
+            raise ValueError("Activer la discrétisation avant de contrôler les classes.")
+        values = as_frame(data)[self.input_columns_]
+        return self.imputer_.transform(values) if self.imputer_ is not None else values
+
+    def contrasts(self):
+        """Report reference-relative coefficients of a linear champion with binned predictors."""
+        if getattr(self,"discretizer_",None) is None:
+            raise ValueError("Le modèle retenu ne comporte pas de discrétisation.")
+        return contrast_table(self.model_.named_steps["binneddesign"],self.model_.steps[-1][1],self.task_=="binary")
 
     def predict(self, data):
         """Score rows in input order with the fitted champion. Return event probabilities, class
         probability rows, numeric predictions or relative survival risks according to task.
         """
-        return _predict(self.model_, as_frame(data)[self.features_], self.task_)
+        return _predict(self.model_, as_frame(data)[getattr(self, "input_columns_", self.features_)], self.task_)
 
     def decision(self):
         """Explain the selection in French without inferring out-of-sample guarantees."""
@@ -360,7 +431,8 @@ class AutoCompetition:
             lines.append(f"Le scénario le plus défavorable en moyenne est {stress.idxmin()} "
                          f"({stress.min():.4f}, variation de {stress.min()-best.clean:+.4f}).")
         if self.adapt:
-            applied = self.champion_.endswith("+iw") and self.domain_.used
+            estimator = tests.estimator.iloc[0] if "estimator" in tests else self.champion_
+            applied = estimator.endswith("+iw") and self.domain_.used
             lines.append("Pondération de déploiement " + ("activée." if applied else "inactive."))
         lines.append("Les scores de sélection nécessitent une confirmation sur une population indépendante.")
         return " ".join(lines)
@@ -383,7 +455,7 @@ class AutoCompetition:
         d = as_frame(data)
         if repeats < 1:
             raise ValueError("At least one permutation.")
-        x = d[self.features_].copy()
+        x = d[getattr(self, "input_columns_", self.features_)].copy()
         y = _target(d, self.response_, self.task_)
         def score(z):
             """Evaluate the frozen candidate on a perturbed predictor table against the same
@@ -393,7 +465,7 @@ class AutoCompetition:
         baseline = score(x)
         rng = np.random.default_rng(self.random_state)
         rows = []
-        for c in track(x, "Importance par permutation"):
+        for c in track(self.features_, "Importance par permutation"):
             perturbed = x.copy()
             drops = []
             for _ in range(repeats):

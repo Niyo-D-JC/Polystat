@@ -32,8 +32,9 @@ def causal(s):
     def fit(ix, frame):
         """Estimate propensity and two conditional outcome regressions on disjoint training indices."""
         encoder = RobustPreprocessor(gaussian=False, min_support=0)
-        x = encoder.fit_transform(s.d.iloc[ix][s.cols])
-        v = encoder.transform(frame[s.cols])
+        train, hold = s.complete(s.d.iloc[ix], frame)
+        x = encoder.fit_transform(train)
+        v = encoder.transform(hold)
         a = treatment[ix]
         if len(np.unique(a)) != 2:
             raise ValueError("Les deux traitements doivent figurer dans chaque apprentissage.")
@@ -61,7 +62,8 @@ def causal(s):
     s.tables["overlap"] = pd.DataFrame(dict(propensity=raw, treated=treatment)).groupby("treated").propensity.describe()
     target = s.d if s.test is None else s.test
     if s.test is not None:
-        predictions, s.fitted = fit(np.arange(len(y)), s.test)
+        predictions, components = fit(np.arange(len(y)), s.test)
+        s.fitted.update(components)
     p, zero, one = predictions.T
     return s.result(target, dict(uplift=one-zero, untreated=zero, treated=one, propensity=p),
                     ate=ate, se=se, lower=ate-margin, upper=ate+margin, clipped_share=np.mean(raw != propensity))

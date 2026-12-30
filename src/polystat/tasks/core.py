@@ -6,6 +6,7 @@ import pandas as pd
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
 from ..features import RobustPreprocessor
+from ..imputation import imputation_grid, make_imputer, compare_imputations
 from ..monitoring import covariate_shift
 from .catalog import TASKS
 
@@ -159,29 +160,65 @@ class Study:
         self.cols, self.y = plan.features, plan.target
         self.tables = {}
         self.fitted = {}
-        if test is not None and not TASKS[plan.task].row:
+        if test is not None and not TASKS[plan.task].row and plan.task != "time_series":
             raise ValueError("Ce parcours produit des résultats par entité ou par scénario sans jeu test.")
         for frame in (self.d, self.test):
             if frame is None:
                 continue
-            keys = [plan.id_col, plan.exposure_col]
+            keys = [plan.id_col if frame is self.d or plan.task != "time_series" else None, plan.exposure_col]
             if frame is self.d or plan.task in ("ranking", "sequence"):
                 keys.append(plan.group_col)
-            if frame is self.d or plan.task == "sequence":
+            if frame is self.d or plan.task in ("sequence", "time_series"):
                 keys.append(plan.time_col)
             if frame is self.d:
-                keys.extend([plan.available_col, *plan.outcomes])
+                keys.append(plan.available_col)
+                if plan.task != "time_series" or not self.options.get("target_fill"):
+                    keys.extend(plan.outcomes)
+                elif not set(plan.outcomes).issubset(frame):
+                    raise ValueError("Série cible absente.")
                 keys.extend(v for k, v in self.options.items() if k.endswith("_col") and k != "next_col")
             required = [c for c in keys if c]
             if set(self.cols+required)-set(frame) or frame[required].isna().any().any():
                 raise ValueError("Colonnes attendues absentes ou rôles incomplets.")
-            if plan.id_col and not frame[plan.id_col].is_unique:
+            if plan.id_col in required and not frame[plan.id_col].is_unique:
                 raise ValueError("La clé de ligne doit être unique.")
             for c in (plan.time_col, plan.available_col):
                 if c and c in required and not pd.api.types.is_numeric_dtype(frame[c]):
                     frame[c] = pd.to_datetime(frame[c], utc=True, errors="raise")
         if plan.available_col and (self.d[plan.available_col] < self.d[plan.time_col]).any():
             raise ValueError("Disponibilité antérieure à l’observation.")
+
+    def complete(self, train, *others):
+        """Fit one strategy or choose by nested masking on train only, never on a validation or score block."""
+        p = self.plan
+        if p.imputation is None:
+            return tuple(frame[self.cols] for frame in (train, *others))
+        grid = imputation_grid(p.imputation)
+        if None in grid.values():
+            raise ValueError("Pour ce parcours, choisir des méthodes explicites ou omettre imputation.")
+        if len(grid) == 1:
+            imp = make_imputer(next(iter(grid.values())), self.cols, p.time_col, p.history_col or p.group_col, self.seed)
+            imp.fit(train)
+        else:
+            group, history, folds = p.group_col, p.history_col, p.folds
+            grouped = p.task in ("sequence", "ranking", "segmentation")
+            if grouped:
+                # Positions repeat across sequences. An individual image only permits pixel masking.
+                groups = train[group].nunique()
+                if p.task == "segmentation" and groups == 1:
+                    history, group, grouped = history or group, None, False
+                    folds = min(folds, len(train))
+                else:
+                    folds = min(folds, groups)
+            report = compare_imputations(train, p.imputation, columns=self.cols, folds=folds,
+                                         time_col=p.time_col, group_col=group, gap=p.gap,
+                                         random_state=self.seed, history_col=history, split_by_group=grouped)
+            self.tables["imputation_selection"] = report.leaderboard
+            self.tables["imputation_details"] = report.details
+            imp = report.imputer
+        self.fitted["imputer"] = imp
+        self.tables["imputation"] = imp.audit_
+        return tuple(imp.transform(frame) for frame in (train, *others))
 
     def encode(self, train, *others):
         """Fit imputation and category support on train only, then transform all supplied blocks."""
@@ -191,7 +228,8 @@ class Study:
             ):
                 raise ValueError(f"Copie de la cible dans {field}. Vérifier la disponibilité de ce champ.")
         encoder = RobustPreprocessor(gaussian=False, min_support=0, quantiles=(0., 1.))
-        x = encoder.fit_transform(train[self.cols])
+        initial, *rest = self.complete(train, *others)
+        x = encoder.fit_transform(initial)
         self.fitted["encoder"] = encoder
         if others and self.plan.stability and others[-1] is not train:
             drift = covariate_shift(train, others[-1], columns=self.cols)
@@ -200,7 +238,7 @@ class Study:
             self.tables["stability"] = drift
         if self.test is not None and others and others[-1] is not self.test and self.plan.stability:
             self.tables["scoring_shift"] = covariate_shift(train, self.test, columns=self.cols)
-        return (x, *(encoder.transform(other[self.cols]) for other in others))
+        return (x, *(encoder.transform(other) for other in rest))
 
     def result(self, frame, output, **metrics):
         """Attach original keys to row predictions and preserve diagnostics and trained models."""

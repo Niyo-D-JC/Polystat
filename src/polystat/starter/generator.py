@@ -146,7 +146,7 @@ def starter_notebook(data, path="starter.ipynb", *, test=None, sample_submission
     if plan.task in TASKS:
         cells.specialized(notebook, plan, prediction_col is not None)
     elif plan.task == "exploration":
-        cells.exploratory(notebook)
+        cells.exploratory(notebook, plan)
     else:
         if plan.task == "market":
             cells.market(notebook)

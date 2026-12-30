@@ -33,11 +33,18 @@ REVIEWS = {
             xaxis_title="Largeur du noyau", yaxis_title="Log-densité moyenne hors pli"))
         display(study.output.nsmallest(10, "log_density"))
         """),
-    "time_series": ("Comparer les erreurs par horizon", "Les bandes à 90 % utilisent les erreurs historiques de prévision. Des origines successives peuvent partager des observations.", """
+    "time_series": ("Comparer les erreurs par horizon", "Les bandes empiriques utilisent les erreurs historiques de prévision. Les échéances peuvent se chevaucher et la couverture future reste incertaine.", """
         errors = study.tables["errors"]
         assert (errors.maturity > errors.origin).all()
         comparison = study.tables["backtest"].pivot(index="horizon", columns="model", values="mae")
-        display(comparison.assign(gain=comparison.persistence-comparison.ensemble))
+        if "ensemble" in comparison:
+            comparison["gain"] = comparison.persistence-comparison.ensemble
+        display(comparison)
+        if "validation_mae" in study.tables["backtest"]:
+            display(study.tables["backtest"])
+            display(study.output)
+        if "failures" in study.tables:
+            display(study.tables["failures"])
         history = study.tables["history"]
         display(history.loc[history.break_signal].tail(12))
         """),

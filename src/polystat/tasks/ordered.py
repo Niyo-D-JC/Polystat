@@ -10,6 +10,21 @@ from ..progress import track
 from .core import TaskResult, partition, positive
 
 
+def temporal_history(y, w, decay):
+    """Return trailing difference volatility and retrospective local shift peaks for an ordered series."""
+    w = positive(w, "window")
+    if w < 2 or not 0 < decay < 1:
+        raise ValueError("Fenêtre d’au moins deux pas et décroissance entre 0 et 1 requises.")
+    history = pd.DataFrame(dict(observed=y, volatility=y.diff().pow(2).ewm(alpha=1-decay, adjust=False).mean()**.5))
+    left, right = y.rolling(w), y.iloc[::-1].rolling(w)
+    delta = right.mean().shift(1).reindex(y.index)-left.mean()
+    sd = np.sqrt((left.var()+right.var().shift(1).reindex(y.index))/w)
+    strength = delta.abs()/sd.clip(lower=1.e-12)
+    history["shift"] = strength
+    history["break_signal"] = (strength >= 3) & strength.eq(strength.rolling(2*w-1, center=True, min_periods=1).max())
+    return history
+
+
 def time_series(s):
     """Backtest each direct horizon against persistence and a seasonal lag without future labels.
 
@@ -17,6 +32,9 @@ def time_series(s):
     EWMA volatility of first differences and retrospective two-window mean shifts.
     The shift threshold is descriptive, not a multiple-testing guarantee.
     """
+    if s.cols or s.test is not None or set(s.options)-{"horizons", "window", "season", "decay"}:
+        from ..time_series.study import econometrics
+        return econometrics(s)
     t = s.plan.time_col
     frame = s.d.sort_values(t).set_index(t)
     y = frame[s.y].astype(float)
@@ -28,13 +46,7 @@ def time_series(s):
     if (not horizons or not 0 < decay < 1 or not frame.index.is_unique or not np.isfinite(y).all()
             or w < 2 or len(y) < max(2*w, period+2*max(horizons)+20)):
         raise ValueError("Série unique, complète, suffisamment longue et paramètres valides requis.")
-    history = pd.DataFrame(dict(observed=y, volatility=y.diff().pow(2).ewm(alpha=1-decay, adjust=False).mean()**.5))
-    left, right = y.rolling(w), y.iloc[::-1].rolling(w)
-    delta = right.mean().shift(1).reindex(y.index)-left.mean()
-    sd = np.sqrt((left.var()+right.var().shift(1).reindex(y.index))/w)
-    strength = delta.abs()/sd.clip(lower=1.e-12)
-    history["shift"] = strength
-    history["break_signal"] = (strength >= 3) & strength.eq(strength.rolling(2*w-1, center=True, min_periods=1).max())
+    history = temporal_history(y, w, decay)
     design = np.column_stack([y, y.shift(1), y.shift(period), y.rolling(period).mean()])
     values = y.to_numpy()
     errors, predictions, summaries = [], [], []

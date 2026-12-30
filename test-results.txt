@@ -64,6 +64,34 @@ test_polars_and_lazy (test_data_backends.DataTests.test_polars_and_lazy) ... ok
 test_spark (test_data_backends.DataTests.test_spark) ... ok
 test_sqlalchemy (test_data_backends.DataTests.test_sqlalchemy) ... ok
 test_streaming_scores (test_data_backends.DataTests.test_streaming_scores) ... ok
+test_all_supervised_methods (test_discretization.DiscretizerTests.test_all_supervised_methods) ... ok
+test_binary_woe_and_special_support (test_discretization.DiscretizerTests.test_binary_woe_and_special_support) ... ok
+test_competition_and_starter (test_discretization.DiscretizerTests.test_competition_and_starter) ... ok
+test_explicit_categorical_groups (test_discretization.DiscretizerTests.test_explicit_categorical_groups) ... ok
+test_fail_incompatible (test_discretization.DiscretizerTests.test_fail_incompatible) ... ok
+test_json_without_training_rows (test_discretization.DiscretizerTests.test_json_without_training_rows) ... ok
+test_manual_revision_safeguards (test_discretization.DiscretizerTests.test_manual_revision_safeguards) ... ok
+test_mdlp_and_permutation_signal (test_discretization.DiscretizerTests.test_mdlp_and_permutation_signal) ... ok
+test_model_contrasts (test_discretization.DiscretizerTests.test_model_contrasts) ... ok
+test_numeric_generators (test_discretization.DiscretizerTests.test_numeric_generators) ... ok
+test_optimal (test_discretization.DiscretizerTests.test_optimal) ... skipped 'Optional OptBinning'
+test_rare_and_unseen (test_discretization.DiscretizerTests.test_rare_and_unseen) ... ok
+test_reference_extrema_and_ties (test_discretization.DiscretizerTests.test_reference_extrema_and_ties) ... ok
+test_scorecard_reference_points (test_discretization.DiscretizerTests.test_scorecard_reference_points) ... ok
+test_sklearn_cv_training_only (test_discretization.DiscretizerTests.test_sklearn_cv_training_only) ... ok
+test_validation_and_stability (test_discretization.DiscretizerTests.test_validation_and_stability) ... ok
+test_arima_garch_random_walk_variance (test_econometrics.EconometricsTests.test_arima_garch_random_walk_variance) ... ok
+test_autoregression_smoothing_and_seasonality (test_econometrics.EconometricsTests.test_autoregression_smoothing_and_seasonality) ... ok
+test_equilibrium_and_diagnostics (test_econometrics.EconometricsTests.test_equilibrium_and_diagnostics) ... ok
+test_fallback_and_failures (test_econometrics.EconometricsTests.test_fallback_and_failures) ... ok
+test_joint_and_conditional_forecasts (test_econometrics.EconometricsTests.test_joint_and_conditional_forecasts) ... ok
+test_known_paths_are_opt_in (test_econometrics.EconometricsTests.test_known_paths_are_opt_in) ... ok
+test_maturity_and_masked_outcomes (test_econometrics.EconometricsTests.test_maturity_and_masked_outcomes) ... ok
+test_variances_and_reproducibility (test_econometrics.EconometricsTests.test_variances_and_reproducibility) ... ok
+test_volatility_backtest (test_econometrics.EconometricsTests.test_volatility_backtest) ... ok
+test_baselines (test_econometrics.SeriesBasics.test_baselines) ... ok
+test_notebook (test_econometrics.SeriesBasics.test_notebook) ... ok
+test_reject_future_fill (test_econometrics.SeriesBasics.test_reject_future_fill) ... ok
 test_book_reconciliation_includes_missing_companies (test_esg.ESGDataTests.test_book_reconciliation_includes_missing_companies) ... ok
 test_carbon_coverage_and_attribution (test_esg.ESGDataTests.test_carbon_coverage_and_attribution) ... ok
 test_exceedance_not_sum_of_overlapping_probabilities (test_esg.ESGDataTests.test_exceedance_not_sum_of_overlapping_probabilities) ... ok
@@ -85,6 +113,18 @@ test_external_regression_and_single_class (test_governance.ValidationTests.test_
 test_html (test_governance.ValidationTests.test_html) ... ok
 test_office_and_pdf (test_governance.ValidationTests.test_office_and_pdf) ... ok
 test_reference_and_class_validation (test_governance.ValidationTests.test_reference_and_class_validation) ... ok
+test_generation_keeps_original_schema_and_audit (test_imputation.ImputationTests.test_generation_keeps_original_schema_and_audit) ... ok
+test_imputation_preserves_image_preview (test_imputation.ImputationTests.test_imputation_preserves_image_preview) ... ok
+test_masks_and_panel (test_imputation.ImputationTests.test_masks_and_panel) ... ok
+test_parameter_grid (test_imputation.ImputationTests.test_parameter_grid) ... ok
+test_predict_mixed_fields_and_replay (test_imputation.ImputationTests.test_predict_mixed_fields_and_replay) ... ok
+test_repeated_sequence_clock (test_imputation.ImputationTests.test_repeated_sequence_clock) ... ok
+test_starter_and_rejections (test_imputation.ImputationTests.test_starter_and_rejections) ... ok
+test_statistical_defaults_group_fallback_and_flags (test_imputation.ImputationTests.test_statistical_defaults_group_fallback_and_flags) ... ok
+test_strict_clock_ties_and_groups (test_imputation.ImputationTests.test_strict_clock_ties_and_groups) ... ok
+test_supervised_cartesian_product_and_out_of_sample (test_imputation.ImputationTests.test_supervised_cartesian_product_and_out_of_sample) ... ok
+test_survival_and_specialized (test_imputation.ImputationTests.test_survival_and_specialized) ... ok
+test_temporal_prefix_invariance (test_imputation.ImputationTests.test_temporal_prefix_invariance) ... ok
 test_prediction_template (test_landmark.TestDomains.test_prediction_template) ... ok
 test_profiles_order_and_ranks (test_landmark.TestDomains.test_profiles_order_and_ranks) ... ok
 test_baseline_only_and_reusable_recipes (test_landmark.TestLandmark.test_baseline_only_and_reusable_recipes) ... ok
@@ -189,6 +229,6 @@ test_target_transpositions (test_tasks.SpecializedTasks.test_target_transpositio
 test_temporal (test_tasks.SpecializedTasks.test_temporal) ... ok
 
 ----------------------------------------------------------------------
-Ran 189 tests in 121.332s
+Ran 229 tests in 77.648s
 
-OK
+OK (skipped=1)

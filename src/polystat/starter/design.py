@@ -12,6 +12,7 @@ from ..common import DEFAULT_RANDOM_STATE
 from ..data import as_frame
 from ..tasks.catalog import ALIASES, TASKS
 from ..tasks.core import configure
+from ..imputation import imputation_grid, _roles, PAST
 
 
 def _name(value):
@@ -123,6 +124,9 @@ class StarterPlan:
     notes: list = field(default_factory=list)
     excluded: dict = field(default_factory=dict)
     task_options: dict = field(default_factory=dict)
+    imputation: str | dict | list | None = None
+    history_col: str | None = None
+    discretization: str | dict | bool = False
 
     @property
     def outcomes(self):
@@ -136,7 +140,7 @@ class StarterPlan:
         column.
         """
         rows = []
-        roles = {getattr(self, attr): attr for attr in ("id_col", "time_col", "group_col", "domain_col",
+        roles = {getattr(self, attr): attr for attr in ("id_col", "time_col", "group_col", "domain_col", "history_col",
                   "available_col", "segment_col", "exposure_col", "default_col", "closed_col")}
         roles.update({value: key for key, value in self.task_options.items() if key.endswith("_col")})
         for c in data:
@@ -153,7 +157,7 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
                     closed_col=None, bars=None, symbol="Série", calendar="sessions", rigorous=True,
                     stability=True, max_psi=.20, max_missing_change=.10, confidence=.95,
                     n_resamples=200, folds=3, gap=0, random_state=DEFAULT_RANDOM_STATE, sep=None,
-                    task_options=None, **settings):
+                    task_options=None, imputation=None, history_col=None, discretization=None, **settings):
     """Inspect one table and return an editable StarterPlan without fitting models.
 
     Set target to a response name, a duration/event pair for survival, or a list
@@ -161,6 +165,13 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
     for repeated units, time_col for chronological splits and available_col for
     delayed outcomes. gap counts distinct observation times. Use features to
     restrict pre-outcome inputs and exclude for additional protected fields.
+    imputation accepts one strategy, a named configuration or a candidate
+    list. Selection is nested inside training partitions. For time series,
+    target_fill is a separate past-only setting for missing historical outcomes.
+    history_col groups imputation within entities without excluding earlier
+    observations of those entities from training as group_col would.
+    Credit starters discretize all model features by default. Use False
+    to disable this step or a configuration with columns to restrict it.
 
     The automatic route keeps ambiguous targets exploratory. Specialized tasks
     require explicit selection from task_catalog(). Pass their roles and settings
@@ -187,11 +198,12 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
             or not isinstance(n_resamples, int) or n_resamples < 20):
         raise ValueError("Vérifier seuils de stabilité, niveau de confiance et nombre de tirages (au moins 20).")
     inference = dict(max_psi=float(max_psi), max_missing_change=float(max_missing_change),
-                     confidence=float(confidence), n_resamples=n_resamples)
+                     confidence=float(confidence), n_resamples=n_resamples, imputation=imputation,
+                     history_col=history_col)
     if isinstance(features, str) or isinstance(exclude, str) or set(exclude)-set(cols):
         raise ValueError("Indiquer les listes de variables à utiliser ou exclure avec leurs noms exacts.")
     explicit = set([target] if isinstance(target, str) else target or ())
-    explicit.update(c for c in (group_col, available_col, segment_col, exposure_col, domain_col,
+    explicit.update(c for c in (group_col, available_col, segment_col, exposure_col, domain_col, history_col,
                                  default_col, closed_col) if c)
     explicit.update(c for k, c in settings.items() if k.endswith("_col") and isinstance(c, str))
     remaining = [c for c in cols if c not in explicit]
@@ -212,19 +224,29 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
         notes.append("La clé répétée est traitée comme un groupe. Les lignes ont un identifiant positionnel.")
     if time_col is None and (gap or available_col is not None):
         raise ValueError("Embargo et disponibilité exigent une colonne de temps.")
+    if history_col and (history_col not in cols or d[history_col].isna().any() or imputation is None):
+        raise ValueError("history_col exige une clé complète et une imputation explicite.")
+    if imputation is not None:
+        for config in imputation_grid(imputation).values():
+            if config is not None:
+                _roles(config, time_col, history_col or group_col)
     if task in TASKS:
         spec = TASKS[task]
+        if discretization is not None and discretization is not False:
+            raise ValueError("Configurer la discrétisation dans un parcours binaire ou continu.")
+        if imputation is not None and None in imputation_grid(imputation).values():
+            raise ValueError("Choisir des stratégies explicites pour cette tâche spécialisée.")
         if parameter is not None or domain == "market":
             raise ValueError("Utiliser le parcours crédit ou marché dédié pour ces réglages.")
         if domain == "credit":
             stability, rigorous = True, True
         if domain_col or segment_col or closed_col or default_col:
             raise ValueError("Filtrer les données ou utiliser le parcours supervisé avec ces axes de validation.")
-        if task not in ("sequence", "ranking", "segmentation", "count", "ordinal", "multilabel", "uncertainty", "causal"):
+        if task not in ("sequence", "ranking", "segmentation", "count", "ordinal", "multilabel", "uncertainty", "causal") and not (spec.predictors and imputation is not None):
             if requested_group:
                 raise ValueError("Rôle group_col non applicable à cette tâche.")
             group_col = None
-        if task not in ("sequence", "time_series", "recommendation", "count", "ordinal", "multilabel", "uncertainty"):
+        if task not in ("sequence", "time_series", "recommendation", "count", "ordinal", "multilabel", "uncertainty") and not (spec.predictors and imputation is not None):
             if requested_time:
                 raise ValueError("Rôle time_col non applicable à cette tâche.")
             time_col = None
@@ -241,10 +263,21 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
                            available_col=available_col, folds=folds, random_state=random_state, gap=gap,
                            rigorous=rigorous, stability=stability, notes=[spec.method, spec.alternative], **inference)
         fields = configure(d, plan, settings)
-        roles = fields+plan.outcomes+[c for c in (id_col, group_col, time_col, available_col, exposure_col) if c]
+        roles = fields+plan.outcomes+[c for c in (id_col, group_col, history_col, time_col, available_col, exposure_col) if c]
         if set(roles)-set(cols) or len(roles) != len(set(roles)):
             raise ValueError("Rôles absents ou colonnes réutilisées.")
-        if not spec.predictors and features is not None:
+        if task == "time_series":
+            if history_col:
+                raise ValueError("L’étude temporelle attend une seule série. Filtrer chaque entité au préalable.")
+            if settings.get("target_fill") is not None and settings["target_fill"] not in PAST:
+                raise ValueError("target_fill doit utiliser exclusivement le passé.")
+            if not features and imputation is not None:
+                if isinstance(imputation, str) and imputation in PAST and "target_fill" not in settings:
+                    plan.task_options["target_fill"] = imputation
+                    plan.imputation = None
+                else:
+                    raise ValueError("Utiliser target_fill pour la série et imputation pour les covariables explicites.")
+        elif not spec.predictors and (features is not None or imputation is not None):
             raise ValueError("Ce parcours utilise uniquement les colonnes de rôles.")
         reserved = set(roles) | set(exclude)
         blocked = _ID | _DATES | _FUTURE | _RESPONSE | set.union(*_CREDIT.values())
@@ -253,6 +286,8 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
         candidates = [c for c in d if c not in reserved and _name(c) not in blocked and not _name(c).endswith("_id")
                       and not pd.api.types.is_datetime64_any_dtype(d[c])]
         plan.features = (candidates if features is None else list(features)) if spec.predictors else []
+        if task == "time_series" and features is not None:
+            plan.features = list(features)
         if (spec.predictors and not plan.features or set(plan.features)-set(cols)
                 or set(plan.features) & reserved or len(set(plan.features)) != len(plan.features)):
             raise ValueError("Vérifier la liste de prédicteurs avant résultat.")
@@ -267,6 +302,10 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
     if task == "market" or domain == "market" or (
             domain == task == "auto" and target is None and time_col and "close" in bar_fields
             and not any(_name(c) in _RESPONSE | _CREDIT["pd"] for c in cols) and parameter is None):
+        if discretization is not None and discretization is not False:
+            raise ValueError("Le parcours des cotations ne discrétise pas les prix.")
+        if imputation is not None:
+            raise ValueError("Pas de cotations inventées. Utiliser time_series pour modéliser une série incomplète.")
         if (target is not None or parameter is not None or not time_col or "close" not in bar_fields
                 or task not in ("market", "auto") or domain not in ("market", "auto")):
             raise ValueError("Le parcours marché attend des clôtures datées, sans cible future imposée.")
@@ -297,6 +336,8 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
         if task not in ("auto", "exploration") or parameter is not None:
             raise ValueError("Préciser target pour identifier la variable à modéliser.")
         task = "exploration"
+        if imputation is not None and None in imputation_grid(imputation).values():
+            raise ValueError("Choisir des stratégies explicites pour l’exploration.")
         notes.append("Objectif à préciser. Aucun score ni fichier de soumission ne sera fabriqué.")
     elif isinstance(target, (tuple, list)):
         if len(target) != 2 or len(set(target)) != 2 or task not in ("auto", "survival"):
@@ -345,7 +386,7 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
     if (default_col and parameter not in ("lgd", "ead", "ccf") and default_col != target
             or closed_col and parameter != "lgd"):
         raise ValueError("Les filtres de défaut et de clôture sont réservés aux paramètres conditionnels.")
-    roles = [c for c in (id_col, time_col, group_col, domain_col, available_col, exposure_col,
+    roles = [c for c in (id_col, time_col, group_col, domain_col, available_col, exposure_col, history_col,
                          default_col, closed_col) if c]
     if default_col == target and parameter == "pd":
         roles.remove(default_col)
@@ -374,9 +415,23 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
         raise ValueError("Variables manquantes, réservées ou susceptibles de contenir une cible de crédit.")
     if task != "exploration" and not predictors:
         raise ValueError("Aucun prédicteur disponible avant observation de la cible.")
+    if discretization is None:
+        discretization = domain == "credit" and task in ("binary","regression")
+    if discretization is not False:
+        from ..discretization.design import configured
+        if task not in ("binary","regression"):
+            raise ValueError("Discrétisation réservée à une cible binaire ou continue.")
+        disc = configured(discretization,"pd" if task == "binary" else "continuous",random_state,"onehot")
+        selected = predictors if disc.columns is None else list(disc.columns)
+        if not selected or set(selected)-set(predictors):
+            raise ValueError("Choisir les variables à discrétiser parmi les prédicteurs.")
+        for c in selected:
+            disc._options(c)
+        if imputation is not None:
+            notes.append("L’imputation précède la discrétisation. Omettre imputation pour conserver une classe manquante brute.")
     return StarterPlan(task, domain, target, predictors, id_col=id_col, time_col=time_col,
         group_col=group_col, domain_col=domain_col, available_col=available_col, segment_col=segment_col,
         default_col=default_col, closed_col=closed_col, exposure_col=exposure_col,
         parameter=parameter, folds=folds, gap=gap,
         rigorous=rigorous, stability=stability, random_state=random_state, notes=notes, excluded=dropped,
-        **inference)
+        discretization=discretization, **inference)

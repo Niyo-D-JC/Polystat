@@ -1,5 +1,5 @@
 """General scorecard: ChiMerge, train-only WOE, points, grades and stability."""
-from .progress import track
+from inspect import signature
 import numpy as np
 import pandas as pd
 from scipy.stats import chi2_contingency,norm
@@ -111,16 +111,24 @@ def categorical_psi(reference,current,epsilon=1e-6):
     return float(((q-p)*np.log(q/p)).sum())
 
 class Scorecard(BaseEstimator):
-    """Penalized logit on train-fitted WOE; positive score means lower PD."""
-    def __init__(self,numeric=None,max_intervals=5,min_fraction=.02,C=1.,base_score=600.,base_odds=50.,pdo=20.,n_grades=5,random_state=DEFAULT_RANDOM_STATE,exclude=()):
+    """Penalized logit on train-fitted WoE differences from declared reference classes.
+
+    By default use ChiMerge on the selected predictors. The discretization
+    configuration accepts a method name, a Discretizer or per-feature options.
+    Unselected predictors use a separate numerical or categorical encoder.
+    """
+    def __init__(self,numeric=None,max_intervals=5,min_fraction=.05,C=1.,base_score=600.,base_odds=50.,pdo=20.,n_grades=5,random_state=DEFAULT_RANDOM_STATE,exclude=(),discretization=True):
         """Configure numeric binning, rare levels, logistic regularization and the additive point
         scale. base_odds is the good-to-bad odds at base_score and pdo the points per doubling.
         """
         self.numeric=numeric; self.max_intervals=max_intervals; self.min_fraction=min_fraction; self.C=C; self.base_score=base_score; self.base_odds=base_odds; self.pdo=pdo; self.n_grades=n_grades; self.random_state=random_state; self.exclude=exclude
+        self.discretization=discretization
     def _raw_bins(self,X):
         """Apply learned numeric cutpoints and retained categorical levels before weight-of-evidence
         mapping.
         """
+        if hasattr(self,"discretizer_"):
+            return self.discretizer_.transform_bins(X)
         out={}
         for c in self.columns_:
             if c not in X: raise ValueError(f"Missing scorecard variable: {c}")
@@ -132,17 +140,36 @@ class Scorecard(BaseEstimator):
         """Learn bins, training weight-of-evidence tables, penalized logistic coefficients, grade
         cutpoints and reference distributions. Return the fitted scorecard.
         """
+        from .discretization.design import BinnedDesign, configured
+        if isinstance(y,pd.Series) and not y.index.equals(X.index):
+            raise ValueError("Target index must match X.")
         y=binary(y)
         if self.base_odds<=0 or self.pdo<=0 or self.n_grades<1 or len(X)!=len(y): raise ValueError("Invalid score scale or data.")
-        self.columns_=[c for c in X if c not in self.exclude]; self.binners_={}; self.categories_={}
-        numeric=set(self.numeric if self.numeric is not None else X.select_dtypes(include=np.number).columns)
-        for c in track(self.columns_, "Ajustement des classes"):
-            if c in numeric: self.binners_[c]=ChiMerge(self.max_intervals,min_fraction=self.min_fraction).fit(pd.to_numeric(X[c],errors="coerce"),y)
-            else:
-                a=X[c].astype("string").fillna("MISSING"); counts=a.value_counts()
-                self.categories_[c]=list(counts[counts>=max(1,self.min_fraction*len(a))].index)
-        b=self._raw_bins(X); self.tables_={c:woe_table(b[c],y) for c in self.columns_}; self.woe_={c:t.woe.to_dict() for c,t in self.tables_.items()}
-        Z=self.transform(X); self.model_=LogisticRegression(C=self.C,max_iter=1000,random_state=self.random_state).fit(Z,y)
+        self.columns_=[c for c in X if c not in self.exclude]
+        options = self.discretization
+        if options is False:
+            raise ValueError("Une scorecard WoE nécessite des classes. Utiliser PDModel('logit', discretization=False).")
+        if options is True or isinstance(options,(str,dict)):
+            params = {} if options is True else {"method":options} if isinstance(options,str) else options
+            options = {"method":"chimerge","max_bins":self.max_intervals,"min_size":self.min_fraction,**params}
+        disc = configured(options,"pd",self.random_state,"woe")
+        if self.numeric is not None:
+            overrides = dict(disc.per_column or {})
+            for c in self.columns_ if disc.columns is None else disc.columns:
+                v = overrides.get(c,{})
+                settings = {"method":v} if isinstance(v,str) else v
+                overrides[c] = {"categorical":c not in self.numeric,**settings}
+            disc.set_params(per_column=overrides)
+        self.design_ = BinnedDesign("pd",disc,encoding="woe",random_state=self.random_state).fit(X[self.columns_],y)
+        self.discretizer_ = self.design_.discretizer_
+        self.tables_ = self.discretizer_.tables_
+        self.woe_ = {c:t.woe.to_dict() for c,t in self.tables_.items()}
+        b=self._raw_bins(X)
+        if not np.isfinite(self.C) or self.C <= 0:
+            raise ValueError("Positive regularization parameter required.")
+        penalty = {"alpha":1/self.C} if "alpha" in signature(LogisticRegression).parameters else {"C":self.C}
+        Z=self.transform(X)
+        self.model_=LogisticRegression(**penalty,max_iter=1000,random_state=self.random_state).fit(Z,y)
         self.factor_=self.pdo/np.log(2); self.offset_=self.base_score-self.factor_*np.log(self.base_odds)
         scores=self.score_points(X); self.score_min_,self.score_max_=float(scores.min()),float(scores.max()); self.grade_cutpoints_=np.unique(np.quantile(scores,np.linspace(0,1,self.n_grades+1)))[1:-1]
         self.reference_bins_=b.copy(); self.reference_grades_=self.grade(X)
@@ -159,11 +186,17 @@ class Scorecard(BaseEstimator):
         """Return default probabilities for the named saved partition in original observation order."""
         X,_=self.split_.xy(role); return self.predict(X)
     def transform(self,X):
-        """Convert predictors to the learned weight-of-evidence matrix. Unseen bins receive zero
-        weight.
-        """
+        """Return training WoE minus the reference WoE, with neutral raw WoE for unseen classes."""
+        if hasattr(self,"design_"):
+            return self.design_.transform(X)
         b=self._raw_bins(X)
         return pd.DataFrame({c:b[c].map(self.woe_[c]).fillna(0.).astype(float) for c in self.columns_},index=X.index)
+    def contrasts(self):
+        """Return log-odds differences, odds ratios and point changes relative to each reference."""
+        from .discretization.design import contrast_table
+        table = contrast_table(self.design_,self.model_,True)
+        table["points"] = -self.factor_*table.effect
+        return table
     def predict_proba(self,X):
         """Return nondefault and default probabilities as a two-column array in class order."""
         return self.model_.predict_proba(self.transform(X))
@@ -199,7 +232,7 @@ class Scorecard(BaseEstimator):
         """Return descending categorical PSI values by predictor and grade relative to the stored
         training distributions.
         """
-        bins=self._raw_bins(X); result={c:categorical_psi(self.reference_bins_[c],bins[c]) for c in self.columns_}; result["__grade__"]=categorical_psi(self.reference_grades_,self.grade(X))
+        bins=self._raw_bins(X); result={c:categorical_psi(self.reference_bins_[c],bins[c]) for c in bins}; result["__grade__"]=categorical_psi(self.reference_grades_,self.grade(X))
         return pd.Series(result,name="PSI").sort_values(ascending=False)
     def evaluate(self,X,y):
         """Evaluate discrimination and probability accuracy on a separate labeled sample."""
@@ -208,7 +241,8 @@ class Scorecard(BaseEstimator):
         """Return a StatisticalSummary of logistic coefficients, training information value and
         point-scale parameters.
         """
-        co=pd.DataFrame({"coefficient":self.model_.coef_[0],"IV_train":[self.tables_[c].iv.sum() for c in self.columns_]},index=self.columns_)
+        names=self.design_.get_feature_names_out() if hasattr(self,"design_") else self.columns_
+        co=pd.DataFrame({"coefficient":self.model_.coef_[0],"IV_train":[self.tables_[c].iv.sum() if c in self.tables_ else np.nan for c in names]},index=names)
         return StatisticalSummary("WOE credit scorecard",{"Features":len(co),"Intercept":self.model_.intercept_[0],"Base score":self.base_score,"PDO":self.pdo,"Base good:bad odds":self.base_odds},{"Coefficients and information value":co.sort_values("IV_train",ascending=False)},["Penalized coefficients: no naive p-values. IV is calculated on train, not a held-out performance estimate.","Unknown bins receive neutral WOE=0; report drift before deployment."])
 
 def grade_calibration(grades,y,p,confidence=.95):

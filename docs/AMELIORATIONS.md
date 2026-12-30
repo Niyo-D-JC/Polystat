@@ -1,5 +1,14 @@
 # Améliorations prioritaires
 
+## Séries temporelles et imputation
+
+- Comparer les modèles à des prévisions historiques horodatées de facteurs. Intégrer les révisions
+  macroéconomiques et les dates de publication aux calendriers de chaque série.
+- Étendre la validation aux prévisions hiérarchiques réconciliées entre plusieurs entités.
+  Tester les ruptures en ligne et étudier la calibration des bandes lors des changements de régime.
+- Ajouter des imputations multiples stochastiques avec agrégation des estimations et des variances.
+  Mesurer la sensibilité aux absences liées aux valeurs non observées.
+
 ## Tâches spécialisées
 
 - Tester les politiques apprises sur des trajectoires indépendantes avec les probabilités de la politique historique.

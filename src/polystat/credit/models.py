@@ -11,6 +11,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from ..common import DEFAULT_RANDOM_STATE, binary, finite
 from ..features import RobustPreprocessor
+from ..discretization.design import BinnedDesign, contrast_table
 from ..scorecard import Scorecard, binary_metrics
 from .exposure import _inputs
 from .discrimination import somers_d
@@ -50,13 +51,19 @@ def credit_metrics(observed, predicted, *, weights=None):
 
 
 class PDModel(BaseEstimator):
-    """Logistic, WOE scorecard or forest PD with optional held-out calibration."""
-    def __init__(self, method="logit", *, random_state=DEFAULT_RANDOM_STATE):
+    """Logistic, WoE scorecard or forest PD with training-only bins and optional held-out calibration.
+
+    discretization=True bins all columns. Pass a method, a Discretizer or
+    a configuration with columns and per_column to control the partition.
+    False retains continuous preprocessing for logit and forest.
+    """
+    def __init__(self, method="logit", *, random_state=DEFAULT_RANDOM_STATE, discretization=True):
         """Choose a default probability estimator and seed. Calibration is learned separately on an
         independent sample.
         """
         self.method = method
         self.random_state = random_state
+        self.discretization = discretization
 
     def fit(self, X, y):
         """Learn preprocessing and a probability-of-default model on aligned predictors and binary
@@ -66,21 +73,32 @@ class PDModel(BaseEstimator):
         labels = binary(y)
         if self.method == "scorecard":
             self.pre_ = None
-            self.model_ = Scorecard(random_state=self.random_state).fit(X, labels)
+            self.model_ = Scorecard(random_state=self.random_state,discretization=self.discretization).fit(X,labels)
+            self.discretizer_ = self.model_.discretizer_
         else:
             if self.method == "logit":
                 model = LogisticRegression(max_iter=1000, random_state=self.random_state)
             elif self.method == "forest":
-                model = RandomForestClassifier(n_estimators=150, min_samples_leaf=8,
+                leaf = 8 if self.discretization is False else min(8,max(1,len(X)//40))
+                model = RandomForestClassifier(n_estimators=150, min_samples_leaf=leaf,
                                                random_state=self.random_state)
             else:
                 raise ValueError("Use logit, scorecard or forest for PD.")
-            self.pre_ = RobustPreprocessor(gaussian=False)
-            self.model_ = model.fit(self.pre_.fit_transform(X), labels)
+            self.pre_ = (RobustPreprocessor(gaussian=False) if self.discretization is False else
+                         BinnedDesign("pd",self.discretization,random_state=self.random_state))
+            self.model_ = model.fit(self.pre_.fit_transform(X,labels), labels)
+            self.discretizer_ = getattr(self.pre_,"discretizer_",None)
         self.columns_ = list(X)
         self.calibration_ = None
         self.classes_ = np.array([0, 1])
         return self
+
+    def contrasts(self):
+        """Return log-odds and odds ratios versus each reference before external calibration."""
+        check_is_fitted(self,"columns_")
+        if self.method == "scorecard":
+            return self.model_.contrasts()
+        return contrast_table(self.pre_,self.model_,True)
 
     def _raw(self, X):
         """Return the fitted model's uncalibrated probability of class one after checking predictor
@@ -136,12 +154,14 @@ class PDModel(BaseEstimator):
 
 class _ConditionalModel(BaseEstimator):
     """Fit on observed defaults only. Fractional logit accepts targets including 0 and 1."""
-    def __init__(self, method="forest", *, random_state=DEFAULT_RANDOM_STATE):
+    def __init__(self, method="forest", *, random_state=DEFAULT_RANDOM_STATE, discretization=True):
         """Configure the regression family and random seed for conditional loss, conversion or
-        exposure estimation.
+        exposure estimation. Set discretization to False, a method, a
+        Discretizer or a mapping of global and per-variable options.
         """
         self.method = method
         self.random_state = random_state
+        self.discretization = discretization
 
     def fit(self, X, y):
         """Learn the conditional parameter from finite outcomes and aligned predictors. Store a
@@ -158,23 +178,38 @@ class _ConditionalModel(BaseEstimator):
             raise ValueError("EAD cannot be negative.")
         self.columns_ = list(X)
         self.constant_ = float(target[0]) if np.ptp(target) == 0 else None
+        parameter = "ead" if isinstance(self,EADModel) else "lgd" if isinstance(self,LGDModel) else "ccf"
+        self.discretizer_ = None
+        self.pre_ = None
+        if self.discretization is not False:
+            self.pre_ = BinnedDesign(parameter,self.discretization,random_state=self.random_state).fit(X,target)
+            self.discretizer_ = self.pre_.discretizer_
         if self.constant_ is not None:
-            self.model_ = self.pre_ = None
+            self.model_ = None
             return self
-        self.pre_ = RobustPreprocessor(gaussian=False, quantiles=(0., 1.))
-        Z = self.pre_.fit_transform(X)
+        if self.pre_ is None:
+            self.pre_ = RobustPreprocessor(gaussian=False, quantiles=(0., 1.)).fit(X)
+        Z = self.pre_.transform(X)
         if self.method == "fractional":
             # The weighted binary likelihood equals the fractional logit objective.
             n = len(target)
             self.model_ = LogisticRegression(max_iter=1000, random_state=self.random_state)
-            self.model_.fit(np.vstack([Z, Z]), np.r_[np.ones(n), np.zeros(n)],
+            stack = pd.concat([Z,Z],ignore_index=True) if isinstance(Z,pd.DataFrame) else np.vstack([Z,Z])
+            self.model_.fit(stack, np.r_[np.ones(n), np.zeros(n)],
                             sample_weight=np.r_[target, 1 - target])
         elif self.method == "ridge":
             self.model_ = Ridge(alpha=1.).fit(Z, target)
         else:
-            self.model_ = RandomForestRegressor(n_estimators=150, min_samples_leaf=5,
+            # A fixed leaf size can exceed every indicator's support on small default cohorts.
+            leaf = 5 if self.discretization is False else min(5,max(1,len(X)//40))
+            self.model_ = RandomForestRegressor(n_estimators=150, min_samples_leaf=leaf,
                                                 random_state=self.random_state).fit(Z, target)
         return self
+
+    def contrasts(self):
+        """Return conditional differences before clipping, or log-odds contrasts for fractional logit."""
+        check_is_fitted(self,"columns_")
+        return contrast_table(self.pre_,self.model_,self.method == "fractional")
 
     def predict(self, X):
         """Apply fitted preprocessing and regression to compatible new cases, restoring the

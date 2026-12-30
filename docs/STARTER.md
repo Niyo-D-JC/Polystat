@@ -6,7 +6,13 @@ Consulter `ps.transpositions()` pour les changements de cible et d’unité poss
 
 `ps.starter_notebook` inspecte les données et écrit un fichier Jupyter modifiable. L’apprentissage,
 les figures, les interprétations et l’export s’exécutent ensuite dans le noyau Python de l’analyste.
-Les trois exemples sont exécutés sur des données artificielles.
+Les cinq exemples sont exécutés sur des données artificielles.
+
+Le [notebook temporel](../notebooks/23_series_temporelles.ipynb) illustre la sélection à origines
+glissantes, les modèles à correction d'erreur et les projections ARIMA–GARCH. Renseigner
+`task="time_series"` et `models` en suivant le [guide des séries](SERIES_TEMPORELLES.md).
+Le [notebook de crédit](../notebooks/24_imputation_credit.ipynb) montre comment fixer ou
+comparer des [stratégies d'imputation](IMPUTATION.md) avec `imputation`.
 
 | Exemple | Question traitée | Sortie |
 |---|---|---|

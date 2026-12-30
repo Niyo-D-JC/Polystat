@@ -24,7 +24,10 @@ def run_task(data, task, *, test=None, progress=None, **options):
     Supply source columns by role, e.g. target, group_col or treatment_col, and
     algorithm settings by keyword. task_catalog() lists available options. File
     inputs and bounded dataframe backends use read_starter_data. Row tasks accept
-    an independent test frame. When passing a StarterPlan, use its existing
+    an independent test frame. For time_series, test supplies a dated path of
+    external variables through the last requested horizon. Pass imputation
+    to complete predictors or target_fill for past-only time series repairs.
+    When passing a StarterPlan, use its existing
     configuration without additional options. A plan must be compatible with
     both tables. Set progress=True to request tqdm, False to suppress it, or
     None to inherit the active progress context.

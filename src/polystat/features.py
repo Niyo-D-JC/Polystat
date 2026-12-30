@@ -213,12 +213,18 @@ class HistoryFeatures(BaseEstimator):
         return pd.DataFrame({f"{self.prefix}__{k}": v for k, v in cols.items()}, index=ids)
 
 class RobustPreprocessor(BaseEstimator,TransformerMixin):
-    """Fold-local support filtering, median imputation, winsorization, rank Gaussian transform, categorical one-hot."""
-    def __init__(self,columns=None,prefixes=None,min_nonmissing=.1,min_support=.01,quantiles=(.01,.99),gaussian=True,missing_flags=True,max_categories=30):
+    """Fold-local imputation, support filtering, winsorization, rank transform and categorical one-hot.
+
+    Set imputation to a strategy or configuration. To tune directly in a
+    scikit-learn grid, put alternatives in the parameter grid for imputation.
+    Structural date and entity keys are never emitted as features.
+    """
+    def __init__(self,columns=None,prefixes=None,min_nonmissing=.1,min_support=.01,quantiles=(.01,.99),gaussian=True,missing_flags=True,max_categories=30,imputation=None,time_col=None,group_col=None):
         """Select predictors by name or prefix and configure minimum coverage, support, quantile
         clipping, Gaussian ranks, missing flags and category limits.
         """
         self.columns=columns; self.prefixes=prefixes; self.min_nonmissing=min_nonmissing; self.min_support=min_support
+        self.imputation=imputation; self.time_col=time_col; self.group_col=group_col
         self.quantiles=quantiles; self.gaussian=gaussian; self.missing_flags=missing_flags; self.max_categories=max_categories
     def fit(self,X,y=None):
         """Learn support filters, numerical clipping and imputation, scaling and categorical levels
@@ -227,17 +233,32 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
         if not isinstance(X,pd.DataFrame) or not X.columns.is_unique: raise ValueError("Unique DataFrame columns required.")
         if not 0<=self.min_nonmissing<=1 or not 0<=self.min_support<1 or not 0<=self.quantiles[0]<self.quantiles[1]<=1 or self.max_categories<1: raise ValueError("Invalid preprocessing configuration.")
         self.specs_={}; self.feature_names_=[]; self.groups_={}
-        cols=self.columns if self.columns is not None else list(X.columns)
+        cols=self.columns if self.columns is not None else [c for c in X if c not in (self.time_col,self.group_col)]
+        if self.time_col in cols or self.group_col in cols:
+            raise ValueError("Structural keys cannot be predictors.")
+        raw=X
+        self.imputer_=None
+        if self.imputation is not None:
+            from .imputation import imputation_grid, make_imputer
+            grid=imputation_grid(self.imputation)
+            if len(grid)!=1 or None in grid.values():
+                raise ValueError("Use a parameter grid or AutoCompetition to compare imputers.")
+            selected=[c for c in cols if not self.prefixes or str(c).startswith(tuple(self.prefixes))]
+            self.imputer_=make_imputer(next(iter(grid.values())),selected,self.time_col,self.group_col)
+            X=self.imputer_.fit_transform(X)
+            cols=list(X)
         for c in cols:
             if c not in X: raise ValueError(f"Missing column {c}")
             if self.prefixes and not str(c).startswith(tuple(self.prefixes)): continue
             s=X[c]
+            original=raw[c] if c in raw else s
+            if original.notna().mean()<self.min_nonmissing: continue
             if pd.api.types.is_numeric_dtype(s):
                 a=pd.to_numeric(s,errors="coerce").astype(float).replace([np.inf,-np.inf],np.nan); v=a.dropna()
                 if len(v)<max(2,self.min_nonmissing*len(X)) or v.nunique()<2 or len(v)-v.value_counts().max()<max(1,self.min_support*len(X)): continue
                 q=v.quantile(list(self.quantiles)).to_numpy(); m=v.median()
                 clipped=np.clip(v.to_numpy(),*q); levels=np.sort(clipped) if self.gaussian and v.nunique()>10 else None
-                spec={"kind":"num","lo":q[0],"hi":q[1],"med":m,"levels":levels,"flag":self.missing_flags and a.isna().any()}
+                spec={"kind":"num","lo":q[0],"hi":q[1],"med":m,"levels":levels,"flag":self.missing_flags and (a.isna().any() or original.isna().any()) and str(c)+"__missing" not in X}
                 z=self._numeric(a,spec); spec["mu"]=z.mean(); spec["sd"]=max(z.std(),1e-8)
                 names=[str(c)]+([str(c)+"__missing"] if spec["flag"] else [])
             else:
@@ -265,13 +286,18 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
         """Apply frozen numeric transformations and categorical indicators in fitted order. Missing
         predictors follow the stored missing-value policy.
         """
+        raw=X
+        if getattr(self,"imputer_",None) is not None:
+            X=self.imputer_.transform(X)
         blocks=[]
         for c,spec in self.specs_.items():
             s=X[c] if c in X else pd.Series(np.nan,index=X.index)
             if spec["kind"]=="num":
                 s=pd.to_numeric(s,errors="coerce").astype(float).replace([np.inf,-np.inf],np.nan)
                 blocks.append(np.clip((self._numeric(s,spec)-spec["mu"])/spec["sd"],-8,8)[:,None])
-                if spec["flag"]: blocks.append(s.isna().to_numpy(float)[:,None])
+                if spec["flag"]:
+                    original=pd.to_numeric(raw[c],errors="coerce").replace([np.inf,-np.inf],np.nan) if c in raw else s
+                    blocks.append(original.isna().to_numpy(float)[:,None])
             else:
                 a=s.astype("string"); b=np.column_stack([(a==v).fillna(False).to_numpy(float) for v in spec["levels"]])
                 blocks.append(np.c_[b,1-b.sum(axis=1)])

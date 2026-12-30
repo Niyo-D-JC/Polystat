@@ -6,6 +6,7 @@ from ..scorecard import (
 from ..dashboard import credit_dashboard
 from ..demo_data import credit_demo, credit_risk_demo
 from .cohorts import default_target, default_rates
+from ..discretization import Discretizer, BinValidation, BinStability
 from .exposure import realized_ccf, ead_from_ccf, realized_lgd, workout_lgd, expected_loss
 from .models import PDModel, LGDModel, CCFModel, EADModel, credit_metrics
 from .portfolio import CreditRiskModel
