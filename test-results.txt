@@ -155,8 +155,40 @@ test_trajectory_and_book (test_risk_analytics.ScenarioTests.test_trajectory_and_
 test_refit_uncertainty_and_prior (test_risk_analytics.UncertaintyTests.test_refit_uncertainty_and_prior) ... ok
 test_reproducibility_and_blocks (test_risk_analytics.UncertaintyTests.test_reproducibility_and_blocks) ... ok
 test_split_conformal (test_risk_analytics.UncertaintyTests.test_split_conformal) ... ok
+test_anonymous_competition_and_explicit_groups (test_starter.StarterTests.test_anonymous_competition_and_explicit_groups) ... ok
+test_auto_and_ambiguous (test_starter.StarterTests.test_auto_and_ambiguous) ... ok
+test_calendar_and_market_error_reference (test_starter.StarterTests.test_calendar_and_market_error_reference) ... ok
+test_csv_and_contract (test_starter.StarterTests.test_csv_and_contract) ... ok
+test_domain_holdouts (test_starter.StarterTests.test_domain_holdouts) ... ok
+test_incomplete_class_mapping (test_starter.StarterTests.test_incomplete_class_mapping) ... ok
+test_inspection_credit (test_starter.StarterTests.test_inspection_credit) ... ok
+test_invalid_key_leak_and_maturity (test_starter.StarterTests.test_invalid_key_leak_and_maturity) ... ok
+test_invalid_options_and_template_do_not_publish (test_starter.StarterTests.test_invalid_options_and_template_do_not_publish) ... ok
+test_market_chronology (test_starter.StarterTests.test_market_chronology) ... ok
+test_multiclass_schema (test_starter.StarterTests.test_multiclass_schema) ... ok
+test_replay_regression (test_starter.StarterTests.test_replay_regression) ... ok
+test_sql_snapshot_and_escaped_column (test_starter.StarterTests.test_sql_snapshot_and_escaped_column) ... ok
+test_time_group_and_maturity_purge (test_starter.StarterTests.test_time_group_and_maturity_purge) ... ok
+test_workout_incomplete (test_starter.StarterTests.test_workout_incomplete) ... ok
+test_baskets (test_tasks.SpecializedTasks.test_baskets) ... ok
+test_causal (test_tasks.SpecializedTasks.test_causal) ... ok
+test_conformal (test_tasks.SpecializedTasks.test_conformal) ... ok
+test_constraints_and_policy (test_tasks.SpecializedTasks.test_constraints_and_policy) ... ok
+test_counts_and_ordinal (test_tasks.SpecializedTasks.test_counts_and_ordinal) ... ok
+test_cross_backend_row_identity (test_tasks.SpecializedTasks.test_cross_backend_row_identity) ... ok
+test_discovery (test_tasks.SpecializedTasks.test_discovery) ... ok
+test_docs (test_tasks.SpecializedTasks.test_docs) ... ok
+test_generation (test_tasks.SpecializedTasks.test_generation) ... ok
+test_outcome_guards (test_tasks.SpecializedTasks.test_outcome_guards) ... ok
+test_preference_and_retrieval (test_tasks.SpecializedTasks.test_preference_and_retrieval) ... ok
+test_progress_context (test_tasks.SpecializedTasks.test_progress_context) ... ok
+test_shape_and_keys (test_tasks.SpecializedTasks.test_shape_and_keys) ... ok
+test_starter_catalog (test_tasks.SpecializedTasks.test_starter_catalog) ... ok
+test_structure (test_tasks.SpecializedTasks.test_structure) ... ok
+test_target_transpositions (test_tasks.SpecializedTasks.test_target_transpositions) ... ok
+test_temporal (test_tasks.SpecializedTasks.test_temporal) ... ok
 
 ----------------------------------------------------------------------
-Ran 157 tests in 91.886s
+Ran 189 tests in 121.332s
 
 OK

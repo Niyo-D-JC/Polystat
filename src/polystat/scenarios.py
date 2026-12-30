@@ -1,4 +1,5 @@
 """Cross-asset stress transmission, financial statements and reverse stress testing."""
+from .progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -63,6 +64,7 @@ def reverse_stress(loss, threshold, *, lower=0., upper=1., grid=101, tolerance=1
             or not isinstance(grid, int) or grid < 2 or tolerance <= 0):
         raise ValueError("Invalid search.")
     def difference(x):
+        """Return the signed distance from the reverse-stress target at shock magnitude x."""
         y = float(loss(x))
         if not np.isfinite(y):
             raise ValueError("Non-finite stress response.")
@@ -114,6 +116,7 @@ def climate_accounts(accounts, stress, *, issuer_col, ebitda_col, interest_col, 
     if not np.isfinite([coverage_beta, leverage_beta, minimum_ebitda]).all() or minimum_ebitda <= 0:
         raise ValueError("Invalid financial coefficients or leverage denominator floor.")
     def field(c):
+        """Read one account-level scenario field in portfolio row order."""
         return d[c].astype(float) if c is not None else pd.Series(0., index=d.index)
     ebitda, interest, debt, pd0, energy, impairment = map(field, (ebitda_col, interest_col, debt_col, pd_col,
                                                                 energy_cost_col, stranded_charge_col))
@@ -140,6 +143,7 @@ def climate_accounts(accounts, stress, *, issuer_col, ebitda_col, interest_col, 
 
 @dataclass
 class StressResult:
+    """Group stress valuations and diagnostics for comparison with the reference book."""
     summary: pd.DataFrame
     detail: dict
 
@@ -172,6 +176,9 @@ def stress_book(stresses, *, credit=None, issuer_col=None, equity=None, pricers=
             row["delta_el"] = c.delta_el.sum()
             if capital is not None:
                 def rwa(frame):
+                    """Calculate risk-weighted assets under the chosen capital assumptions for one
+                    scenario frame.
+                    """
                     return irb_rwa(frame.pd, frame.lgd, frame.ead, **capital).rwa.sum()
                 row["delta_rwa"] = rwa(c)-rwa(credit)
         if equity is not None:
@@ -216,7 +223,7 @@ def climate_paths(issuers, scenarios, *, scenario_col, year_col, source_col, pri
             or set(firms).intersection(set(paths)-set(keys))):
         raise ValueError("Require distinct scenario fields, complete keys and one row per scenario/year/key.")
     result = []
-    for (name, year), frame in paths.groupby([scenario_col, year_col], sort=True, observed=True):
+    for (name, year), frame in track(paths.groupby([scenario_col, year_col], sort=True, observed=True), "Scénarios et dates"):
         if frame[source_col].nunique() != 1 or not str(year).isdigit():
             raise ValueError("Supply one version and an integer year per scenario horizon.")
         current = (firms.merge(frame, on=keys, how="left", validate="many_to_one") if keys

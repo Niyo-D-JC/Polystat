@@ -12,3 +12,5 @@ spark-warehouse/
 metastore_db/
 derby.log
 artifacts/
+*_inputs/
+*_outputs/

@@ -1,0 +1,591 @@
+"""Editable French notebook sections. Generated source never evaluates data as code."""
+from textwrap import dedent
+from pprint import pformat
+from dataclasses import asdict
+from ..tasks.catalog import TASKS
+from .task_reviews import REVIEWS
+
+
+class Cells:
+    """Collect ordered notebook cells, assign deterministic identifiers and validate Python syntax at
+    generation.
+    """
+    def __init__(self):
+        """Start an empty cell sequence with independent section numbering."""
+        self.items = []
+        self.number = 0
+
+    def add(self, kind, text):
+        """Normalize indentation, validate code and append an unexecuted notebook cell with stable
+        identity.
+        """
+        source = dedent(text).strip()+"\n"
+        item = dict(cell_type=kind, id=f"step-{len(self.items):02}", metadata={},
+                    source=source.splitlines(keepends=True))
+        if kind == "code":
+            compile(source, item["id"], "exec")
+            item.update(outputs=[], execution_count=None)
+        self.items.append(item)
+
+    def md(self, text):
+        """Append Markdown and automatically number second-level section headings."""
+        if text.startswith("## "):
+            self.number += 1
+            text = f"## {self.number:02d}   /   "+text[3:]
+        self.add("markdown", text)
+
+    def code(self, text):
+        """Compile and append an editable Python code cell with empty execution state."""
+        self.add("code", text)
+
+    def section(self, title, explanation, code):
+        """Append a titled methodology note followed by the corresponding executable Python cell."""
+        self.md(f"## {title}\n\n{explanation}")
+        self.code(code)
+
+
+def introduction(cells, plan, sources, output_dir, nb_name, shape, submission, progress):
+    """Create editable path, role, progress and export settings and provide the schema review for
+    every notebook.
+    """
+    labels = {"binary":"Probabilité binaire", "multiclass":"Classification multiclasse",
+              "regression":"Régression", "exploration":"Exploration et cadrage",
+              "survival":"Survie et censure", "market":"Marché et horizons de prévision"}
+    labels.update({name: spec.title for name, spec in TASKS.items()})
+    title = ("Crédit · "+plan.parameter.upper()+"  /  " if plan.parameter else "")+labels[plan.task]
+    cells.md(f"# {title}\n\n**POLYSTAT   /   ÉTUDE DE DÉPART**\n\n"
+             f"À la génération, le jeu principal contient **{shape[0]:,} lignes** et **{shape[1]} colonnes**. "
+             "Les résultats se calculent sur votre machine. Exécuter les cellules dans l’ordre. "
+             "Vérifier les rôles, la provenance, les unités et la disponibilité des variables avant toute décision.\n\n"
+             + ("**Points à vérifier**\n\n"+"\n".join("- "+n for n in plan.notes) if plan.notes else ""))
+    cells.md("## Paramètres de l’étude\n\n"
+             "Les chemins sont relatifs au dossier du notebook. Modifier la configuration ci-dessous pour "
+             "ajuster les paramètres de l’étude. Régénérer le carnet en cas de changement de tâche ou de domaine.")
+    cells.code("""from pathlib import Path
+import numpy as np
+import pandas as pd
+import plotly.io as pio
+import plotly.graph_objects as go
+from IPython.display import display
+import polystat as ps
+
+pio.renderers.default = "plotly_mimetype"
+pd.set_option("display.max_columns", 28)
+"""+f"""NOTEBOOK = {nb_name!r}
+ROOT = Path.cwd()
+if not (ROOT / NOTEBOOK).is_file() and (ROOT / 'notebooks' / NOTEBOOK).is_file():
+    ROOT = ROOT / 'notebooks'
+SOURCES = {pformat(sources, sort_dicts=False)}
+OUTPUT = ROOT / {output_dir!r}
+PROGRESS = {progress!r}
+PLAN = ps.StarterPlan(**{pformat(asdict(plan), width=94, sort_dicts=False)})
+SUBMISSION = {pformat(submission, width=92, sort_dicts=False)}
+print("Polystat", ps.__version__, "· Graine", PLAN.random_state)
+""")
+    cells.section("Charger et contrôler le schéma",
+        "Examiner la couverture, les types et les rôles. Les tables de diagnostics privilégient les agrégats. "
+        "Les archives et les exports peuvent contenir des informations sensibles.",
+        """
+        def load_source(role):
+            spec = SOURCES[role]
+            return ps.read_starter_data(ROOT / spec["path"], id_col=spec["id_col"], sep=spec["sep"])
+
+        raw = load_source("train")
+        display(PLAN.schema(raw))
+        display(ps.transpositions(PLAN.task))
+        print("Doublons de lignes à examiner", int(raw.duplicated().sum()))
+        """)
+
+
+def exploratory(cells):
+    """Emit quality, association and problem-definition cells for an undetermined supervised
+    objective.
+    """
+    cells.section("Qualité et disponibilité", "Identifier les colonnes constantes et les champs rarement renseignés.",
+        """
+        quality = ps.profile(raw)
+        display(ps.task_catalog()[["title", "roles", "method"]])
+        display(quality.sort_values("missing_fraction", ascending=False))
+        display(ps.missingness(quality))
+        """)
+    cells.section("Relations exploratoires",
+        "Les corrélations sont descriptives. Identifier les clés, les dépendances temporelles et la cible avant toute sélection.",
+        """
+        numeric = raw[PLAN.features].select_dtypes(include=np.number).columns[:30]
+        if len(numeric) > 1:
+            pairs = ps.correlations(raw, columns=list(numeric), method="spearman")
+            display(ps.interpret_tests(pairs, test="spearman", effect_col="correlation").head(20))
+        display(raw.describe(include="all").T)
+        """)
+    cells.md("## Formaliser la question\n\n"
+             "Définir l’unité d’observation, la cible, l’horizon, le coût des erreurs et le jeu à prédire. "
+             "Exemple à adapter pour produire un second notebook sans modifier celui-ci.")
+    cells.code("""
+        # ps.starter_notebook(raw, ROOT / "modele.ipynb", target="nom_cible",
+        #                     features=["variable_1", "variable_2"], id_col="cle")
+        """)
+
+
+def tabular(cells, plan, has_test):
+    """Build development, calibration, independent evaluation and submission sections for a
+    supervised study.
+    """
+    cohort = (" Pour la LGD, vérifier la clôture des dossiers. Pour l’EAD et le CCF, examiner "
+              "les défauts éligibles, les limites et le disponible. Les taux atypiques restent observables."
+              if plan.domain == "credit" else "")
+    if plan.domain == "credit":
+        cells.md("## Périmètre du risque de crédit\n\n"+{
+            "pd": "Définir l’événement de défaut, la fenêtre d’observation et l’horizon de performance. "
+                  "Écarter les contrats déjà en défaut à l’origine et vérifier la maturité des non-défauts.",
+            "lgd": "Rapprocher les flux de recouvrement, les coûts et les dates d’actualisation. Comparer les "
+                   "dossiers ouverts et clos avant de généraliser une estimation sur les dossiers résolus.",
+            "ccf": "Rapprocher le tiré et le disponible à la date de référence. Examiner les limites nulles, les "
+                   "dépassements et les changements de ligne avant d’interpréter un facteur de conversion.",
+            "ead": "Contrôler les unités monétaires, le taux de change, l’encours de référence et les tirages "
+                   "intervenus avant le défaut. Comparer à une estimation indirecte fondée sur le CCF.",
+        }[plan.parameter]+" Les seuils de cette étude sont des hypothèses de travail à valider par portefeuille.")
+        cells.code("""
+            if PLAN.default_col:
+                print("Effectif des défauts déclarés", int(raw[PLAN.default_col].eq(1).sum()))
+            if PLAN.closed_col:
+                pool = raw if not PLAN.default_col else raw[raw[PLAN.default_col].eq(1)]
+                display(pool[PLAN.closed_col].value_counts(dropna=False).rename("dossiers"))
+                if pool[PLAN.closed_col].nunique() == 2:
+                    closed = pool[PLAN.closed_col].eq(1)
+                    display(ps.covariate_shift(pool[closed], pool[~closed], columns=PLAN.features))
+                    print("La sélection des dossiers clos peut biaiser la LGD. Étudier les dossiers incomplets.")
+            if PLAN.exposure_col:
+                print("Pondération de la validation économique", PLAN.exposure_col)
+            print("Paramètre", PLAN.parameter.upper(), "· Cible", PLAN.target)
+            """)
+    cells.section("Population et séparation des périodes",
+        "L’imputation et les transformations seront apprises dans chaque pli. Les lignes réservées à la "
+        "calibration et à la validation finale restent hors de la sélection. Vérifier les exclusions "
+        "liées aux groupes, à l’embargo et à la disponibilité des résultats."+cohort,
+        """
+        eligible = ps.prepare_starter(raw, PLAN)
+        split = ps.starter_split(eligible, PLAN)
+        dev, calibration, validation = split.development, split.calibration, split.validation
+        display(split.audit)
+        print("Hors population", len(raw)-len(eligible))
+        print("Écartés lors de la séparation", len(eligible)-int(split.audit.n.sum()))
+        print("Plis de sélection", len(split.cv))
+        if PLAN.time_col:
+            assert dev[PLAN.time_col].max() < calibration[PLAN.time_col].min()
+            assert calibration[PLAN.time_col].max() < validation[PLAN.time_col].min()
+        if PLAN.available_col:
+            assert dev[PLAN.available_col].max() < calibration[PLAN.time_col].min()
+            assert calibration[PLAN.available_col].max() < validation[PLAN.time_col].min()
+        """)
+    cells.section("Qualité et choix méthodologiques",
+        "Les tableaux suivants utilisent uniquement le développement. Écarter les variables postérieures à la décision. "
+        "Aucune règle de nommage ne remplace la revue métier des dates de disponibilité.",
+        """
+        quality = ps.profile(dev[PLAN.features])
+        display(quality.sort_values("missing_fraction", ascending=False))
+        display(ps.missingness(quality))
+        display(ps.recommend_methods(dev, target=PLAN.target, features=PLAN.features,
+            time_col=PLAN.time_col, group_col=PLAN.group_col, domain_col=PLAN.domain_col,
+            parameter=PLAN.parameter))
+        display(dev[PLAN.outcomes].describe(include="all").T)
+        """)
+    if plan.stability:
+        cells.section("Stabilité des variables avant sélection",
+            "Les bornes de PSI sont apprises sur chaque référence. Les permutations de signe des associations de rang "
+            "sont descriptives. Les seuils de revue sont éditables et ne déclenchent aucune suppression automatique.",
+            """
+            stability, by_fold = ps.stability_audit(split, PLAN)
+            display(stability)
+            display(by_fold.loc[by_fold.review].head(25))
+            chart = go.Figure(go.Bar(x=stability.index.astype(str), y=stability.worst_psi,
+                                     marker_color="#0a7872"))
+            chart.add_hline(y=PLAN.max_psi, line_dash="dot", annotation_text="Seuil de revue")
+            chart.update_layout(title="PSI maximal par variable", template="plotly_white", height=370)
+            display(chart)
+            """)
+    if plan.rigorous:
+        if plan.task == "binary":
+            cells.section("Tests et fréquence de l’événement",
+                "Les valeurs q corrigent les tests multiples. Vérifier aussi la taille des effets. "
+                "La loi bêta-binomiale suppose des unités indépendantes.",
+                """
+                y = dev[PLAN.target]
+                display(ps.bayesian_rate(int(y.sum()), len(y), confidence=PLAN.confidence))
+                numeric = list(dev[PLAN.features].select_dtypes(include=np.number))
+                if numeric:
+                    screening = ps.kruskal_screen(dev[numeric], y)
+                    display(ps.interpret_tests(screening, test="kruskal", effect_col="epsilon_squared",
+                                               alpha=1-PLAN.confidence))
+                """)
+        elif plan.task == "survival":
+            cells.section("Durées et censure",
+                "Vérifier le mécanisme de censure, les durées nulles et la disponibilité du suivi. "
+                "Les modèles apprennent un classement de risque, pas une date individuelle d’événement.",
+                """
+                duration, event = PLAN.outcomes
+                display(dev.groupby(event, observed=True)[duration].describe())
+                print("Part censurée", 1-dev[event].mean())
+                """)
+        elif plan.task == "regression":
+            cells.section("Distribution et associations",
+                "Les effets de rang décrivent une association monotone. Les extrêmes doivent être justifiés avant tout traitement.",
+                """
+                numeric = list(dev[PLAN.features].select_dtypes(include=np.number))[:30]
+                display(dev[PLAN.target].quantile([0, .01, .05, .5, .95, .99, 1]))
+                if numeric:
+                    pairs = ps.correlations(dev, columns=numeric+[PLAN.target], method="spearman")
+                    effects = pairs[pairs.feature_2 == PLAN.target].copy()
+                    display(ps.interpret_tests(effects, test="spearman", effect_col="correlation",
+                                               alpha=1-PLAN.confidence))
+                """)
+        else:
+            cells.section("Représentation des classes",
+                "Une classe absente d’un pli d’apprentissage empêche d’évaluer correctement le classifieur.",
+                """
+                display(pd.concat([dev[PLAN.target].value_counts().rename("n"),
+                                   dev[PLAN.target].value_counts(normalize=True).rename("part")], axis=1))
+                """)
+    cells.section("Prétraitement et compétition",
+        "Le moteur apprend dans les plis un filtre de support, une imputation médiane, le traitement des extrêmes "
+        "et le codage des catégories. Il compare les candidats sur les mêmes perturbations. "
+        "Lire les scores par scénario et les modèles écartés avant de figer les choix.",
+        """
+        with ps.progress(PROGRESS):
+            study = ps.AutoCompetition(
+                target=PLAN.target, task=PLAN.task, features=PLAN.features,
+                time_col=PLAN.time_col, group_col=PLAN.group_col, domain_col=PLAN.domain_col,
+                available_col=PLAN.available_col, folds=split.folds, gap=PLAN.gap,
+                repeats=2 if PLAN.rigorous else 1, random_state=PLAN.random_state,
+            ).fit(dev)
+        display(study.fold_info_)
+        display(study.feature_plan_)
+        display(study.leaderboard_)
+        print(study.decision())
+        performance = study.scores_.groupby(["model", "scenario"]).score.mean().unstack()
+        display(go.Figure(go.Heatmap(z=performance.to_numpy(), x=performance.columns, y=performance.index,
+                                    colorscale="Teal")).update_layout(title="Scores par scénario"))
+        """)
+    cells.section("Geler le modèle et préparer les prévisions",
+        "Le modèle retenu reste entraîné sur le développement. La calibration sert aux diagnostics et aux intervalles. "
+        "Les contraintes de sortie sont appliquées de la même façon à chaque population. "
+        "Pour les intervalles, choisir l’unité de rééchantillonnage selon les dépendances. Les groupes priment "
+        "sur les dates. À défaut de groupes, les dates répétées sont traitées par cohortes et les séries "
+        "ordonnées par blocs mobiles de longueur initiale n^(1/3). Ajuster ce réglage à la dépendance observée.",
+        """
+        def predict(frame):
+            scores = study.predict(frame)
+            if PLAN.parameter in ("lgd", "ead"):
+                scores = np.maximum(scores, 0.)
+            return scores
+
+        cal_scores = predict(calibration)
+        final_scores = predict(validation)
+        cluster = PLAN.group_col
+        block_size = None
+        if PLAN.time_col and not cluster:
+            if validation[PLAN.time_col].is_unique and len(validation) >= 4:
+                block_size = round(len(validation)**(1/3))
+            else:
+                cluster = PLAN.time_col
+        enough_units = len(validation) >= 2 and (not cluster or validation[cluster].nunique() >= 2)
+        if not enough_units:
+            print("Une seule unité indépendante. Bootstrap indisponible sur cette validation.")
+        print("Critère de sélection", study.metric_)
+        display(study.evaluate(validation).rename("modèle brut"))
+        """)
+    if plan.task in ("binary", "regression"):
+        _validation(cells, plan)
+    elif plan.task == "multiclass":
+        cells.section("Erreurs par classe", "Les colonnes de probabilités suivent l’ordre des étiquettes du modèle.",
+            """
+            from sklearn.metrics import classification_report
+            labels = study.labels_
+            predicted_labels = labels[final_scores.argmax(axis=1)]
+            display(pd.DataFrame(classification_report(validation[PLAN.target], predicted_labels,
+                                 output_dict=True, zero_division=0)).T)
+            print("Ordre des classes", list(labels))
+            """)
+    else:
+        cells.section("Concordance indépendante",
+            "L’intervalle est conditionnel aux scores figés. Examiner le nombre de tirages avec paires comparables.",
+            """
+            y_final = validation[PLAN.outcomes].to_numpy(float)
+            if enough_units:
+                uncertainty = ps.bootstrap_interval(
+                    lambda t, e, r: ps.concordance(np.column_stack([t, e]), r),
+                    y_final[:, 0], y_final[:, 1], final_scores, n_resamples=PLAN.n_resamples,
+                    confidence=PLAN.confidence,
+                    clusters=validation[cluster] if cluster else None, block_size=block_size,
+                    random_state=PLAN.random_state)
+                display(uncertainty.summary)
+            if PLAN.domain_col:
+                display(ps.stratified_concordance(y_final, final_scores, validation[PLAN.domain_col], True))
+            """)
+    if plan.rigorous:
+        cells.section("Interprétation et changements de population",
+            "La permutation mesure la sensibilité du modèle, sans établir de causalité. "
+            "La validation adversariale compare les caractéristiques seules. Une AUC de domaine élevée "
+            "doit conduire à examiner la couverture avant toute adaptation.",
+            """
+            display(study.explain(validation, repeats=4))
+            if min(len(dev), len(validation)) >= 8:
+                try:
+                    audit = ps.adversarial_validation(dev, validation, columns=PLAN.features,
+                                                     group_col=PLAN.group_col, random_state=PLAN.random_state)
+                except ValueError as exc:
+                    if not PLAN.group_col:
+                        raise
+                    print("Diagnostic par groupe indisponible", exc)
+                else:
+                    reasons = {"weak_shift": "faible séparation des populations",
+                               "poor_overlap": "recouvrement insuffisant",
+                               "low_ess": "effectif pondéré insuffisant",
+                               "accepted": "pondération à évaluer sur une autre validation"}
+                    print(f"AUC de domaine {audit.auc:.3f} · Taille effective {audit.effective_n:.1f}")
+                    print(reasons.get(audit.reason, audit.reason))
+                    display(audit.shifts)
+            """)
+    text = ("Les observations à noter sont distinctes de la validation. Leurs éventuelles cibles ne sont jamais lues par le modèle."
+            if has_test else "Aucun jeu externe fourni. Le CSV contient les prédictions de la validation réservée. "
+            "Pour une compétition réelle, régénérer ce carnet avec test et éventuellement sample_submission.")
+    source = ('ps.prepare_starter(load_source("test"), PLAN, scoring=True)' if has_test else 'validation')
+    cells.section("Prédire et vérifier les identifiants", text,
+        f"""to_score = {source}
+scores = predict(to_score)
+if "test" in SOURCES:
+    if PLAN.id_col:
+        overlap = to_score[PLAN.id_col].astype(str).isin(eligible[PLAN.id_col].astype(str))
+        if overlap.any():
+            print("Clés communes avec les données étiquetées", int(overlap.sum()),
+                  "· Vérifier le périmètre et l’indépendance des observations.")
+    scoring_shift = ps.covariate_shift(dev, to_score, columns=PLAN.features)
+    display(scoring_shift.sort_values("psi", ascending=False))
+ids = to_score[PLAN.id_col] if PLAN.id_col else to_score.index
+template = load_source("template") if "template" in SOURCES else None
+submission = ps.submission_frame(ids, scores, template=template, labels=study.labels_, **SUBMISSION)
+assert len(submission) == len(to_score)
+print("Nombre de prévisions", len(submission))
+display(submission.describe(include="all").T)
+""")
+
+
+def _validation(cells, plan):
+    """Add frozen-score uncertainty, calibration and optional credit-grade diagnostics to a
+    supervised notebook.
+    """
+    cells.section("Validation indépendante et incertitude",
+        "Comparer le biais, la discrimination et les intervalles sur des données non utilisées pour la sélection. "
+        "Le bootstrap garde les prédictions fixes. Une variation temporelle des résidus peut refléter un changement de clientèle.",
+        """
+        score_col = "score_polystat"
+        while score_col in raw:
+            score_col += "_"
+        reference = calibration.assign(**{score_col: cal_scores})
+        final = validation.assign(**{score_col: final_scores})
+        scale = None
+        if PLAN.parameter and len(reference) >= 30:
+            scale = ps.HomogeneousClasses(PLAN.parameter, min_size=30,
+                min_events=3 if PLAN.parameter == "pd" else 0)
+            if PLAN.parameter != "pd" or reference[PLAN.target].sum() >= 3:
+                scale.fit(reference[score_col], reference[PLAN.target])
+            else:
+                scale = None
+
+        period = PLAN.time_col
+        if period and final[period].nunique() > 24:
+            period = "cohorte_polystat"
+            while period in final:
+                period += "_"
+            dates = pd.Index(final[PLAN.time_col].unique()).sort_values()
+            n_blocks = min(8, max(1, len(final)//30))
+            starts = dates.take(np.arange(n_blocks)*len(dates)//n_blocks)
+            final[period] = starts.take(starts.searchsorted(final[PLAN.time_col], side="right")-1)
+            reference[period] = reference[PLAN.time_col]
+            print("Cohortes de validation par dates successives, repérées par leur première date", n_blocks)
+        review = ps.ModelValidation(parameter=PLAN.parameter or PLAN.task,
+            observed=PLAN.target, predicted=score_col, period=period, segment=PLAN.segment_col,
+            thresholds={"max_psi": PLAN.max_psi}, confidence=PLAN.confidence,
+            exposure=PLAN.exposure_col, cluster=cluster, features=PLAN.features, random_state=PLAN.random_state)
+        result = review.run(final, reference=reference, scale=scale, block_size=block_size,
+                            n_resamples=PLAN.n_resamples if PLAN.rigorous and enough_units else 0)
+        display(result.summary())
+        display(result.findings())
+        display(result.recommendations())
+        if "Incertitude" in result.tables:
+            display(result.tables["Incertitude"])
+        display(result.tables["Dérive conditionnelle"])
+        display(result.tables["Calibration"])
+        """)
+    if plan.domain == "credit":
+        cells.section("Classes homogènes et discrimination du crédit",
+            "Apprendre les seuils sur la calibration seule. Les inversions, écarts internes et concentrations "
+            "doivent être analysés sur plusieurs cohortes. Le D de Somers exclut les paires à réalisation égale.",
+            """
+            if scale is None:
+                print("Support insuffisant pour figer une échelle. Élargir la cohorte de calibration.")
+            else:
+                grades = scale.validate(final[score_col], final[PLAN.target], confidence=PLAN.confidence,
+                    subgroups=final[PLAN.segment_col] if PLAN.segment_col else None)
+                display(grades.summary)
+                display(grades.classes)
+                display(grades.adjacent)
+                display(grades.within)
+                display(ps.class_validation_plot(grades))
+            """)
+    elif plan.rigorous:
+        cells.section("Couverture empirique",
+            "La validité marginale de l’approche conforme suppose l’échangeabilité. Sous dérive ou dépendance, "
+            "lire la couverture mesurée comme un diagnostic.",
+            """
+            if len(calibration) >= 10:
+                conformal = ps.SplitConformal(PLAN.task, coverage=.9).fit(calibration[PLAN.target], cal_scores)
+                display(conformal.evaluate(validation[PLAN.target], final_scores))
+            """)
+
+
+def market(cells):
+    """Build chronological market inspection, rolling backtests, error comparisons and projection
+    cells.
+    """
+    cells.section("Fréquence, cotations et qualité",
+        "Utiliser un actif par étude et des séances terminées. Vérifier les jours fériés, les opérations sur titres, "
+        "le fuseau des clôtures et la cohérence des cours ajustés. Aucune séance fictive n’est ajoutée.",
+        """
+        print(ps.DISCLAIMER)
+        bars = ps.prepare_market(raw, PLAN)
+        display(bars.describe().T)
+        display(bars.index.to_series().diff().value_counts().rename("écarts entre dates"))
+        if "open" in bars:
+            display(ps.market_plot(bars, title=PLAN.symbol))
+        else:
+            display(go.Figure(go.Scatter(x=bars.index, y=bars.close, name="Clôture")))
+        """)
+    cells.section("Régimes et indicateurs",
+        "Comparer les 70 % les plus anciens aux 30 % les plus récents après initialisation des fenêtres mobiles. "
+        "Les séries sont dépendantes. Lire les tests de dérive et les motifs de bougies à titre exploratoire.",
+        """
+        with ps.progress(PROGRESS):
+            study = ps.review_market(bars, PLAN)
+        display(study.indicators.tail())
+        display(study.stability)
+        if not study.patterns.empty:
+            display(study.patterns)
+        for observation in study.observations:
+            print(observation)
+        """)
+    cells.section("Validation à origine glissante",
+        "Chaque origine utilise uniquement les cibles arrivées à échéance. Comparer le dernier cours, la dérive, "
+        "le retour à la moyenne, Ridge et leur médiane sur les mêmes dates. La couverture à 80 % est mesurée "
+        "après accumulation d’au moins vingt erreurs arrivées à maturité.",
+        """
+        history = study.errors
+        assert (history.last_training_maturity <= history.origin).all()
+        assert (history.origin < history.maturity).all() and history.maturity.max() <= bars.index.max()
+        display(study.backtest)
+        fig = go.Figure()
+        for horizon, sample in history.groupby("horizon", sort=False):
+            excess = sample.ensemble_error.abs() - sample.baseline_error.abs()
+            fig.add_scatter(x=sample.maturity, y=excess.rolling(20).mean(), name=horizon)
+        fig.add_hline(y=0, line_dash="dot")
+        fig.update_layout(title="Écart moyen d’erreur absolue relative sur vingt échéances",
+                          yaxis_tickformat=".1%", template="plotly_white")
+        display(fig)
+        """)
+    cells.section("Incertitude et chevauchement des horizons",
+        "Un écart négatif favorise la médiane des modèles. L’erreur type HAC utilise des poids de Bartlett "
+        "jusqu’à h − 1 retards. Les valeurs q corrigent les comparaisons entre horizons. "
+        "Comparer aussi les fenêtres disjointes. L’inférence reste approximative sous changement de régime.",
+        """
+        display(study.comparison)
+        print("Écarts exprimés en fractions. Multiplier par 100 pour obtenir des points de pourcentage.")
+        """)
+    cells.section("Projection et préparation du fichier",
+        "Les bandes utilisent le quantile empirique des erreurs logarithmiques absolues. La couverture future "
+        "reste incertaine. Ces orientations statistiques ne sont pas des conseils en investissement.",
+        """
+        display(study.forecasts)
+        display(ps.forecast_plot(study))
+        template = load_source("template") if "template" in SOURCES else None
+        submission = ps.submission_frame(study.forecasts.Horizon, study.forecasts.Ensemble,
+                                         template=template, **SUBMISSION)
+        display(submission)
+        """)
+
+
+def specialized(cells, plan, rename):
+    """Write editable inputs, task-specific diagnostics, native exports and optional row submission."""
+    spec = TASKS[plan.task]
+    cells.section("Prétraitement et unité d’analyse",
+        spec.method+" Les champs de rôle sont exclus des prédicteurs. Vérifier les unités et les doublons. "
+        "Les transformations apprises pour les modèles supervisés utilisent uniquement les blocs d’apprentissage.",
+        """
+        display(ps.task_catalog().loc[[PLAN.task]].T)
+        print("Paramètres modifiables", PLAN.task_options)
+        if PLAN.features:
+            display(ps.profile(raw[PLAN.features]))
+        if PLAN.outcomes:
+            display(raw[PLAN.outcomes].describe(include="all").T)
+        external = load_source("test") if "test" in SOURCES else None
+        """)
+    note = {"generation":"Les résultats peuvent reproduire des données d’origine. Contrôler les copies avant diffusion.",
+            "causal":"N’utiliser que des variables antérieures au traitement. Vérifier les hypothèses d’identification.",
+            "time_series":"Les horizons sont en observations. Vérifier la régularité des dates et les ruptures rétrospectives.",
+            "reinforcement":"Évaluer la politique hors ligne sur des trajectoires indépendantes avant toute utilisation.",
+            "uncertainty":"Vérifier l’échangeabilité et comparer couverture marginale et couverture par segment.",
+            "graph":"Les similarités de voisinage demandent une validation temporelle avant toute interprétation prédictive."}
+    cells.section(spec.title, note.get(plan.task, spec.alternative),
+        """
+        study = ps.run_task(raw, PLAN, test=external, progress=PROGRESS)
+        display(pd.Series(study.metrics, name="mesure").to_frame())
+        display(study.plot())
+        """)
+    cells.section(*REVIEWS[plan.task])
+    cells.section("Diagnostics et résultats", "Examiner la couverture des observations et les limites de chaque mesure.",
+        """
+        for name, table in study.tables.items():
+            print(name, table.shape)
+            display(table.iloc[:20, :15])
+        display(study.output.iloc[:10, :15])
+        """)
+    if spec.row:
+        cells.section("Préparer la soumission",
+            "Le jeu test est prioritaire. Sans jeu test, vérifier la population utilisée. Les tâches descriptives "
+            "exposent la référence et les modèles supervisés exposent leur validation ou leurs scores hors pli.",
+            """template = load_source("template") if "template" in SOURCES else None
+submission = study.submission(id_col=SUBMISSION["id_col"], template=template,
+                              prediction_col="""+('SUBMISSION["prediction_col"]' if rename else 'None')+""")
+display(submission.head())
+""")
+    code = """OUTPUT.mkdir(parents=True, exist_ok=True)
+study.output.to_csv(OUTPUT / "results.csv")
+pd.Series(study.metrics, name="value").to_csv(OUTPUT / "metrics.csv")
+for name, table in study.tables.items():
+    table.to_csv(OUTPUT / (name + ".csv"))
+"""
+    if spec.row:
+        code += 'ps.write_submission(submission, OUTPUT / "submission.csv")\n'
+    cells.section("Exporter les résultats", "Les fichiers restent locaux. Vérifier leur contenu avant partage.",
+                  code+'print(OUTPUT.name)')
+
+
+def export(cells, plan):
+    """Emit the final local export cell with task-specific audits and validated submission output."""
+    if plan.task == "market":
+        extra = '''study.backtest.to_csv(OUTPUT / "backtest.csv", index=False)
+study.comparison.to_csv(OUTPUT / "comparison.csv", index=False)
+study.stability.to_csv(OUTPUT / "stability.csv", index=False)
+study.forecasts.to_csv(OUTPUT / "forecasts.csv", index=False)'''
+    else:
+        extra = '''split.audit.to_csv(OUTPUT / "split.csv", index=False)
+study.leaderboard_.to_csv(OUTPUT / "leaderboard.csv")
+study.scores_.to_csv(OUTPUT / "scenarios.csv", index=False)'''
+        if plan.stability:
+            extra += '\nstability.to_csv(OUTPUT / "stability.csv")\nby_fold.to_csv(OUTPUT / "folds.csv", index=False)'
+        extra += '\nif "test" in SOURCES:\n    scoring_shift.to_csv(OUTPUT / "scoring_shift.csv", index=False)'
+        if plan.task in ("binary", "regression"):
+            extra += '\nresult.summary().to_csv(OUTPUT / "metrics.csv")\nresult.findings().to_csv(OUTPUT / "controls.csv", index=False)'
+    cells.section("Export",
+        "Les fichiers sont locaux. Relire le format demandé avant tout envoi. Réexécuter cette cellule remplace "
+        "les résultats de cette étude. Consigner les limites, le périmètre et les décisions de validation.",
+        'OUTPUT.mkdir(parents=True, exist_ok=True)\n'+extra+
+        '\npath = ps.write_submission(submission, OUTPUT / "submission.csv")\nprint(path.relative_to(ROOT))')

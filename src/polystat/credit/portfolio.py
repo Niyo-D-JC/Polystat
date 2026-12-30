@@ -1,4 +1,5 @@
 """Link PD, default-conditional severity and exposure at a common horizon."""
+from ..progress import track
 from collections.abc import Mapping
 
 import numpy as np
@@ -24,6 +25,10 @@ class CreditRiskModel(BaseEstimator):
     def __init__(self, features, *, default_col, lgd_col, ead_col, drawn_col=None,
                  limit_col=None, closed_col=None, pd_model=None, lgd_model=None,
                  ccf_model=None, ead_model=None, min_undrawn=0.):
+        """Map pre-outcome predictors, default and conditional outcomes, exposure limits and optional
+        closure flags. Configure component estimators and the minimum unused credit eligible for
+        CCF estimation.
+        """
         self.features = features
         self.default_col = default_col
         self.lgd_col = lgd_col
@@ -38,6 +43,9 @@ class CreditRiskModel(BaseEstimator):
         self.min_undrawn = min_undrawn
 
     def _schema(self, data):
+        """Resolve parameter-specific predictor columns and reject missing fields and outcome
+        leakage.
+        """
         if self.ead_model is not None and self.ccf_model is not None:
             raise ValueError("Choose either direct EAD or conversion by CCF.")
         exposure = "ccf" if self.ead_model is None else "ead"
@@ -66,6 +74,9 @@ class CreditRiskModel(BaseEstimator):
         return fields
 
     def _outcomes(self, data):
+        """Extract the default population and validate the realized conditional outcomes used by each
+        estimator.
+        """
         labels = finite(data[self.default_col], 1)
         if not np.isin(labels, [0, 1]).all():
             raise ValueError("All rows must have a mature binary default label.")
@@ -83,11 +94,15 @@ class CreditRiskModel(BaseEstimator):
         return labels, defaults, resolved, lgd, ead
 
     def _conversion(self, data, defaults, ead):
+        """Derive realized conversion factors on eligible defaults with sufficient unused commitment."""
         return realized_ccf(data.loc[defaults, self.drawn_col].to_numpy(),
                             data.loc[defaults, self.limit_col].to_numpy(), ead,
                             min_undrawn=self.min_undrawn)
 
     def fit(self, data):
+        """Fit PD on eligible contracts and conditional estimators on their respective default
+        populations. Return the fitted portfolio model.
+        """
         fields = self._schema(data)
         labels, defaults, resolved, lgd, ead = self._outcomes(data)
         if not resolved.any() or defaults.all():
@@ -106,7 +121,7 @@ class CreditRiskModel(BaseEstimator):
                  exposure: (self.ccf_model, CCFModel(), usable, target) if exposure == "ccf"
                  else (self.ead_model, EADModel(), usable, target)}
         fitted = {}
-        for name, (given, default, mask, outcome) in specs.items():
+        for name, (given, default, mask, outcome) in track(specs.items(), "Paramètres de crédit"):
             model = default if given is None else clone(given)
             fitted[name] = model.fit(data.loc[mask, fields[name]], outcome)
         self.models_ = fitted
@@ -152,6 +167,9 @@ class CreditRiskModel(BaseEstimator):
         return out
 
     def _samples(self, data, p):
+        """Yield parameter-specific evaluation samples combining known outcomes with their aligned
+        predictions.
+        """
         labels, defaults, resolved, lgd, ead = self._outcomes(data)
         yield "pd", np.ones(len(data), bool), labels
         if defaults.any():

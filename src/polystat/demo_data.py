@@ -4,6 +4,9 @@ import pandas as pd
 from .common import rng,DEFAULT_RANDOM_STATE
 
 def credit_demo(n=1200,random_state=DEFAULT_RANDOM_STATE):
+    """Generate a seeded synthetic credit sample with financial predictors and a binary default
+    indicator.
+    """
     g=rng(random_state); income=g.lognormal(10.5,.55,n); balance=g.lognormal(8.7,.85,n); delinquency=g.poisson(.7,n); tenure=g.uniform(1,15,n)
     sector=g.choice(["Commerce","Services","Industry","Other"],n,p=[.35,.35,.2,.1])
     ratio=balance/income; logit=-2.65+2.7*ratio+.72*delinquency-.07*tenure+.35*(sector=="Commerce")+.45*np.linspace(0,1,n)
@@ -36,6 +39,9 @@ def credit_risk_demo(n=4800, random_state=DEFAULT_RANDOM_STATE):
 
 
 def survival_demo(n=300,random_state=DEFAULT_RANDOM_STATE):
+    """Generate synthetic covariates, right-censored follow-up and observed event flags using a local
+    seed.
+    """
     g=rng(random_state); age=g.normal(60,9,n); bio=g.normal(size=n); history=g.poisson(1.7,n); treatment=g.binomial(1,.5,n)
     marker=bio+g.normal(0,.5,n); rate=.045*np.exp(.035*(age-60)+.65*bio+.21*history-.4*treatment)
     event=g.exponential(1/rate); censor=g.uniform(5,45,n)
@@ -44,6 +50,9 @@ def survival_demo(n=300,random_state=DEFAULT_RANDOM_STATE):
     y=pd.DataFrame({"duration":np.minimum(event,censor),"event":(event<=censor).astype(int)})
     return X,y
 def longitudinal_demo(n=80,random_state=DEFAULT_RANDOM_STATE):
+    """Create artificial entity and visit tables including observations after the landmark for
+    leakage tests.
+    """
     g=rng(random_state); base=pd.DataFrame({"id":np.arange(n),"landmark":99})
     rows=[]
     for i in range(n):

@@ -12,6 +12,9 @@ OHLC = ["open", "high", "low", "close"]
 
 
 def _bars(frame, *, daily):
+    """Normalize and validate dated OHLC bars, enforcing unique ascending dates, price consistency
+    and optional volume support.
+    """
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError("Un tableau OHLC non vide est nécessaire.")
     data = frame.copy()
@@ -42,6 +45,9 @@ def _bars(frame, *, daily):
 
 def _wilder(series, n=14):
     # Seed with an arithmetic mean, then apply Wilder smoothing.
+    """Compute Wilder smoothing from an initial arithmetic mean and recursive updates over observed
+    values.
+    """
     valid = series.dropna()
     if len(valid) < n:
         return pd.Series(np.nan, index=series.index)
@@ -95,6 +101,9 @@ def market_indicators(frame):
 
 
 def _pattern_stats(z, week):
+    """Summarize subsequent returns for historical candle patterns using only completed forward
+    windows.
+    """
     future = z.close.shift(-week)/z.close-1
     rows = []
     for pattern, group in z[z.pattern != ""].groupby("pattern"):
@@ -105,6 +114,7 @@ def _pattern_stats(z, week):
 
 
 def _insights(z, scores):
+    """Generate local French observations from recent indicators and historical model errors."""
     row, prev = z.iloc[-1], z.iloc[-2]
     spread = row.sma20/row.sma50-1
     position = ("au-dessus de la résistance" if row.close > row.resistance else
@@ -136,6 +146,9 @@ def _insights(z, scores):
 
 @dataclass
 class MarketAnalysis:
+    """Collect symbol, calendar, indicators, forecasts, performance and pattern summaries. When
+    requested, errors stores the actual outcomes and predictions by historical origin.
+    """
     symbol: str
     calendar: str
     indicators: pd.DataFrame
@@ -144,13 +157,17 @@ class MarketAnalysis:
     patterns: pd.DataFrame
     observations: tuple[str, ...]
     disclaimer: str = DISCLAIMER
+    errors: pd.DataFrame | None = None
 
     def __str__(self):
+        """Render the financial disclaimer, latest date, observations and forecast table as plain
+        text.
+        """
         return "\n".join([self.disclaimer, f"{self.symbol} · {self.indicators.index[-1].date()}",
                            *self.observations, self.forecasts.to_string(index=False)])
 
 
-def analyze_market(frame, symbol="Série", *, calendar="sessions"):
+def analyze_market(frame, symbol="Série", *, calendar="sessions", include_history=False):
     """Analyze daily closed OHLC[V] bars, oldest first. No data fetching."""
     if calendar not in HORIZONS:
         raise ValueError("Calendrier attendu : sessions ou 24/7.")
@@ -163,9 +180,10 @@ def analyze_market(frame, symbol="Série", *, calendar="sessions"):
     if calendar == "sessions" and (gaps.median() > 1 or gaps.max() > 10):
         raise ValueError("Vérifiez la fréquence journalière et les lacunes de la série.")
     z = market_indicators(bars)
-    forecasts, scores = _evaluate(z.close, calendar)
+    forecasts, scores, *history = _evaluate(z.close, calendar, include_history=include_history)
     notes = _insights(z, scores)
     if len(z) < 220:
         notes += ("Historique court. L’évaluation des intervalles mensuels peut manquer d’observations.",)
     return MarketAnalysis(str(symbol), calendar, z, forecasts, scores,
-                          _pattern_stats(z, HORIZONS[calendar][1]), notes)
+                          _pattern_stats(z, HORIZONS[calendar][1]), notes,
+                          errors=history[0] if history else None)

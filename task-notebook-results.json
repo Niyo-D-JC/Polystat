@@ -1,0 +1,192 @@
+[
+  {
+    "task": "clustering",
+    "cells": 17,
+    "exports": [
+      "metrics.csv",
+      "partitions.csv",
+      "results.csv",
+      "sizes.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "reduction",
+    "cells": 17,
+    "exports": [
+      "loadings.csv",
+      "metrics.csv",
+      "results.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "anomaly",
+    "cells": 17,
+    "exports": [
+      "metrics.csv",
+      "results.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "density",
+    "cells": 17,
+    "exports": [
+      "bandwidths.csv",
+      "metrics.csv",
+      "results.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "association",
+    "cells": 15,
+    "exports": [
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "recommendation",
+    "cells": 15,
+    "exports": [
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "graph",
+    "cells": 15,
+    "exports": [
+      "links.csv",
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "time_series",
+    "cells": 15,
+    "exports": [
+      "backtest.csv",
+      "errors.csv",
+      "history.csv",
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "ranking",
+    "cells": 17,
+    "exports": [
+      "metrics.csv",
+      "queries.csv",
+      "results.csv",
+      "stability.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "count",
+    "cells": 17,
+    "exports": [
+      "coefficients.csv",
+      "comparison.csv",
+      "metrics.csv",
+      "results.csv",
+      "stability.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "ordinal",
+    "cells": 17,
+    "exports": [
+      "metrics.csv",
+      "results.csv",
+      "stability.csv",
+      "submission.csv",
+      "thresholds.csv"
+    ]
+  },
+  {
+    "task": "multilabel",
+    "cells": 17,
+    "exports": [
+      "labels.csv",
+      "metrics.csv",
+      "results.csv",
+      "stability.csv",
+      "submission.csv"
+    ]
+  },
+  {
+    "task": "sequence",
+    "cells": 17,
+    "exports": [
+      "metrics.csv",
+      "results.csv",
+      "stability.csv",
+      "submission.csv",
+      "transitions.csv"
+    ]
+  },
+  {
+    "task": "segmentation",
+    "cells": 15,
+    "exports": [
+      "image.csv",
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "causal",
+    "cells": 17,
+    "exports": [
+      "metrics.csv",
+      "overlap.csv",
+      "results.csv",
+      "submission.csv",
+      "uplift.csv"
+    ]
+  },
+  {
+    "task": "reinforcement",
+    "cells": 15,
+    "exports": [
+      "actions.csv",
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "optimization",
+    "cells": 15,
+    "exports": [
+      "metrics.csv",
+      "results.csv"
+    ]
+  },
+  {
+    "task": "generation",
+    "cells": 15,
+    "exports": [
+      "metrics.csv",
+      "results.csv",
+      "stability.csv"
+    ]
+  },
+  {
+    "task": "uncertainty",
+    "cells": 17,
+    "exports": [
+      "calibration.csv",
+      "metrics.csv",
+      "results.csv",
+      "stability.csv",
+      "submission.csv",
+      "validation.csv"
+    ]
+  }
+]

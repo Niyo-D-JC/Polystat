@@ -18,6 +18,9 @@ def climate_plot(stress):
 
 
 def esg_plot(scores):
+    """Display ESG scores and coverage indicators as an interactive Plotly figure for portfolio
+    review.
+    """
     names = ["E", "S", "G"]
     fig = go.Figure(go.Heatmap(
         x=["Environnement", "Social", "Gouvernance"], y=scores.index.astype(str),

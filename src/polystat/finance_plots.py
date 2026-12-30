@@ -41,6 +41,7 @@ def volatility_plot(quotes):
 
 
 def curve_plot(curve):
+    """Plot the fitted zero curve across maturities with interactive rate inspection."""
     t = np.linspace(0,curve.times[-1],201)
     fig = go.Figure()
     fig.add_scatter(x=t, y=curve.zero_rate(t), mode="lines", name="Courbe")

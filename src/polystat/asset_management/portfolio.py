@@ -1,4 +1,5 @@
 """Portfolio construction on synchronized simple returns, with explicit annualization."""
+from ..progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -13,6 +14,7 @@ PERIODS = {"day":252, "week":52, "month":12}
 
 
 def _frame(data, name):
+    """Convert asset observations to a finite numeric panel and identify invalid inputs by name."""
     z = data.to_frame() if isinstance(data, pd.Series) else pd.DataFrame(data)
     if z.empty or not z.columns.is_unique or z.index.has_duplicates or not z.index.is_monotonic_increasing:
         raise ValueError(f"{name} requires nonempty, ordered rows and unique labels.")
@@ -20,6 +22,9 @@ def _frame(data, name):
 
 
 def _prices(data, freq="day", start=None, end=None, missing="raise"):
+    """Select and resample price history over the requested dates using the declared missing-price
+    policy.
+    """
     z = _frame(data, "prices")
     if freq not in PERIODS or missing not in ("raise","drop"):
         raise ValueError("Use day/week/month and missing='raise' or 'drop'.")
@@ -50,6 +55,7 @@ def price_returns(prices, freq="day", *, kind="simple", start=None, end=None, mi
 
 
 def _returns(data):
+    """Validate a numeric panel of periodic asset returns before estimating moments."""
     z = _frame(data, "returns")
     if len(z) < 2 or not np.isfinite(z.to_numpy()).all() or (z < -1).any().any():
         raise ValueError("Provide at least two complete rows of simple returns >= -1.")
@@ -57,6 +63,7 @@ def _returns(data):
 
 
 def _align(weights, labels):
+    """Order weights by asset labels and reject ambiguous labels or incompatible dimensions."""
     if isinstance(weights, (dict,pd.Series)):
         w = pd.Series(weights,dtype=float)
         if not w.index.is_unique or set(w.index) != set(labels):
@@ -69,6 +76,7 @@ def _align(weights, labels):
 
 
 def _bounds(bounds, columns):
+    """Expand common or per-asset limits into lower and upper pairs in column order."""
     if isinstance(bounds,dict):
         if set(bounds) != set(columns):
             raise ValueError("Specify bounds for all assets.")
@@ -87,6 +95,9 @@ def _bounds(bounds, columns):
 
 
 def _feasible(mu, bounds, target=None, *, maximize=False):
+    """Find a fully invested feasible allocation by linear programming, optionally maximizing
+    expected return above a floor.
+    """
     if target is not None and not np.isfinite(target):
         raise ValueError("Finite return target required.")
     res = linprog(-mu if maximize else np.zeros(len(mu)),
@@ -98,6 +109,9 @@ def _feasible(mu, bounds, target=None, *, maximize=False):
 
 
 def _solve(fun, initial, bounds, mu, target=None, jac=None):
+    """Minimize a smooth weight objective with full investment, individual limits and an optional
+    annual return floor.
+    """
     constraints = [dict(type="eq",fun=lambda w:w.sum()-1, jac=lambda w:np.ones_like(w))]
     if target is not None:
         constraints.append(dict(type="ineq", fun=lambda w:mu@w-target, jac=lambda w:mu))
@@ -114,6 +128,9 @@ def _solve(fun, initial, bounds, mu, target=None, jac=None):
 
 def _min_cvar(samples, bounds, mu, target, confidence):
     # Minimize alpha + mean(max(loss-alpha, 0))/(1-confidence).
+    """Solve the historical expected-shortfall linear program for a specified confidence and feasible
+    weight bounds.
+    """
     m, n = samples.shape
     c = np.r_[np.zeros(n), 1., np.full(m,1/(m*(1-confidence)))]
     A = sparse.hstack([-samples,-np.ones((m,1)),-sparse.eye(m)], format="csr")
@@ -140,6 +157,9 @@ def historical_risk(returns, confidence=.95):
 
 @dataclass
 class Allocation:
+    """Store labeled weights, annual expected return and volatility, Sharpe ratio and fractional
+    variance contributions.
+    """
     weights: pd.Series
     expected_return: float
     volatility: float
@@ -150,6 +170,9 @@ class Allocation:
 class Portfolio:
     """Static estimation from simple period returns. Rates and targets are annual decimals."""
     def __init__(self, returns, *, periods_per_year=252, covariance="sample"):
+        """Estimate annual moments from periodic simple returns using the specified annualization and
+        covariance estimator.
+        """
         self.returns = _returns(returns)
         if not np.isfinite(periods_per_year) or periods_per_year <= 0:
             raise ValueError("Positive periods_per_year required.")
@@ -166,6 +189,9 @@ class Portfolio:
     @classmethod
     def from_prices(cls, prices, freq="day", *, start=None, end=None, missing="raise",
                     periods_per_year=None, covariance="sample"):
+        """Construct a portfolio from dated prices, sampling frequency and missing-price policy.
+        Override the frequency annualization with periods_per_year.
+        """
         returns = price_returns(prices, freq, start=start, end=end, missing=missing)
         periods = PERIODS[freq] if periods_per_year is None else periods_per_year
         return cls(returns, periods_per_year=periods, covariance=covariance)
@@ -190,6 +216,9 @@ class Portfolio:
         return obj
 
     def evaluate(self, weights, *, risk_free=0.):
+        """Return an Allocation for aligned weights using risk_free as an annual decimal rate. Zero
+        volatility makes Sharpe undefined.
+        """
         if not np.isfinite(risk_free):
             raise ValueError("Invalid risk-free rate.")
         w = _align(weights, self.mu.index)
@@ -223,8 +252,10 @@ class Portfolio:
             if excess@w0 <= 0:
                 raise ValueError("No feasible portfolio with positive expected excess return.")
             def objective(x):
+                """Return negative excess return per unit of volatility for minimization."""
                 return -(excess@x)/np.sqrt(max(x@a@x,1e-20))
             def gradient(x):
+                """Differentiate the negative Sharpe ratio with respect to each risky asset weight."""
                 vol = np.sqrt(max(x@a@x,1e-20))
                 return -excess/vol + (excess@x)*(a@x)/vol**3
             w = _solve(objective, w0, limits, mu, target_return, gradient)
@@ -234,6 +265,9 @@ class Portfolio:
             if any(lo is None or lo < 0 for lo,_ in limits) or np.any(np.diag(a) <= 0):
                 raise ValueError("Risk parity requires long-only weights and positive volatilities.")
             def objective(x):
+                """Sum squared deviations of fractional variance contributions from equal risk
+                shares.
+                """
                 marginal = a@x
                 return np.sum((x*marginal/max(x@marginal,1e-20)-1/n)**2)
             w = _solve(objective, w0, limits, mu, target_return)
@@ -248,13 +282,16 @@ class Portfolio:
         return self.evaluate(w, risk_free=risk_free)
 
     def efficient_frontier(self, points=20, *, bounds=(0.,1.), risk_free=0.):
+        """Trace minimum-variance allocations up to the maximum feasible return. Return one row of
+        annual metrics and labeled weights per grid point.
+        """
         if not isinstance(points,int) or points < 2:
             raise ValueError("At least two frontier points required.")
         low = self.optimize(bounds=bounds).expected_return
         mu = self.mu.to_numpy()
         high = mu @ _feasible(mu, _bounds(bounds, self.mu.index), maximize=True)
         rows = []
-        for target in np.linspace(low, high, points):
+        for target in track(np.linspace(low, high, points), "Frontière efficiente"):
             result = self.optimize(bounds=bounds, target_return=target, risk_free=risk_free)
             rows.append({"return":result.expected_return, "volatility":result.volatility,
                          "sharpe":result.sharpe, **{f"weight:{k}":v for k,v in result.weights.items()}})
@@ -264,6 +301,9 @@ class Portfolio:
 class Management:
     """Adapter for the original asset management notebook, now also usable offline."""
     def __init__(self, assets=None, *, prices=None, start="2010-01-01", end=None):
+        """Set the asset universe and date window or retain an offline copy of a supplied price
+        panel.
+        """
         if isinstance(assets,pd.DataFrame):
             prices, assets = assets, None
         self.assets = list(prices.columns) if prices is not None else []
@@ -274,12 +314,18 @@ class Management:
         self.returns = self.mu = self.sigma = self.portfolio = None
 
     def get_data(self, assets=None):
+        """Download prices for the chosen assets and clear returns and moments computed from an
+        earlier panel.
+        """
         self.assets = _tickers(self.assets if assets is None else assets)
         self.data = download_prices(self.assets, self.start, self.end)
         self.returns = self.mu = self.sigma = self.portfolio = None
         return self.data
 
     def get_returns(self, assets=None, date_=None, freq="day", *, kind="log"):
+        """Return sampled log or simple returns for selected columns from date_ onward, fetching
+        prices only when absent.
+        """
         if self.data is None:
             self.get_data()
         columns = self.assets if assets is None else list(assets)
@@ -287,6 +333,9 @@ class Management:
         return self.returns
 
     def get_parameters(self, freq="day", date_=None, *, covariance="sample"):
+        """Estimate annual means and covariance from simple returns and retain the corresponding
+        Portfolio for optimization.
+        """
         self.portfolio = Portfolio(self.get_returns(date_=date_,freq=freq,kind="simple"),
                                    periods_per_year=PERIODS[freq],covariance=covariance)
         self.mu = self.portfolio.mu.to_numpy()
@@ -294,6 +343,9 @@ class Management:
         return self.mu, self.sigma, list(self.returns.columns), self.returns.corr()
 
     def portfolio_variance(self, weights):
+        """Compute portfolio variance with the stored annual covariance matrix and the supplied asset
+        weights.
+        """
         if self.portfolio is None:
             self.get_parameters()
         w = _align(weights,self.portfolio.mu.index)
@@ -301,14 +353,21 @@ class Management:
 
     @staticmethod
     def weight_sum_constraint(weights):
+        """Return the signed residual of the fully invested weight constraint, zero at feasibility."""
         return np.sum(weights)-1
 
     def target_return_constraint(self, weights, mu_target):
+        """Return the difference between portfolio expected return and the requested target for the
+        optimizer.
+        """
         if self.portfolio is None:
             self.get_parameters()
         return float(np.asarray(weights)@self.mu-mu_target)
 
     def efficient_portfolio(self, mu_target, range_=(0.,1.)):
+        """Find the minimum-variance portfolio meeting the annual return target under the specified
+        common weight bounds.
+        """
         if self.portfolio is None:
             self.get_parameters()
         result = self.portfolio.optimize(target_return=mu_target, bounds=range_)

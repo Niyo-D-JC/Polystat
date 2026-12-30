@@ -4,6 +4,9 @@ import pandas as pd
 
 @dataclass
 class DataPartitions:
+    """Keep development, test and optional out-of-time samples with a shared predictor and response
+    specification.
+    """
     train:pd.DataFrame
     test:pd.DataFrame|None=None
     oot:pd.DataFrame|None=None
@@ -12,6 +15,7 @@ class DataPartitions:
     time_col:str|None=None
     exclude:tuple=()
     def __post_init__(self):
+        """Validate split schemas and separation of target, identifier and predictor roles."""
         self.target=(self.target,) if isinstance(self.target,str) else tuple(self.target)
         if not self.target or not set(self.target).issubset(self.train): raise ValueError("Train targets required.")
         blocked=set(self.target)|set(self.id_cols)|set(self.exclude)|({self.time_col} if self.time_col else set())
@@ -29,6 +33,9 @@ class DataPartitions:
             last=max(f[self.time_col].max() for f in (self.train,self.test) if f is not None)
             if self.oot[self.time_col].min()<=last: raise ValueError("OOT must strictly follow train and test.")
     def xy(self,role="train"):
+        """Extract predictors and the available response for the named partition in the stored row
+        order.
+        """
         if role not in ("train","test","oot"): raise ValueError("Unknown partition.")
         f=getattr(self,role)
         if f is None: raise ValueError(f"{role} unavailable.")
@@ -36,4 +43,7 @@ class DataPartitions:
         return f[self.features].copy(),y
     @classmethod
     def from_csv(cls,train,test=None,oot=None,**kwargs):
+        """Read the supplied CSV partitions and construct a validated split with the requested field
+        mappings.
+        """
         return cls(pd.read_csv(train),pd.read_csv(test) if test is not None else None,pd.read_csv(oot) if oot is not None else None,**kwargs)

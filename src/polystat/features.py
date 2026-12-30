@@ -1,4 +1,5 @@
 """Configurable feature engineering with explicit temporal cutoffs."""
+from .progress import track
 from collections.abc import Mapping
 import numpy as np
 import pandas as pd
@@ -6,6 +7,9 @@ from scipy.stats import norm, theilslopes
 from sklearn.base import BaseEstimator, TransformerMixin
 
 def safe_ratio(a,b,zero="missing"):
+    """Divide elementwise with an explicit convention for zero denominators, defaulting to missing
+    values.
+    """
     a=pd.to_numeric(a,errors="coerce"); b=pd.to_numeric(b,errors="coerce")
     if zero not in ("missing","infinite"): raise ValueError("Unknown zero policy.")
     with np.errstate(divide="ignore",invalid="ignore"):
@@ -14,10 +18,16 @@ def safe_ratio(a,b,zero="missing"):
 
 class FeatureRecipe(BaseEstimator,TransformerMixin):
     """Declarative recipes ordered by dependency; no global date or target."""
-    def __init__(self,operations=()): self.operations=operations
+    def __init__(self,operations=()):
+        """Register the ordered feature operations to replay on future and perturbed data."""
+        self.operations=operations
     def fit(self,X,y=None):
+        """Check the feature recipe against input columns without using response information and
+        return self.
+        """
         self.input_columns_=list(X.columns); self.transform(X); return self
     def transform(self,X):
+        """Recompute the declared derived fields in recipe order on a copy of the input frame."""
         out=X.copy()
         for op in self.operations:
             kind=op["kind"]; name=op["name"]
@@ -50,6 +60,7 @@ class FeatureRecipe(BaseEstimator,TransformerMixin):
         return out
 
 def _anchors(entities, id_col, anchor):
+    """Resolve a common or entity-specific prediction cutoff indexed by entity identifier."""
     if isinstance(entities, pd.DataFrame):
         ids = pd.Index(entities[id_col])
     else:
@@ -68,6 +79,7 @@ def _anchors(entities, id_col, anchor):
 
 
 def _relative_time(table, id_col, time_col, cutoffs):
+    """Express observation times relative to the appropriate entity cutoff for historical filtering."""
     times = pd.to_numeric(table[time_col], errors="coerce")
     return times - table[id_col].map(cutoffs).astype(float)
 
@@ -104,7 +116,7 @@ def longitudinal_features(table, entities, id_col, time_col, values, anchor=0.,
     d = pd.DataFrame({"entity": table.loc[past, id_col], "_relative": relative[past]}).reset_index(drop=True)
     result={}
     labels=["baseline","late","delta","pct","slope","mean","median","min","max","std","first","last","n","span","last_time"]
-    for v, source in _columns(values).items():
+    for v, source in track(_columns(values).items(), "Historiques"):
         z = pd.to_numeric(table.loc[past, source], errors="coerce").reset_index(drop=True)
         z = z.replace([np.inf, -np.inf], np.nan)
         if v in bounds: z=z.where(z.between(*bounds[v]))
@@ -125,6 +137,9 @@ class HistoryFeatures(BaseEstimator):
 
     def __init__(self, id_col, start_col, end_col=None, category_col=None,
                  taus=(30., 180., 365.), prefix="history", levels=None, *, entity_id_col=None):
+        """Configure event identity, start and optional end, category vocabulary, recency scales and
+        output prefix.
+        """
         self.id_col = id_col
         self.start_col = start_col
         self.end_col = end_col
@@ -135,6 +150,7 @@ class HistoryFeatures(BaseEstimator):
         self.entity_id_col = entity_id_col
 
     def _past(self, table, entities, anchor):
+        """Match events to entities and retain only records available by their prediction cutoff."""
         key = self.id_col if self.entity_id_col is None else self.entity_id_col
         cutoffs = _anchors(entities, key, anchor)
         start = _relative_time(table, self.id_col, self.start_col, cutoffs)
@@ -150,6 +166,9 @@ class HistoryFeatures(BaseEstimator):
         return d.reset_index(drop=True), cutoffs.index
 
     def fit(self, table, entities, anchor=0.):
+        """Learn historical category levels using only eligible events in the training population and
+        return self.
+        """
         d, _ = self._past(table, entities, anchor)
         self.levels_ = []
         if self.category_col is not None:
@@ -158,6 +177,9 @@ class HistoryFeatures(BaseEstimator):
         return self
 
     def transform(self, table, entities, anchor=0.):
+        """Aggregate historical counts, timing and recency-weighted measures per entity with the
+        fitted vocabulary.
+        """
         d, ids = self._past(table, entities, anchor)
         grouped = d.groupby("entity", observed=True, sort=False)
         last = grouped["start"].max()
@@ -193,9 +215,15 @@ class HistoryFeatures(BaseEstimator):
 class RobustPreprocessor(BaseEstimator,TransformerMixin):
     """Fold-local support filtering, median imputation, winsorization, rank Gaussian transform, categorical one-hot."""
     def __init__(self,columns=None,prefixes=None,min_nonmissing=.1,min_support=.01,quantiles=(.01,.99),gaussian=True,missing_flags=True,max_categories=30):
+        """Select predictors by name or prefix and configure minimum coverage, support, quantile
+        clipping, Gaussian ranks, missing flags and category limits.
+        """
         self.columns=columns; self.prefixes=prefixes; self.min_nonmissing=min_nonmissing; self.min_support=min_support
         self.quantiles=quantiles; self.gaussian=gaussian; self.missing_flags=missing_flags; self.max_categories=max_categories
     def fit(self,X,y=None):
+        """Learn support filters, numerical clipping and imputation, scaling and categorical levels
+        from X alone. Store the output schema in feature_names_ and return self.
+        """
         if not isinstance(X,pd.DataFrame) or not X.columns.is_unique: raise ValueError("Unique DataFrame columns required.")
         if not 0<=self.min_nonmissing<=1 or not 0<=self.min_support<1 or not 0<=self.quantiles[0]<self.quantiles[1]<=1 or self.max_categories<1: raise ValueError("Invalid preprocessing configuration.")
         self.specs_={}; self.feature_names_=[]; self.groups_={}
@@ -224,6 +252,9 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
         return self
     @staticmethod
     def _numeric(s,spec):
+        """Impute and clip one feature with its fitted specification and optionally apply the
+        empirical normal-score transformation.
+        """
         z=np.clip(s.fillna(spec["med"]).to_numpy(float),spec["lo"],spec["hi"])
         levels=spec["levels"]
         if levels is not None:
@@ -231,6 +262,9 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
             z=norm.ppf(np.clip((r+.5)/(len(levels)+1),.002,.998))
         return z
     def transform(self,X):
+        """Apply frozen numeric transformations and categorical indicators in fitted order. Missing
+        predictors follow the stored missing-value policy.
+        """
         blocks=[]
         for c,spec in self.specs_.items():
             s=X[c] if c in X else pd.Series(np.nan,index=X.index)
@@ -242,7 +276,9 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
                 a=s.astype("string"); b=np.column_stack([(a==v).fillna(False).to_numpy(float) for v in spec["levels"]])
                 blocks.append(np.c_[b,1-b.sum(axis=1)])
         return np.column_stack(blocks)
-    def get_feature_names_out(self): return np.asarray(self.feature_names_,object)
+    def get_feature_names_out(self):
+        """Return the ordered names corresponding to columns of the transformed numeric matrix."""
+        return np.asarray(self.feature_names_,object)
 
 def historical_count(events,observations,id_col,event_time,observation_time,include_anchor=False):
     """Count past entity records at each observation; no future full-sample client count.

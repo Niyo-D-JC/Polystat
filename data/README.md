@@ -4,3 +4,8 @@ Credit: 720 train, 240 test, 240 OOT, one row per synthetic ID.
 Survival: 240 training, 80 test, right-censored synthetic outcome.
 Longitudinal: landmark 99; some post-landmark records intentionally present
 to test exclusion of future observations.
+
+The starter examples reuse the credit test rows without the default outcome
+(starter_credit_test.csv), a submission template in reverse ID order
+(starter_format.csv), and 320 synthetic daily bars (starter_market.csv).
+Recreate them with python examples/starter_notebooks.py.

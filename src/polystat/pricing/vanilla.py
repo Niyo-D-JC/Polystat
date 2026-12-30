@@ -1,16 +1,21 @@
 """Vanilla equity options. Rates, continuous dividends and vols are annual decimals."""
+from ..progress import track
 import numpy as np
 from scipy.optimize import brentq
 from scipy.special import ndtr
 
 
 def _sign(option_type):
+    """Map call and put designations to payoff signs and reject unsupported contract types."""
     if option_type not in ("call", "put"):
         raise ValueError("option_type must be 'call' or 'put'.")
     return 1 if option_type == "call" else -1
 
 
 def _inputs(S, K, T, r, sigma, q):
+    """Broadcast spot, strike, maturity, rate, volatility and dividend inputs and validate their
+    financial domains.
+    """
     args = np.broadcast_arrays(*[np.asarray(x, float) for x in (S, K, T, r, sigma, q)])
     if not all(np.isfinite(v).all() for v in args):
         raise ValueError("Option inputs must be finite.")
@@ -21,10 +26,14 @@ def _inputs(S, K, T, r, sigma, q):
 
 
 def _scalar(x):
+    """Return a Python scalar for a zero-dimensional result and preserve array outputs otherwise."""
     return float(x) if np.ndim(x) == 0 else x
 
 
 def _terms(S, K, T, r, sigma, q):
+    """Compute shared standardized Black–Scholes terms and discount factors on the broadcast input
+    grid.
+    """
     width = sigma*np.sqrt(T)
     d1 = ((np.log(S)-np.log(K)) + (r-q)*T) / np.where(width > 0, width, 1.) + .5*width
     return S*np.exp(-q*T), K*np.exp(-r*T), width, d1, d1-width
@@ -68,6 +77,7 @@ def implied_volatility(market_price, S, K, T, r, option_type="call", q=0.):
     if market_price == lower:
         return 0.
     def error(vol):
+        """Return the signed model price discrepancy at a trial annualized volatility."""
         return black_scholes(spot, strike, T, r, vol, option_type, q)-market_price
     high = .5
     while error(high) < 0:
@@ -93,10 +103,11 @@ def binomial_price(S, K, T, r, sigma, option_type="call", q=0., *, steps=500, am
         raise ValueError("Invalid tree probability. Increase steps.")
     discount = np.exp(-r*dt)
     def exercise(i):
+        """Compute intrinsic payoffs for the stock nodes at binomial tree level i."""
         spots = S*np.exp(dx*(2*np.arange(i+1)-i))
         return np.maximum(sign*(spots-K), 0.)
     values = exercise(steps)
-    for i in range(steps-1, -1, -1):
+    for i in track(range(steps-1, -1, -1), "Arbre binomial"):
         values = discount*((1-p)*values[:-1] + p*values[1:])
         if american:
             values = np.maximum(values, exercise(i))
@@ -114,12 +125,18 @@ def option_strategy(S, T, r, sigma, legs, q=0.):
 
 
 def call_spread(S, K1, K2, T, r, sigma, q=0.):
+    """Return the value of a long call at K1 and short call at K2 for the same maturity and
+    underlying.
+    """
     if not K1 < K2:
         raise ValueError("Expected K1 < K2.")
     return option_strategy(S, T, r, sigma, [(1,K1,"call"), (-1,K2,"call")], q)
 
 
 def butterfly_spread(S, K1, K2, K3, T, r, sigma, q=0.):
+    """Return the net value of the three-strike call butterfly for common maturity, rates and
+    volatility.
+    """
     if not K1 < K2 < K3:
         raise ValueError("Expected increasing strikes.")
     return option_strategy(S, T, r, sigma, [(1,K1,"call"), (-2,K2,"call"), (1,K3,"call")], q)

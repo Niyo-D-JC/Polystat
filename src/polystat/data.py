@@ -1,4 +1,5 @@
 """Bounded ingestion, native aggregation and batch scoring for tabular data."""
+from .progress import track
 from dataclasses import dataclass
 from contextlib import nullcontext
 from itertools import islice
@@ -15,21 +16,27 @@ class SQLSource:
     params: object = None
 
     def __post_init__(self):
+        """Validate that the caller supplied a selection query before accessing the caller-owned
+        connection.
+        """
         if not self.query.strip().lower().startswith(("select ", "select\n", "with ", "with\n")):
             raise ValueError("Supply a SELECT on a read-only connection.")
 
 
 def _kind(data):
+    """Identify the top-level provider module without importing optional dataframe engines."""
     return type(data).__module__.split(".")[0].lstrip("_")
 
 
 def _checked(data):
+    """Reject duplicate or nontext column labels that would make schema-based selection ambiguous."""
     if not data.columns.is_unique or not all(isinstance(c, str) for c in data):
         raise ValueError("Use unique text column names.")
     return data
 
 
 def _batches(data, size):
+    """Yield bounded pandas chunks from an in-memory table, database query or supported lazy backend."""
     if isinstance(data, pd.DataFrame):
         for start in range(0, len(data), size):
             yield data.iloc[start:start+size].copy()
@@ -72,7 +79,7 @@ def iter_batches(data, batch_size=50000):
     """Emit bounded pandas DataFrames without collecting an entire remote table."""
     if not isinstance(batch_size, int) or batch_size < 1:
         raise ValueError("Positive batch size required.")
-    for frame in _batches(data, batch_size):
+    for frame in track(_batches(data, batch_size), "Lots de données"):
         yield _checked(frame)
 
 
@@ -117,6 +124,7 @@ def to_backend(frame, backend="pandas", *, connection=None, table=None):
 
 
 def _quoted(name, mark='"'):
+    """Quote a single SQL identifier for the selected dialect, escaping embedded delimiters."""
     return mark + name.replace(mark, mark*2) + mark
 
 

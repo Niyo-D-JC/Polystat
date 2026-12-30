@@ -35,6 +35,9 @@ def physical_risk(data, *, id_col, site_col, hazard_col, value_col, probability_
             or (insured_col is None and (limit_col is not None or deductible_col is not None))):
         raise ValueError("Require unique site/peril records and explicit insurance shares for policies.")
     def amount(key, default=0., high=None):
+        """Resolve a physical-risk input or its default and check nonnegative values against the
+        permitted maximum.
+        """
         return default if key is None else _numeric(data[key], low=0, high=high)
 
     prob = amount(probability_col, high=1)
@@ -85,6 +88,9 @@ class ClimateSensitivity:
 
 @dataclass
 class ClimateStress:
+    """Hold exposure-level climate shocks and aggregated impacts for reuse by risk and valuation
+    modules.
+    """
     name: str
     horizon_year: int
     source: str
@@ -129,6 +135,7 @@ def climate_stress(data, *, name, horizon_year, source, sensitivity, id_col, rev
     out = pd.DataFrame(index=frame.index)
 
     def column(key, low=None, high=None):
+        """Read a mapped climate input column and enforce the requested numeric bounds."""
         if key is None:
             return 0.
         if key not in frame:
@@ -136,6 +143,7 @@ def climate_stress(data, *, name, horizon_year, source, sensitivity, id_col, rev
         return _numeric(frame[key], low=low, high=high)
 
     def parameter(x, low=None):
+        """Resolve a scalar or exposure-level sensitivity and enforce its optional lower limit."""
         if isinstance(x, str):
             return column(x, low)
         if not np.isscalar(x) or not np.isfinite(x) or (low is not None and x < low):

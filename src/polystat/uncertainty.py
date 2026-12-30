@@ -1,4 +1,5 @@
 """Resampling, Bayesian rate intervals and split conformal uncertainty."""
+from .progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,6 +11,9 @@ from .common import DEFAULT_RANDOM_STATE, finite
 
 
 def _vectors(*arrays):
+    """Convert aligned observations to equal-length finite numeric vectors and reject inconsistent
+    pandas indices.
+    """
     idx = [a.index for a in arrays if isinstance(a, pd.Series)]
     if not arrays or any(not idx[0].equals(i) for i in idx):
         raise ValueError("Provide aligned observations.")
@@ -20,6 +24,7 @@ def _vectors(*arrays):
 
 
 def _indices(n, rng, clusters, block_size):
+    """Build a seeded index sampler for independent rows, intact groups or contiguous moving blocks."""
     if clusters is not None:
         if block_size is not None or len(clusters) != n or pd.isna(clusters).any():
             raise ValueError("Select complete clusters or a block length.")
@@ -33,6 +38,9 @@ def _indices(n, rng, clusters, block_size):
         raise ValueError("Block length must lie between one and n-1.")
     # Moving blocks preserve the order within each sampled run.
     def draw():
+        """Sample enough overlapping blocks to reconstruct the original length and trim the final
+        block.
+        """
         starts = rng.integers(n-block_size+1, size=(int(np.ceil(n/block_size)), 1))
         return (starts+np.arange(block_size)).ravel()[:n]
     return draw
@@ -40,6 +48,9 @@ def _indices(n, rng, clusters, block_size):
 
 @dataclass
 class BootstrapResult:
+    """Store bootstrap estimates, interval limits, standard errors and individual resampled
+    statistics.
+    """
     summary: pd.DataFrame
     samples: pd.DataFrame
 
@@ -56,11 +67,14 @@ def bootstrap_interval(statistic, *arrays, n_resamples=500, confidence=.95, clus
     sample = _indices(len(vectors[0]), np.random.default_rng(random_state), clusters, block_size)
 
     def evaluate(ix):
+        """Evaluate a scalar or named statistic on the same resampled positions across all paired
+        vectors.
+        """
         res = statistic(*(v[ix] for v in vectors))
         return pd.Series({"value": res} if np.isscalar(res) else res, dtype=float)
 
     point = evaluate(slice(None))
-    draws = pd.DataFrame([evaluate(sample()) for _ in range(n_resamples)]).replace([np.inf, -np.inf], np.nan)
+    draws = pd.DataFrame([evaluate(sample()) for _ in track(range(n_resamples), "Bootstrap")]).replace([np.inf, -np.inf], np.nan)
     if not draws.columns.equals(point.index):
         raise ValueError("Inconsistent bootstrap output names.")
     tail = (1-confidence)/2
@@ -82,11 +96,14 @@ def refit_uncertainty(estimator, X, y, evaluation, *, n_resamples=100, confidenc
     if probability and (target.ndim != 1 or set(target) != {0, 1}):
         raise ValueError("Probability intervals require binary labels.")
     def predict(ix):
+        """Fit a fresh clone on resampled training observations and predict the fixed evaluation
+        matrix.
+        """
         model = clone(estimator).fit(X.iloc[ix], target[ix])
         return finite(model.predict_proba(evaluation)[:, 1] if probability else model.predict(evaluation), 1)
     point = predict(slice(None))
     rows = []
-    for _ in range(n_resamples):
+    for _ in track(range(n_resamples), "Réajustements bootstrap"):
         ix = sample()
         if not probability or len(np.unique(target[ix])) == 2:
             rows.append(predict(ix))
@@ -111,9 +128,13 @@ def bayesian_rate(events, total, *, prior=(.5, .5), confidence=.95):
 class SplitConformal:
     """Calibrate on independent held-out predictions. Binary sets may be empty."""
     def __init__(self, task="regression", coverage=.9):
+        """Choose regression intervals or binary prediction sets and their desired marginal coverage."""
         self.task, self.coverage = task, coverage
 
     def fit(self, observed, predicted):
+        """Compute the finite-sample corrected residual quantile on independent calibration scores.
+        Raise when the sample cannot resolve the requested coverage.
+        """
         y, p = _vectors(observed, predicted)
         if self.task not in ("regression", "binary") or not 0 < self.coverage < 1:
             raise ValueError("Unknown task or invalid coverage.")
@@ -127,6 +148,9 @@ class SplitConformal:
         return self
 
     def predict(self, predicted):
+        """Return symmetric numeric bounds or inclusion flags for binary classes, preserving the
+        supplied Series index.
+        """
         p = finite(predicted, 1)
         ix = predicted.index if isinstance(predicted, pd.Series) else None
         r = self.radius_
@@ -137,6 +161,9 @@ class SplitConformal:
         return pd.DataFrame(dict(lower=p-r, upper=p+r), index=ix)
 
     def evaluate(self, observed, predicted):
+        """Measure empirical coverage and average interval width or prediction set size on labeled
+        independent rows.
+        """
         y, p = _vectors(observed, predicted)
         intervals = self.predict(p)
         if self.task == "binary" and not np.isin(y, [0, 1]).all():

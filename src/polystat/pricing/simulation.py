@@ -1,4 +1,5 @@
 """Risk-neutral Monte Carlo with independent batches and optional antithetic pairs."""
+from ..progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -9,11 +10,17 @@ from .vanilla import _inputs, _sign, black_scholes, butterfly_spread, call_sprea
 
 
 def _count(value, name, minimum=1):
+    """Require an integer simulation size above the given minimum and identify the offending
+    parameter on failure.
+    """
     if not isinstance(value, (int, np.integer)) or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}.")
 
 
 def _paths(gen, S, times, r, sigma, q, count, paired):
+    """Simulate risk-neutral spot trajectories at the requested times, optionally pairing opposite
+    normal innovations.
+    """
     dt = np.diff(times)
     noise = gen.standard_normal((len(dt), count))
     if paired:
@@ -37,6 +44,7 @@ def simulate_black_scholes(S0, T, r, sigma, n_paths=1000, n_steps=100, seed=None
 
 @dataclass(frozen=True)
 class MonteCarloResult:
+    """Report a discounted Monte Carlo estimate, sampling uncertainty and simulation diagnostics."""
     price: float
     standard_error: float
     ci_low: float
@@ -46,6 +54,9 @@ class MonteCarloResult:
 
 
 def _grid(T, steps, window):
+    """Build the exercise or observation grid from maturity, time steps and an optional monitoring
+    window.
+    """
     if window is None:
         return np.linspace(0, T, steps+1), 0
     if not 0 < window <= T:
@@ -111,7 +122,7 @@ def monte_carlo(S, K, T, r, sigma, option_type="call", *, q=0., product="europea
     units = n_paths//2 if antithetic else n_paths
     values = np.empty(units)
     batch = min(8192, max(1, 500000//len(times)))
-    for i in range(0, units, batch):
+    for i in track(range(0, units, batch), "Lots Monte-Carlo"):
         count = min(batch, units-i)
         paths = _paths(gen, S, times, r, sigma, q, count, antithetic)
         if product == "asian":
@@ -144,6 +155,9 @@ def finite_greeks(price_fn, S, K, T, r, sigma, *, relative_step=.005, **kwargs):
     if T <= 0 or sigma <= 0 or not 0 < relative_step < 1:
         raise ValueError("Positive T and sigma and a relative_step in (0,1) required.")
     def value(s=S, t=T, rate=r, vol=sigma):
+        """Evaluate the same pricing callback after perturbing spot, remaining time, rate or
+        volatility.
+        """
         options = kwargs.copy()
         for key in ("window", "delta"):
             if options.get(key) == T:
@@ -176,6 +190,9 @@ def asian_option_monte_carlo(S0, K, T, r, sigma, n_paths, n_steps, delta, option
 
 def barrier_option(S0, K, T, r, sigma, n_paths, n_steps, barrier, option_type="call",
                    barrier_type="up-and-out", seed=None, *, q=0.):
+    """Price a discretely monitored barrier call or put by seeded simulation. Specify the barrier
+    direction and knock convention with barrier_type.
+    """
     return monte_carlo(S0, K, T, r, sigma, option_type, q=q, product="barrier",
                        n_paths=n_paths, n_steps=n_steps, barrier=barrier, barrier_type=barrier_type,
                        antithetic=False, seed=seed).price
@@ -193,6 +210,9 @@ class ExoticOptions:
     @staticmethod
     def calculate_greeks_asiatique(option_price_fn, S0, K, T, r, sigma, delta=.25, n_paths=1000,
                                    n_steps=100, epsilon=.005, greek="delta", seed=None, option_type="call"):
+        """Estimate the selected Asian option sensitivity with paired finite-difference simulations
+        using the supplied pricing callback.
+        """
         return finite_greeks(option_price_fn, S0, K, T, r, sigma, n_paths=n_paths, n_steps=n_steps,
                              delta=delta, option_type=option_type, seed=seed, relative_step=epsilon)[greek]
 
@@ -200,6 +220,9 @@ class ExoticOptions:
     def calculate_greeks_barrier(option_price_fn, S0, K, T, r, sigma, barrier, option_type="call",
                                  barrier_type="up-and-out", delta=None, n_paths=1000, n_steps=100,
                                  epsilon=.005, greek="delta", seed=None):
+        """Estimate the selected barrier option sensitivity while holding the monitoring grid and
+        barrier convention fixed.
+        """
         return finite_greeks(option_price_fn, S0, K, T, r, sigma, n_paths=n_paths, n_steps=n_steps,
                              barrier=barrier, barrier_type=barrier_type, option_type=option_type,
                              seed=seed, relative_step=epsilon)[greek]

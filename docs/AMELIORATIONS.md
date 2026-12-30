@@ -1,6 +1,18 @@
 # Améliorations prioritaires
 
+## Tâches spécialisées
+
+- Tester les politiques apprises sur des trajectoires indépendantes avec les probabilités de la politique historique.
+- Étendre le classement aux requêtes datées et la recommandation aux nouveaux utilisateurs. Comparer les liens proposés aux arêtes apparues ultérieurement.
+- Mesurer la sensibilité de l’uplift à la confusion non observée et à l’écrêtage des propensions.
+- Évaluer les masques par image sur des annotations indépendantes et auditer le risque de réidentification avant diffusion de données synthétiques.
+
 ## Validation, versions et exploitation
+
+- Étendre les [notebooks générés](STARTER.md) aux panels multi-actifs et aux calendriers de places.
+  Mesurer la sensibilité aux longueurs de blocs et aux retards de publication.
+- Évaluer la sélection de variables stables par validation imbriquée sur des portefeuilles autorisés.
+  Comparer la perte prédictive et la réduction des alertes de dérive avant toute exclusion automatique.
 
 - Confronter les décisions du [moteur de compétition](VALIDATION.md) à des jeux externes
   autorisés. Étudier l’effet des seuils de pondération et la robustesse sur des périodes de crise.

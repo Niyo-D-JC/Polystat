@@ -1,4 +1,5 @@
 """Mature-vintage workout projections and empirical downturn calibration."""
+from ..progress import track
 import numpy as np
 import pandas as pd
 
@@ -62,7 +63,7 @@ def project_workouts(defaults, flows, *, id_col, default_date_col, ead_col, clos
     # Reuse the same reference set for episodes opened together in a segment.
     open_cases = pd.DataFrame({"segment": segments, "age": age})
     open_cases = open_cases.loc[~closed & ~mature]
-    for (segment, days), group in open_cases.groupby(["segment", "age"], sort=False):
+    for (segment, days), group in track(open_cases.groupby(["segment", "age"], sort=False), "Recouvrements ouverts"):
         targets = group.index.to_numpy()
         peers = (segments == segment) & mature & (closing_age > days)
         n = peers.sum()
@@ -105,7 +106,7 @@ def downturn_lgd(data, *, lgd_col, period_col, downturn_periods, segment_col=Non
     groups = ([("all", data)] if segment_col is None
               else data.groupby(segment_col, observed=True, sort=False))
     rows = []
-    for segment, frame in groups:
+    for segment, frame in track(groups, "Fenêtres par segment"):
         mean = frame[lgd_col].astype(float).mean()
         observations = []
         for name, periods in windows.items():

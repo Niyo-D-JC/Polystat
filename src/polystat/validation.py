@@ -1,4 +1,5 @@
 """Independent, prediction-based validation of external and Polystat models."""
+from .progress import track
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -18,26 +19,42 @@ from .uncertainty import bootstrap_interval, bayesian_rate
 
 @dataclass
 class ValidationResult:
+    """Store aggregate metrics, detailed validation tables, threshold findings and assumptions for
+    one frozen predictor.
+    """
     metrics: pd.Series
     tables: dict
     issues: pd.DataFrame
     notes: list = field(default_factory=list)
 
     def summary(self):
+        """Return a copy of the aggregated validation metrics without exposing the stored Series to
+        mutation.
+        """
         return self.metrics.copy()
 
     def findings(self):
+        """Return all recorded control values, thresholds, statuses and suggested responses."""
         return self.issues.copy()
 
     def recommendations(self):
+        """Select the controls needing review or further evidence and their corresponding recommended
+        actions.
+        """
         return self.issues.loc[self.issues.status != "ok", ["control", "action"]].copy()
 
     def export(self, path, **kwargs):
+        """Build and export a RiskReport in the requested file format using the supplied report
+        settings.
+        """
         from .reporting import RiskReport
         return RiskReport.from_validation(self, **kwargs).export(path)
 
 
 def _performance(y, p, w, binary):
+    """Compute weighted credit error and discrimination measures, economic bias and optional binary
+    probability metrics.
+    """
     result = credit_metrics(y, p, weights=w)
     result["effective_n"] = w.sum()**2 / (w@w)
     result["economic_bias"] = w@(p-y)
@@ -56,6 +73,9 @@ class ModelValidation:
     def __init__(self, *, parameter, observed, predicted, exposure=None, period=None, segment=None,
                  cluster=None, features=(), thresholds=None, confidence=.95,
                  random_state=DEFAULT_RANDOM_STATE):
+        """Specify outcome, score, optional exposure and segmentation roles, decision thresholds,
+        confidence level and bootstrap seed.
+        """
         self.parameter, self.observed, self.predicted = parameter, observed, predicted
         self.exposure, self.period, self.segment, self.cluster = exposure, period, segment, cluster
         self.features, self.confidence = list(features), confidence
@@ -74,6 +94,10 @@ class ModelValidation:
         self.random_state = random_state
 
     def run(self, data, *, reference=None, scale=None, n_resamples=300, block_size=None):
+        """Validate frozen predictions against mature realizations. Optional reference data enable
+        stability checks, and scale supplies independently fitted classes. Return a
+        ValidationResult with paired resampling uncertainty when n_resamples is positive.
+        """
         d = as_frame(data)
         binary = self.parameter in ("pd", "binary")
         y, p = [d[c].to_numpy(float) for c in (self.observed, self.predicted)]
@@ -86,6 +110,9 @@ class ModelValidation:
         notes = ["Les seuils sont des règles de revue configurables.",
                  "Le biais vaut prévision moins réalisation. Le bootstrap garde les prédictions fixes."]
         def check(name, value, limit, action, *, minimum=False):
+            """Record a minimum or maximum control with a separate unavailable status when the
+            estimate is undefined.
+            """
             if limit is None:
                 return
             status = ("unavailable" if not np.isfinite(value) else "review"
@@ -108,6 +135,9 @@ class ModelValidation:
         if n_resamples:
             clusters = None if self.cluster is None else d[self.cluster]
             def sample(a, b, weight):
+                """Recompute bias, RMSE and directional discrimination on one weighted bootstrap
+                sample.
+                """
                 if weight.sum() == 0:
                     return dict(bias=np.nan, rmse=np.nan, somers_d=np.nan)
                 item = credit_metrics(a, b, weights=weight)
@@ -131,7 +161,7 @@ class ModelValidation:
                 groups.append((field_name, d.groupby(field_name, observed=True, dropna=False).indices.items()))
         rates = []
         for field_name, subsets in groups:
-            for name, ix in subsets:
+            for name, ix in track(subsets, "Validation par segment"):
                 a, b, weight = y[ix], p[ix], w[ix]
                 if not weight.sum():
                     rates.append(dict(axis=field_name, level=str(name), n=len(ix), p_value=np.nan))

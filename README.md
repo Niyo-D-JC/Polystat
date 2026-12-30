@@ -3,6 +3,47 @@
 Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
+## Créer un notebook à partir de ses données
+
+```python
+import polystat as ps
+
+carnet = ps.starter_notebook(
+    "data/credit_train.csv", "etude.ipynb", parameter="pd", target="default",
+    time_col="date", id_col="id", test="data/starter_credit_test.csv",
+    sample_submission="data/starter_format.csv",
+)
+```
+
+Ouvrir `etude.ipynb` dans Jupyter et exécuter les cellules. La dernière écrit
+`etude_outputs/submission.csv` dans l’ordre du modèle fourni. Les données, l’apprentissage
+et l’interprétation restent locaux. Pour une table en mémoire, le générateur crée une copie
+des entrées dans `etude_inputs/`. Si la cible reste ambiguë, le parcours d’exploration aide à la définir.
+
+[Guide du générateur](docs/STARTER.md) · [Crédit](notebooks/20_starter_credit.ipynb) · [Marché](notebooks/21_starter_marche.ipynb) · [Survie](notebooks/22_starter_survie.ipynb)
+
+## Explorer les 19 tâches spécialisées
+
+```python
+import polystat as ps
+
+print(ps.task_catalog()[["title", "roles"]])
+segmentation = ps.run_task("data/credit_train.csv", "clustering",
+                           features=["balance", "debt_ratio", "tenure_years"], max_k=5)
+print(segmentation.tables["partitions"])
+segmentation.plot().show()
+
+ps.starter_notebook("data/credit_train.csv", "segments.ipynb", task="clustering",
+                    features=["balance", "debt_ratio", "tenure_years"], max_k=5)
+print(ps.transpositions("survival"))
+```
+
+[Guide des tâches et transpositions](docs/TACHES.md) · [19 notebooks exécutés, données synthétiques et exports](reports/Polystat_Starter_Tasks.zip) · [Exemples Python](examples/task_starters.py)
+
+Les options `.[progress]` et `.[umap]` activent respectivement tqdm et la projection UMAP.
+Les barres sont désactivées par défaut. Utiliser `with ps.progress():` autour d’un calcul
+itératif, ou `progress=True` dans `run_task` et `starter_notebook`.
+
 ## Revue de portefeuille et compétition
 
 Le [notebook 19](notebooks/19_validation_et_competition.ipynb) part de cohortes de crédit
@@ -332,6 +373,8 @@ survival_dashboard(exp, X_test, y_test, "survival_report.html")
 ```bash
 python -m unittest discover -s tests -v
 python scripts/notebooks.py
+python scripts/check_starters.py
+python scripts/check_task_starters.py
 python examples/model_studio.py
 python examples/finance.py
 python examples/credit_risk.py
@@ -342,7 +385,9 @@ python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les onze notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Les onze notebooks thématiques et les trois exemples générés enregistrent les figures au format Plotly
+pour un lecteur compatible. `scripts/check_starters.py` utilise `.[notebooks]` et réexécute les
+trois démonstrations artificielles dans des noyaux indépendants.
 Le test d’intégration Spark utilise une session Java locale. Pour l’activer dans PowerShell,
 définir `$env:POLYSTAT_SPARK_TEST="1"` avant les tests. Les agrégations peuvent être
 exécutées sur le moteur de données. L’ajustement des modèles est local et borné en nombre de lignes.

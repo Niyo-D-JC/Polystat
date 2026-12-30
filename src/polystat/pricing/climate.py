@@ -6,6 +6,7 @@ from .vanilla import black_scholes
 
 
 def _comparison(base, stressed):
+    """Compare base and climate-stressed valuations and calculate the corresponding changes."""
     if not np.isfinite([base, stressed]).all():
         raise ValueError("Non-finite valuation under stress.")
     return pd.Series(dict(base=float(base), stressed=float(stressed), change=float(stressed-base)))
@@ -26,6 +27,7 @@ def stress_bond(stress, issuer, curve, *, maturity, coupon_rate=0., face=100., i
     flows = curve.bond_cashflows(maturity, coupon_rate, face=face, interval=interval)
 
     def value(spread):
+        """Reprice the instrument on a selected curve under the declared cash-flow assumptions."""
         return flows.pv.to_numpy() @ np.exp(-spread * flows.time.to_numpy()/10000)
 
     return _comparison(value(base_spread_bps), value(base_spread_bps+shock))

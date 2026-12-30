@@ -1,4 +1,5 @@
 """Structure-aware competition for tabular and censored outcomes."""
+from .progress import track
 from dataclasses import dataclass
 from inspect import signature
 
@@ -23,6 +24,9 @@ from .uncertainty import bootstrap_interval
 
 @dataclass
 class StudyFold:
+    """Store the split label and disjoint positional train and test indices for one validation
+    scenario.
+    """
     name: str
     train: np.ndarray
     test: np.ndarray
@@ -75,6 +79,9 @@ def validation_folds(data, *, folds=3, time_col=None, domain_col=None, group_col
 
 
 def _target(data, target, task):
+    """Extract a numeric, categorical or duration/event response and check the task-specific value
+    constraints.
+    """
     if task == "survival":
         y = data[list(target)].to_numpy(float)
         survival_target(y)
@@ -91,6 +98,7 @@ def _target(data, target, task):
 
 
 def _metrics(task, y, p, labels=None):
+    """Return the maximized selection score and task diagnostics, respecting the fitted class order."""
     if not np.isfinite(p).all():
         raise ValueError("Invalid prediction.")
     if task == "survival":
@@ -109,6 +117,9 @@ def _metrics(task, y, p, labels=None):
 
 
 def _predict(model, x, task):
+    """Validate predictions and arrange class probabilities in label order. Binary output is the
+    event probability.
+    """
     if task in ("binary", "multiclass"):
         proba = np.asarray(model.predict_proba(x), float)
         classes = np.asarray(model.classes_)
@@ -124,6 +135,9 @@ def _predict(model, x, task):
 
 
 def _models(task, n, d, imbalance, seed):
+    """Choose seeded candidate estimators using the task, training size, dimension and smallest class
+    share.
+    """
     if task == "survival":
         return dict(cox=WeightedCox(), pair=PairwiseRanker(random_state=seed, max_pairs=40000),
                     forest=MartingaleForest(n_estimators=60, random_state=seed))
@@ -151,6 +165,10 @@ class AutoCompetition:
                  domain_col=None, group_col=None, available_col=None, folds=3, gap=0,
                  models=None, scenarios=None, repeats=2, adapt=False, stability_penalty=.1,
                  random_state=DEFAULT_RANDOM_STATE):
+        """Configure response fields, protected split keys, candidate estimators and stress settings.
+        adapt enables importance-weighted challengers and requires a separate deployment
+        population during fit.
+        """
         self.target, self.task, self.features, self.exclude = target, task, features, exclude
         self.time_col, self.domain_col, self.group_col = time_col, domain_col, group_col
         self.available_col, self.folds, self.gap = available_col, folds, gap
@@ -158,6 +176,9 @@ class AutoCompetition:
         self.adapt, self.stability_penalty, self.random_state = adapt, stability_penalty, random_state
 
     def _plan(self, data, columns):
+        """Assess predictor support and suspected leakage on the first fitting block, then specify
+        the common perturbations.
+        """
         rows = []
         for c in columns:
             x = data[c]
@@ -194,6 +215,9 @@ class AutoCompetition:
             raise ValueError("Scenarios need unique names and valid features.")
 
     def _fit_one(self, prototype, x, y, weights):
+        """Clone and fit one candidate with fold-specific preprocessing and optional observation
+        weights.
+        """
         model = clone(prototype)
         if self.task_ == "survival":
             return model.fit(x, y, **({} if weights is None else {"sample_weight": weights}))
@@ -202,6 +226,10 @@ class AutoCompetition:
         return pipeline.fit(x, y, **kwargs)
 
     def fit(self, data, *, deployment=None):
+        """Compare candidates over independent folds and stresses, then refit the selected procedure.
+        Pass unlabeled deployment features only when adapt=True. Return self with leaderboard_,
+        scores_ and model_.
+        """
         d = as_frame(data)
         if (not isinstance(self.repeats, int) or self.repeats < 1 or not np.isfinite(self.stability_penalty)
                 or self.stability_penalty < 0 or self.adapt != (deployment is not None)):
@@ -249,7 +277,7 @@ class AutoCompetition:
             candidates.update({name+"+iw": (model, True) for name, model in models.items()
                                if "sample_weight" in signature(model.fit).parameters})
         rows, gates, held, fold_info = [], [], [], []
-        for k, split in enumerate(self.splits_):
+        for k, split in enumerate(track(self.splits_, "Validation des candidats")):
             i, j = split.train, split.test
             if is_class and not np.array_equal(np.unique(y[i]), self.labels_):
                 raise ValueError(f"Missing training class in {split.name}.")
@@ -314,6 +342,9 @@ class AutoCompetition:
         return self
 
     def predict(self, data):
+        """Score rows in input order with the fitted champion. Return event probabilities, class
+        probability rows, numeric predictions or relative survival risks according to task.
+        """
         return _predict(self.model_, as_frame(data)[self.features_], self.task_)
 
     def decision(self):
@@ -335,6 +366,9 @@ class AutoCompetition:
         return " ".join(lines)
 
     def evaluate(self, data):
+        """Return a Series of metrics on a labeled independent table without changing fitted models
+        or the selection score.
+        """
         d = as_frame(data)
         return pd.Series(_metrics(self.task_, _target(d, self.response_, self.task_), self.predict(d), self.labels_))
 
@@ -352,11 +386,14 @@ class AutoCompetition:
         x = d[self.features_].copy()
         y = _target(d, self.response_, self.task_)
         def score(z):
+            """Evaluate the frozen candidate on a perturbed predictor table against the same
+            validation outcomes.
+            """
             return _metrics(self.task_, y, _predict(self.model_, z, self.task_), self.labels_)["score"]
         baseline = score(x)
         rng = np.random.default_rng(self.random_state)
         rows = []
-        for c in x:
+        for c in track(x, "Importance par permutation"):
             perturbed = x.copy()
             drops = []
             for _ in range(repeats):

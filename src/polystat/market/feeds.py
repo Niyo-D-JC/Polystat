@@ -23,6 +23,9 @@ class MarketDataError(RuntimeError):
 
 @dataclass
 class MarketSnapshot:
+    """Bundle the latest market observations, source metadata and quotation status for one
+    instrument.
+    """
     analysis: MarketAnalysis
     chart: pd.DataFrame
     provider: str
@@ -32,14 +35,19 @@ class MarketSnapshot:
 
     @property
     def symbol(self):
+        """Return the instrument identifier attached to the current snapshot."""
         return self.analysis.symbol
 
 
 def _now():
+    """Return the current UTC time for provider response and staleness tracking."""
     return pd.Timestamp.now(tz="UTC")
 
 
 def _request(url, params, headers=None):
+    """Request a provider payload with explicit query parameters and optional HTTP headers, reporting
+    transport or response failures.
+    """
     request = Request(url+"?"+urlencode(params), headers=headers or {})
     try:
         with urlopen(request, timeout=12) as response:
@@ -54,6 +62,7 @@ def _request(url, params, headers=None):
 
 
 def _kraken(symbol, interval):
+    """Retrieve and normalize Kraken candlesticks for a symbol at the requested bar interval."""
     if not re.fullmatch(r"[A-Z0-9]+/[A-Z0-9]+", symbol):
         raise ValueError("Paire Kraken attendue, par exemple BTC/USD.")
     pair = symbol.replace("BTC", "XBT").replace("/", "")
@@ -70,6 +79,7 @@ def _kraken(symbol, interval):
 
 
 def _twelve(symbol, interval, api_key):
+    """Fetch Twelve Data bars using the caller's API key and convert them to a market snapshot."""
     key = api_key or os.getenv("TWELVE_DATA_API_KEY")
     if not key:
         raise MarketDataError("Définir TWELVE_DATA_API_KEY pour Twelve Data.")
@@ -148,6 +158,7 @@ def _merge(snapshot, candle):
 
 
 def _socket(snapshot):
+    """Consume live socket updates associated with the starting market snapshot."""
     with connect("wss://ws.kraken.com/v2", open_timeout=10, close_timeout=3) as ws:
         ws.send(json.dumps({"method":"subscribe", "params":{"channel":"ohlc",
                             "interval":snapshot.interval, "symbol":[snapshot.symbol], "snapshot":True}}))

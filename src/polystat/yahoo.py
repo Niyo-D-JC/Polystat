@@ -1,9 +1,11 @@
 """Optional data adapter. Importing Polystat never connects to a data provider."""
+from .progress import track
 import numpy as np
 import pandas as pd
 
 
 def _provider():
+    """Import the optional market-data provider lazily and report how to install it if unavailable."""
     try:
         import yfinance
     except ImportError as exc:
@@ -12,6 +14,7 @@ def _provider():
 
 
 def _tickers(symbols):
+    """Normalize a symbol or iterable of symbols into a validated list of market identifiers."""
     names = [symbols] if isinstance(symbols, str) else list(symbols)
     names = [s.strip().upper() for s in names]
     if not names or not all(names) or len(set(names)) != len(names):
@@ -56,7 +59,7 @@ def option_chain(ticker, *, expiries=None, max_expiries=None, day_count=365.25):
     today = pd.Timestamp.now(tz=history.index.tz or "UTC").date()
     dates = list(obj.options) if expiries is None else ([expiries] if isinstance(expiries,str) else list(expiries))
     frames = []
-    for expiry in dates[:max_expiries]:
+    for expiry in track(dates[:max_expiries], "Échéances"):
         pair = obj.option_chain(expiry)
         sides = []
         for table, prefix, side in [(pair.calls,"C","call"), (pair.puts,"P","put")]:

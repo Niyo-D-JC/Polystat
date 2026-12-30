@@ -1,4 +1,5 @@
 """Local deterministic interpretation. No remote model or network dependency."""
+from .progress import track
 import numpy as np
 import pandas as pd
 
@@ -98,6 +99,7 @@ def recommend_methods(data, *, target, features, time_col=None, group_col=None, 
     predictors = frame[list(features)]
     items = []
     def add(trigger, value, method, check):
+        """Append one data-driven recommendation with its observed trigger and required verification."""
         items.append(dict(trigger=trigger, value=value, recommendation=method, verification=check))
 
     if isinstance(target, (tuple, list)):
@@ -179,7 +181,7 @@ def local_explanation(predict, observation, reference, *, groups=None, permutati
     samples = np.zeros((permutations, d))
     stride = batch_size//(d+1)
     start = end = None
-    for k in range(0, permutations, stride):
+    for k in track(range(0, permutations, stride), "Explications locales"):
         n = min(stride, permutations-k)
         paths = np.array([rng.permutation(d) for _ in range(n)])
         cases = []

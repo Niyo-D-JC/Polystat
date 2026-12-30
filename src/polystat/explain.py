@@ -1,12 +1,16 @@
 """Out-of-sample interpretation; block permutations preserve within-block relationships."""
+from .progress import track
 import numpy as np
 import pandas as pd
 from .common import DEFAULT_RANDOM_STATE,rng,finite
 
 def grouped_permutation(predict,X,y,metric,groups=None,repeats=5,higher_is_better=True,random_state=DEFAULT_RANDOM_STATE):
+    """Permute related predictor columns together and summarize repeated changes in the supplied
+    validation performance measure.
+    """
     if repeats<1: raise ValueError("Positive repeats required.")
     groups=groups or {c:[c] for c in X}; gen=rng(random_state); base=float(metric(y,predict(X))); rows=[]
-    for name,cols in groups.items():
+    for name,cols in track(groups.items(), "Permutations groupées"):
         cols=list(cols)
         if not cols or not set(cols).issubset(X): raise ValueError(f"Unknown or empty group {name}")
         values=[]
@@ -19,10 +23,13 @@ def grouped_permutation(predict,X,y,metric,groups=None,repeats=5,higher_is_bette
     return pd.DataFrame(rows).sort_values("mean_drop",ascending=False)
 
 def partial_dependence(predict,X,feature,grid=None,n_grid=20):
+    """Evaluate mean fitted response over a grid by replacing one predictor while retaining all other
+    observed values.
+    """
     a=pd.to_numeric(X[feature],errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
     grid=np.unique(np.quantile(a,np.linspace(.02,.98,n_grid))) if grid is None else finite(grid,1)
     rows=[]
-    for g in grid:
+    for g in track(grid, "Dépendance partielle"):
         z=X.copy(); z[feature]=float(g); p=finite(predict(z),1)
         rows.append({"value":g,"mean_prediction":p.mean()})
     return pd.DataFrame(rows)
@@ -32,7 +39,7 @@ def ale(predict,X,feature,bins=10):
     edges=np.unique(np.quantile(a,np.linspace(0,1,bins+1)))
     if len(edges)<2: raise ValueError("ALE needs variation.")
     idx=np.searchsorted(edges[1:-1],a,side="right"); rows=[]
-    for i in range(len(edges)-1):
+    for i in track(range(len(edges)-1), "Effets locaux"):
         block=z.iloc[np.flatnonzero(idx==i)].copy()
         if block.empty: continue
         low=block.copy(); high=block.copy(); low[feature]=edges[i]; high[feature]=edges[i+1]

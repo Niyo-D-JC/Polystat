@@ -1,4 +1,5 @@
 """Editable and print renderers. Only the selected document engine is imported."""
+from .progress import track
 import re
 from textwrap import shorten
 from xml.sax.saxutils import escape
@@ -11,6 +12,9 @@ NAVY, TEAL, SKY, PALE, INK, WHITE = "122F49", "00766B", "D6E6F0", "F0F6FA", "183
 
 
 def _excerpt(page, rows=8):
+    """Extract a compact table preview with no more than the requested number of rows for paginated
+    reports.
+    """
     data = page.display.iloc[:rows, :6]
     header = [str(c) for c in data]
     body = [[_number(v) for v in row] for row in data.itertuples(index=False, name=None)]
@@ -18,14 +22,19 @@ def _excerpt(page, rows=8):
 
 
 def _note(page, n):
+    """Describe the size of the displayed excerpt relative to the page's full diagnostic table."""
     return f"Synthèse · {n} lignes sur {len(page.display)}    /    Détail dans les éditions HTML et Excel"
 
 
 def _excel(report, path):
+    """Write report pages and their full tables to the target Excel workbook, preserving numeric
+    cells.
+    """
     with pd.ExcelWriter(path, engine="xlsxwriter", engine_kwargs={"options":{
             "strings_to_urls": False, "strings_to_formulas": False}}) as writer:
         w = writer.book
         def style(**kwargs):
+            """Create a workbook-owned cell format from the supplied presentation settings."""
             return w.add_format(dict(font_name="Calibri", valign="vcenter", **kwargs))
         title = style(font_size=17, bold=True, font_color=WHITE, bg_color=NAVY)
         head = style(font_size=11, bold=True, font_color=WHITE, bg_color=TEAL)
@@ -45,7 +54,7 @@ def _excel(report, path):
         contents.write_row(3, 0, ["Section", "Table", "Lignes"], head)
         contents.freeze_panes(4, 0)
         pos = 4
-        for page in report.pages:
+        for page in track(report.pages, "Classeur"):
             for name, frame in page.tables.items():
                 table = _flat(frame)
                 if not len(table.columns):
@@ -89,6 +98,7 @@ def _excel(report, path):
 
 
 def _word(report, path):
+    """Render the risk review as a Word document with page headings, key facts and table excerpts."""
     from docx import Document
     from docx.shared import Pt, Cm, RGBColor
     from docx.oxml import OxmlElement
@@ -103,7 +113,7 @@ def _word(report, path):
     normal.font.color.rgb = RGBColor.from_string(INK)
     section.header.paragraphs[0].text = "POLYSTAT    /    DOSSIER MÉTHODOLOGIQUE"
     section.footer.paragraphs[0].text = "Usage interne     •     "+report.subtitle
-    for i, page in enumerate(report.pages, 1):
+    for i, page in enumerate(track(report.pages, "Document"), 1):
         if i > 1:
             doc.add_page_break()
         tag = doc.add_paragraph().add_run(f"{i:02}    /    {report.title}")
@@ -136,6 +146,7 @@ def _word(report, path):
 
 
 def _pdf(report, path):
+    """Build a paginated PDF risk review from the report's facts, narrative and diagnostic excerpts."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -144,9 +155,13 @@ def _pdf(report, path):
     content = width-88
     rgb = lambda color: colors.HexColor("#"+color)
     def para(text, size=10, color=INK, bold=False):
+        """Create a styled PDF paragraph with escaped text and the requested type size, color and
+        emphasis.
+        """
         return Paragraph(escape(str(text)), ParagraphStyle("body", fontName="Helvetica-Bold" if bold else "Helvetica",
                          textColor=rgb(color), fontSize=size, leading=size*1.28))
     def frame(c, doc):
+        """Draw recurring page furniture and pagination on the supplied PDF canvas."""
         c.setFillColor(rgb(NAVY))
         c.rect(0, height-47, width, 47, stroke=0, fill=1)
         c.setFont("Helvetica-Bold", 11)
@@ -160,7 +175,7 @@ def _pdf(report, path):
     doc = SimpleDocTemplate(str(path), title=report.title, author="Polystat", pagesize=(width, height),
                             leftMargin=38, rightMargin=38, topMargin=60, bottomMargin=45)
     story = []
-    for i, page in enumerate(report.pages, 1):
+    for i, page in enumerate(track(report.pages, "PDF"), 1):
         if i > 1:
             story.append(PageBreak())
         story.extend([para(f"SECTION   {i:02}", 9, TEAL, True), Spacer(1, 4),
@@ -187,6 +202,7 @@ def _pdf(report, path):
 
 
 def _slides(report, path):
+    """Render the risk report as editable PowerPoint slides containing highlights and compact tables."""
     from pptx import Presentation
     from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
@@ -195,6 +211,9 @@ def _slides(report, path):
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     def box(x, y, w, h, text, size, color=INK, bg=WHITE, bold=False):
+        """Position a styled editable text box using slide coordinates and the supplied foreground
+        and background colors.
+        """
         shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
         shape.fill.solid()
         shape.fill.fore_color.rgb = RGBColor.from_string(bg)
@@ -206,7 +225,7 @@ def _slides(report, path):
         p.text = text
         p.font.name, p.font.size, p.font.bold = "Calibri", Pt(size), bold
         p.font.color.rgb = RGBColor.from_string(color)
-    for i, page in enumerate(report.pages, 1):
+    for i, page in enumerate(track(report.pages, "Présentation"), 1):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         box(0, 0, 13.333, .48, f"   POLYSTAT      /      {i:02}      /      {shorten(report.title, 75)}", 12, WHITE, NAVY, True)
         box(.45, .6, 12.4, .57, shorten(page.title, 58), 30, NAVY, bold=True)

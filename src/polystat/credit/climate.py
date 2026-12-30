@@ -11,6 +11,9 @@ from .exposure import ead_from_ccf, expected_loss
 
 def _stressed_pd(p, shift):
     # Preserve structural zero and one and avoid rounding on unchanged rows.
+    """Adjust baseline default probabilities on the odds scale using the specified stress
+    sensitivity.
+    """
     return np.where(shift == 0, p, expit(logit(p) + shift))
 
 

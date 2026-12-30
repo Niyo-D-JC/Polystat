@@ -1,4 +1,5 @@
 """Option quote diagnostics and interpolation of total implied variance."""
+from ..progress import track
 import numpy as np
 import pandas as pd
 
@@ -7,6 +8,9 @@ from .vanilla import black_scholes, greeks, implied_volatility
 
 
 def _candidates(row, price):
+    """Yield usable quote candidates in the requested price-source order for implied-volatility
+    inversion.
+    """
     for side, code in (("call","C"), ("put","P")):
         bid, ask = row.get(side+"Bid", np.nan), row.get(side+"Ask", np.nan)
         if price != "last" and np.isfinite([bid,ask]).all() and 0 < bid <= ask:
@@ -29,7 +33,7 @@ def compute_iv(data, r=.03, q=0., *, price="auto"):
     fields = ["S","K","T","C","P","callBid","callAsk","putBid","putAsk","C bid-ask","P bid-ask"]
     numeric = data[[c for c in fields if c in data]].apply(pd.to_numeric, errors="coerce").astype(float)
     records = []
-    for row in numeric.to_dict("records"):
+    for row in track(numeric.to_dict("records"), "Volatilités implicites"):
         S, K, T = row["S"], row["K"], row["T"]
         status = "no_quote"
         if not np.isfinite([S,K,T]).all() or min(S,K) <= 0:
@@ -60,6 +64,9 @@ def compute_iv(data, r=.03, q=0., *, price="auto"):
 class VolatilitySurface:
     """Piecewise interpolation in log strike and linear interpolation of variance × T."""
     def __init__(self, data):
+        """Build a strike and maturity interpolation surface from the supplied valid option
+        observations.
+        """
         z = data[["K","T","IV"]].astype(float)
         z = z[np.isfinite(z).all(axis=1) & (z > 0).all(axis=1)]
         if z.empty or z.duplicated(["K","T"]).any():
@@ -68,6 +75,9 @@ class VolatilitySurface:
         self.times = self.data["T"].unique()
 
     def volatility(self, K, T, *, extrapolate=False):
+        """Interpolate implied volatility at strike K and expiry T in years using total variance
+        across maturities. Extrapolation requires explicit opt-in.
+        """
         if not np.isfinite([K,T]).all() or min(K,T) <= 0:
             raise ValueError("Strike and time must be positive and finite.")
         if not extrapolate and not self.times[0] <= T <= self.times[-1]:
@@ -75,6 +85,7 @@ class VolatilitySurface:
         j = min(np.searchsorted(self.times, T), len(self.times)-1)
         i = j if T >= self.times[j] else max(j-1, 0)
         def variance(t):
+            """Compute total variance at one quoted maturity for the requested strike."""
             z = self.data[self.data["T"] == t]
             if not extrapolate and not z.K.min() <= K <= z.K.max():
                 raise ValueError("Strike outside one of the bracketing smiles.")
@@ -85,6 +96,9 @@ class VolatilitySurface:
         return float(np.sqrt(np.interp(T, [a,b], [variance(a), variance(b)])/T))
 
     def price(self, S, K, T, r, option_type="call", q=0., *, extrapolate=False):
+        """Price a European call or put using interpolated volatility, spot S, annual rate r and
+        continuous dividend yield q.
+        """
         vol = self.volatility(K, T, extrapolate=extrapolate)
         return black_scholes(S, K, T, r, vol, option_type, q), vol
 
@@ -95,6 +109,9 @@ class Pricing:
     implied_volatility = staticmethod(implied_volatility)
 
     def __init__(self, ticker=None, *, data=None):
+        """Retain the optional ticker or a local option chain for later calibration, pricing and
+        sensitivity calculations.
+        """
         self.ticker = ticker
         self.data = None if data is None else data.copy()
         self.price = None
@@ -102,6 +119,7 @@ class Pricing:
             self.price = float(data.S.dropna().iloc[0])
 
     def get_data(self, ticker_symbol=None, **options):
+        """Retrieve an option chain for the selected symbol with caller-provided filtering options."""
         ticker = ticker_symbol or self.ticker
         if not ticker:
             raise ValueError("Provide a ticker.")
@@ -110,6 +128,9 @@ class Pricing:
         return self.data
 
     def compute_iv(self, r=.03, q=0., *, price="auto"):
+        """Invert eligible option quotes using annual continuously compounded rates and the chosen
+        quote source.
+        """
         if self.data is None:
             self.get_data()
         self.data = compute_iv(self.data, r, q, price=price)
@@ -117,6 +138,9 @@ class Pricing:
 
     def price_option_by_interpolation(self, K_target, T_target, S=None, r=.03, option_type="call",
                                       q=0., *, extrapolate=False):
+        """Estimate an option price at a target strike and year fraction from the chain's calibrated
+        volatility surface.
+        """
         if self.data is None or "IV" not in self.data:
             self.compute_iv(r, q)
         spot = self.price if S is None else S
@@ -127,21 +151,29 @@ class Pricing:
 
     @staticmethod
     def compute_greeks(K, T, S, sigma, r=.03, option_type="call", q=0.):
+        """Compute Black–Scholes sensitivities using annual rates and volatility expressed as
+        decimals.
+        """
         return greeks(S, K, T, r, sigma, option_type, q)
 
     def delta_greek(self, *args, **kwargs):
+        """Return the first spot derivative for the supplied option parameters."""
         return self.compute_greeks(*args, **kwargs)["delta"]
 
     def gamma_greek(self, *args, **kwargs):
+        """Return the second spot derivative for the supplied option parameters."""
         return self.compute_greeks(*args, **kwargs)["gamma"]
 
     def theta_greek(self, *args, **kwargs):
+        """Return the option's calendar-time sensitivity under the convention of compute_greeks."""
         return self.compute_greeks(*args, **kwargs)["theta"]
 
     def vega_greek(self, *args, **kwargs):
+        """Return the volatility sensitivity using the scale of compute_greeks."""
         return self.compute_greeks(*args, **kwargs)["vega"]
 
     def rho_greek(self, *args, **kwargs):
+        """Return the interest-rate sensitivity using the scale of compute_greeks."""
         return self.compute_greeks(*args, **kwargs)["rho"]
 
     def calculate_greeks(self, r=.03, option_type=None, q=0.):
@@ -153,7 +185,7 @@ class Pricing:
         values = np.full((len(z),len(cols)), np.nan)
         numeric = z[["S","K","T","IV"]].apply(pd.to_numeric,errors="coerce").astype(float)
         sides = z["option_type"].to_numpy() if "option_type" in z else ["call"]*len(z)
-        for i,(S,K,T,vol) in enumerate(numeric.to_numpy()):
+        for i,(S,K,T,vol) in enumerate(track(numeric.to_numpy(), "Sensibilités")):
             if not np.isfinite([S,K,T,vol]).all() or min(S,K,T,vol) <= 0:
                 continue
             g = greeks(S, K, T, r, vol, option_type or sides[i], q)

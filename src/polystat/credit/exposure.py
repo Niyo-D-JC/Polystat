@@ -25,12 +25,14 @@ def _inputs(*values):
 
 
 def _output(value, index, name):
+    """Restore a labeled output when the calculation used indexed input vectors."""
     if index is not None:
         return pd.Series(value, index=index, name=name)
     return float(value) if np.ndim(value) == 0 else value
 
 
 def _nonnegative(*values):
+    """Check that all supplied exposure components are finite and nonnegative."""
     if any((v < 0).any() for v in values):
         raise ValueError("Amounts and loss estimates must be nonnegative.")
 
@@ -107,6 +109,9 @@ def workout_lgd(defaults, flows, *, id_col, default_date_col, ead_col, date_col,
     pv_factor = np.power(1. + rates[pos], -years)
 
     def totals(column):
+        """Aggregate discounted workout amounts by default identifier with the applicable cash-flow
+        sign.
+        """
         if column is None:
             return np.zeros(len(ids))
         amount = flows[column].to_numpy(dtype=float)

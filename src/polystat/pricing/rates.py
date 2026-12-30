@@ -9,6 +9,7 @@ from .vanilla import _scalar
 
 
 def _nodes(times, values, min_size=1):
+    """Validate and order maturity knots with their aligned values and required minimum sample size."""
     t, y = np.asarray(times, float), np.asarray(values, float)
     if t.ndim != 1 or t.shape != y.shape or len(t) < min_size:
         raise ValueError(f"Expected matching vectors with at least {min_size} points.")
@@ -21,6 +22,9 @@ def _nodes(times, values, min_size=1):
 
 
 def _loadings(t, decay):
+    """Evaluate Nelson–Siegel level, slope and curvature basis functions at maturities t for the
+    chosen decay.
+    """
     t = np.asarray(t, float)
     if not np.isfinite(decay) or decay <= 0 or np.any(t < 0) or not np.isfinite(t).all():
         raise ValueError("Nonnegative times and strictly positive decay scale required.")
@@ -38,6 +42,7 @@ def fit_nelson_siegel(maturities, rates):
     """Profile least squares over log decay, solving coefficients by linear regression."""
     t, y = _nodes(maturities, rates, 4)
     def fit(x):
+        """Fit the conditional curve coefficients at the trial decay parameter."""
         a = _loadings(t, np.exp(x))
         beta = np.linalg.lstsq(a, y, rcond=None)[0]
         return np.sum((a@beta-y)**2), beta
@@ -54,6 +59,9 @@ def fit_nelson_siegel(maturities, rates):
 class ZeroCurve:
     """Continuous annual decimal zero rates. Beyond the last point, opt in explicitly."""
     def __init__(self, maturities, rates, *, method="log_discount", extrapolate=False):
+        """Construct a continuously compounded zero curve from dated annual rates, interpolation rule
+        and explicit extrapolation policy.
+        """
         self.times, self.rates = _nodes(maturities, rates)
         if method not in ("log_discount","linear","log_rate","nelson_siegel"):
             raise ValueError("Unknown curve method.")
@@ -65,6 +73,9 @@ class ZeroCurve:
 
     @classmethod
     def from_discounts(cls, maturities, discounts, **kwargs):
+        """Convert strictly positive discount factors to continuously compounded zero rates and build
+        a curve.
+        """
         t, d = np.asarray(maturities, float), np.asarray(discounts, float)
         if t.ndim != 1 or d.shape != t.shape or np.any(d <= 0):
             raise ValueError("Positive discount factors and matching times required.")
@@ -90,6 +101,7 @@ class ZeroCurve:
         return cls.from_discounts(t, factors, **kwargs)
 
     def zero_rate(self, t):
+        """Return the interpolated annual zero rate at the requested maturity or maturities in years."""
         t = np.asarray(t, float)
         if not np.isfinite(t).all() or np.any(t < 0):
             raise ValueError("Nonnegative finite time required.")
@@ -106,6 +118,9 @@ class ZeroCurve:
         return _scalar(np.where(t > self.times[-1], self.rates[-1], y))
 
     def discount(self, t):
+        """Return present-value multipliers at the requested year fractions from the curve's zero
+        rates.
+        """
         return _scalar(np.exp(-np.asarray(t)*self.zero_rate(t)))
 
     def forward_rate(self, start, end):
@@ -138,6 +153,9 @@ class ZeroCurve:
         return pd.DataFrame(dict(time=t, accrual=dt, cashflow=cash, discount=df, pv=cash*df))
 
     def bond_price(self, maturity, coupon_rate=0., **kwargs):
+        """Discount principal and optional coupon payments using the curve and the supplied bond
+        schedule conventions.
+        """
         return float(self.bond_cashflows(maturity, coupon_rate, **kwargs).pv.sum())
 
     def bond_metrics(self, maturity, coupon_rate=0., **kwargs):
@@ -148,6 +166,9 @@ class ZeroCurve:
             raise ValueError("Yield and duration require nonnegative cash flows and positive price.")
         duration = f.time @ f.pv/price
         def error(y):
+            """Return the difference between the trial yield's present value and the target bond
+            price.
+            """
             return f.cashflow @ np.exp(-y*f.time)-price
         rates = np.asarray(self.zero_rate(f.time))
         ytm = brentq(error, rates.min()-1/maturity, rates.max()+1/maturity)
@@ -156,6 +177,9 @@ class ZeroCurve:
 
 
 def _schedule(end, interval, start=0.):
+    """Generate payment dates between start and end at the stated year interval, including the final
+    maturity.
+    """
     if not np.isfinite([start,end,interval]).all() or not 0 <= start < end or interval <= 0:
         raise ValueError("Invalid payment schedule.")
     n = math.ceil((end-start)/interval-1e-12)
@@ -168,37 +192,44 @@ class Zero_Coupons:
     nelson_siegel = staticmethod(nelson_siegel)
 
     def __init__(self, pas=.5):
+        """Set the legacy zero-coupon interpolation grid spacing in years."""
         if not np.isfinite(pas) or pas <= 0:
             raise ValueError("pas must be positive.")
         self.pas = pas
 
     @staticmethod
     def interpolation_loglin(t1, t2, r1, r2, t):
+        """Interpolate the zero rate at t between two known nodes through log discount factors."""
         if not t1 <= t <= t2 or t2 <= t1 or min(r1,r2) <= -1:
             raise ValueError("Invalid interpolation interval or rate.")
         return float(np.expm1(np.interp(t, [t1,t2], np.log1p([r1,r2]))))
 
     @staticmethod
     def objective_function_nelson_siegel(params, tau, rates):
+        """Evaluate the Nelson–Siegel fitting loss for the observed maturities and zero rates."""
         return float(np.sum((nelson_siegel(tau, *params)-np.asarray(rates))**2))
 
     @staticmethod
     def encadrer_reel(nombre):
+        """Locate the adjacent grid points surrounding the requested maturity."""
         return math.floor(nombre), math.ceil(nombre)
 
     def interpoler_taux_by_loglin(self, maturites, taux_zc):
+        """Build grid zero rates using log-linear discount interpolation between supplied maturities."""
         c = ZeroCurve(maturites, np.asarray(taux_zc)/100, method="log_rate")
         grid = np.arange(c.times[0], c.times[-1], self.pas)
         t = np.r_[grid[grid < c.times[-1]-1e-12], c.times[-1]]
         return t, c.zero_rate(t)
 
     def interpoler_taux_by_nelson_siegel(self, maturites, taux_zc):
+        """Fit a Nelson–Siegel term structure and evaluate its annual rates on the requested grid."""
         c = ZeroCurve(maturites, taux_zc, method="nelson_siegel")
         t = np.linspace(c.times[0], c.times[-1], 100)
         return t, c.zero_rate(t)
 
     @staticmethod
     def _curve(rates, factors=None):
+        """Construct a ZeroCurve from legacy rate or discount-factor tables."""
         if isinstance(rates, ZeroCurve):
             return rates
         if isinstance(rates, pd.DataFrame):
@@ -211,6 +242,9 @@ class Zero_Coupons:
         return ZeroCurve(times, np.asarray(rates)/100)
 
     def pricer_obligation_flexible(self, coupon, principal, amplitude_echeances, maturite, taux_zero_coupons):
+        """Price coupon and principal payments on the given zero curve at the requested payment
+        interval and maturity.
+        """
         curve = self._curve(taux_zero_coupons)
         if principal <= 0 or amplitude_echeances <= 0:
             raise ValueError("Positive principal and payment interval required.")
@@ -218,9 +252,15 @@ class Zero_Coupons:
                                 face=principal, interval=amplitude_echeances)
 
     def calculate_fixed_swap_rate_flexible(self, tx_zero_coupon, discount_factors, delta, maturities):
+        """Compute the fixed par swap rate from the supplied accrual interval and maturity discount
+        factors.
+        """
         return self._curve(tx_zero_coupon, discount_factors).swap_rate(maturities, delta)
 
     swap_rate_flexible = calculate_fixed_swap_rate_flexible
 
     def calculate_FRA(self, tx_zero_coupon, discount_factors, T, delta, t=0):
+        """Compute a forward rate over the indicated accrual period from zero-coupon discount
+        factors.
+        """
         return self._curve(tx_zero_coupon, discount_factors).forward_rate(T-t, T+delta-t)

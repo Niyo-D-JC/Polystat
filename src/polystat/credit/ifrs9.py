@@ -8,6 +8,7 @@ from .exposure import _inputs
 
 
 def _check_columns(frame, fields):
+    """Require every declared contract or scenario field in the supplied table."""
     if (not isinstance(frame, pd.DataFrame) or frame.empty or not frame.columns.is_unique
             or len(set(fields)) != len(fields) or not set(fields).issubset(frame)):
         raise ValueError(f"Expected a populated table with distinct columns {fields}.")
@@ -73,6 +74,9 @@ def amortizing_ead(principal, months, annual_rate, *, balloon=0., prepayment_rat
 
 
 def _monthly_risk(probabilities, kind, groups):
+    """Convert conditional or cumulative default curves to monthly probability masses within each
+    ordered contract path.
+    """
     if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
         raise ValueError("Invalid PD curve.")
     if kind == "cumulative":
@@ -95,15 +99,20 @@ def _monthly_risk(probabilities, kind, groups):
 
 @dataclass
 class ECLResult:
+    """Store stage assignments, contract-level losses and supporting scenario projections for an
+    expected credit loss calculation.
+    """
     contracts: pd.DataFrame
     scenarios: pd.DataFrame
     schedule: pd.DataFrame
 
     @property
     def total(self):
+        """Sum recognized expected credit loss across contracts in the common reporting currency."""
         return float(self.contracts.ecl.sum())
 
     def by_stage(self):
+        """Aggregate contract counts, lifetime losses and recognized losses by impairment stage."""
         return self.contracts.groupby("stage").agg(
             contracts=("ecl", "size"), lifetime_ecl=("lifetime_ecl", "sum"), ecl=("ecl", "sum"))
 
@@ -194,6 +203,7 @@ def ifrs9_ecl(contracts, paths, weights, *, id_col="id", stage_col="stage", mont
                               "weighted_loss": selected * probs})
 
     def weighted(values):
+        """Collapse scenario-specific values using their supplied probability weights."""
         return values.reshape(len(ids), len(w)) @ w.to_numpy()
 
     # Apply the zero floor after weighting, so recoveries in different scenarios offset.

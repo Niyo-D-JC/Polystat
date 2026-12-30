@@ -1,4 +1,5 @@
 """Reconciled financial attribution using full counterfactual revaluations."""
+from .progress import track
 from dataclasses import dataclass
 from math import comb
 
@@ -11,6 +12,9 @@ from .data import as_frame
 
 @dataclass
 class Attribution:
+    """Represent a reconciled change between two valuations with contributions by driver and
+    observation.
+    """
     detail: pd.DataFrame
     drivers: list
     method: str
@@ -18,9 +22,11 @@ class Attribution:
 
     @property
     def totals(self):
+        """Aggregate each driver's signed contribution across the reconciled population."""
         return self.detail.sum()
 
     def by_group(self, groups):
+        """Sum contributions by the supplied observation groups for a segmented reconciliation."""
         if not isinstance(groups, pd.Series) or not groups.index.is_unique:
             raise ValueError("Provide a Series indexed by identifier.")
         keys = groups.reindex(self.detail.index)
@@ -29,6 +35,7 @@ class Attribution:
         return self.detail.groupby(keys, observed=True).sum()
 
     def plot(self):
+        """Build an interactive chart of each driver's contribution to the valuation change."""
         import plotly.graph_objects as go
         from .visuals import _style
         keys = ["opening", "entries", "exits", *self.drivers, "closing"]
@@ -66,6 +73,9 @@ def financial_attribution(before, after, *, id_col, factors, value, method="shap
             raise ValueError(f"Unattributed change in {c}. Include it in a factor or drop it.")
 
     def evaluate(frame):
+        """Evaluate the user valuation on one hybrid input table and check the returned observation
+        count.
+        """
         if frame.empty:
             return pd.Series(index=frame.index, dtype=float)
         result = value(frame.copy())
@@ -88,12 +98,13 @@ def financial_attribution(before, after, *, id_col, factors, value, method="shap
     final = out.loc[same, "closing"].to_numpy()
 
     def replace(frame, j):
+        """Substitute the ending values for all fields belonging to driver j."""
         for c in groups[j]:
             frame[c] = right[c]
 
     if method == "shapley":
         # Accumulate each coalition's signed coefficient once, no 2^d-by-n cache.
-        for mask in range(1 << d):
+        for mask in track(range(1 << d), "Coalitions exactes"):
             frame = left.copy()
             inside = np.array([bool(mask & (1 << j)) for j in range(d)])
             for j in np.flatnonzero(inside):
@@ -109,7 +120,7 @@ def financial_attribution(before, after, *, id_col, factors, value, method="shap
     else:
         rng = np.random.default_rng(random_state)
         count = 1 if method == "sequential" else permutations
-        for i in range(1, count+1):
+        for i in track(range(1, count+1), "Permutations"):
             order = range(d) if method == "sequential" else rng.permutation(d)
             frame, prev = left.copy(), initial
             for j in order:
@@ -165,12 +176,14 @@ def ifrs9_attribution(before, after, *, method="shapley", permutations=100, rand
                 raise ValueError("Missing counterfactual gross balance.")
 
     def indicators(index, value):
+        """Build aligned indicator data for the requested portfolio index and scenario value."""
         frame = pd.DataFrame(index=index)
         for name in fields:
             frame[name] = value
         return frame.reset_index()
 
     def reprice(flags):
+        """Recompute expected losses for the selected combination of initial and final risk drivers."""
         row = flags.iloc[0]
         if not row.any():
             return initial.loc[flags.index]

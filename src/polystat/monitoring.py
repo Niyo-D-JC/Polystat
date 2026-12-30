@@ -1,4 +1,5 @@
 """Cross-fitted domain diagnostics and labelled residual monitoring."""
+from .progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,6 +18,9 @@ from .features import RobustPreprocessor
 
 
 def _buckets(ref, cur, bins):
+    """Build reference-only numeric thresholds or frequent category levels and assign both samples to
+    comparable buckets.
+    """
     a, b = pd.Series(ref).reset_index(drop=True), pd.Series(cur).reset_index(drop=True)
     if a.empty or b.empty or not isinstance(bins, int) or bins < 2:
         raise ValueError("Provide two populations and at least two bins.")
@@ -28,11 +32,17 @@ def _buckets(ref, cur, bins):
         if len(values):
             cuts = np.unique(np.r_[values.min(), cuts, np.nextafter(values.max(), np.inf)])
         def assign(s):
+            """Map numeric observations to reference intervals, reserving a separate bucket for
+            missing values.
+            """
             codes = np.searchsorted(cuts, s.to_numpy(float, na_value=np.nan), side="right")
             return pd.Series(codes).astype(str).where(s.notna(), "missing")
     else:
         levels = a.astype("string").value_counts().head(bins).index
         def assign(s):
+            """Preserve frequent reference categories and distinguish other categories from missing
+            data.
+            """
             s = s.astype("string")
             return ("="+s).where(s.isin(levels), "other").where(s.notna(), "missing")
     return assign(a), assign(b), numeric
@@ -52,9 +62,12 @@ def population_stability_index(reference, current, *, bins=10, smoothing=.5, det
 
 
 def covariate_shift(source, target, *, columns=None, bins=10):
+    """Compare predictor distributions using reference-defined PSI bins, missing and unseen shares,
+    effects and adjusted tests. Return one row per field ordered by descending PSI.
+    """
     a, b = as_frame(source), as_frame(target)
     rows = []
-    for c in list(a) if columns is None else columns:
+    for c in track(list(a) if columns is None else columns, "Dérive par variable"):
         x, y = a[c], b[c]
         u, v, numeric = _buckets(x, y, bins)
         psi = population_stability_index(x, y, bins=bins)
@@ -82,6 +95,9 @@ def covariate_shift(source, target, *, columns=None, bins=10):
 
 @dataclass
 class DomainReport:
+    """Store out-of-fold domain probabilities, discrimination, shift diagnostics, effective sample
+    size and the decision on importance weighting.
+    """
     auc: float
     weights: pd.Series
     probabilities: pd.DataFrame
@@ -113,7 +129,7 @@ def adversarial_validation(source, target, *, columns, folds=4, group_col=None, 
         splits = StratifiedGroupKFold(folds, shuffle=True, random_state=random_state).split(x, y, groups)
     model = LogisticRegression(max_iter=500) if estimator is None else estimator
     p, fold = np.empty(n+m), np.empty(n+m, int)
-    for k, (i, j) in enumerate(splits):
+    for k, (i, j) in enumerate(track(splits, "Validation adversariale")):
         if len(np.unique(y[i])) != 2 or len(np.unique(y[j])) != 2:
             raise ValueError("Each split needs both domains.")
         clf = make_pipeline(RobustPreprocessor(gaussian=False, min_support=0), clone(model))

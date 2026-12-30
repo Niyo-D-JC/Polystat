@@ -18,6 +18,9 @@ def market_plot(frame, *, title="Cours et indicateurs", periods=260):
 
 
 def _candles(z, title):
+    """Build a Plotly candlestick figure sharing the time axis with available volume and momentum
+    indicators.
+    """
     volume = "volume" in z
     heights = [.53, .13, .17, .17] if volume else [.6, .2, .2]
     n = len(heights)
@@ -73,6 +76,9 @@ def _candles(z, title):
 
 
 def forecast_plot(analysis):
+    """Compare per-horizon model prices and the ensemble's empirical 80 percent band in a Plotly
+    figure.
+    """
     df = analysis.forecasts
     fig = go.Figure()
     for model in MODELS[:-1]:
@@ -88,6 +94,9 @@ def forecast_plot(analysis):
 
 
 def _errors(analysis):
+    """Visualize historical prediction errors by model and forecast horizon from the analysis
+    backtest.
+    """
     fig = go.Figure()
     for model in MODELS:
         z = analysis.backtest.loc[analysis.backtest.Modèle == model]
@@ -98,10 +107,12 @@ def _errors(analysis):
 
 
 def _format(x):
+    """Format a market observation for display with explicit treatment of unavailable values."""
     return f"{x:.6g}" if np.isfinite(x) else "—"
 
 
 def _live_info(snapshot):
+    """Collect snapshot metadata and freshness information for the live report."""
     z = snapshot.chart
     r = z.iloc[-1]
     label = INTERVALS[snapshot.interval]
@@ -115,6 +126,7 @@ def _live_info(snapshot):
 
 
 def _live_plot(snapshot):
+    """Build the recent quotation chart for the supplied market snapshot."""
     return _candles(snapshot.chart.tail(260), "Cours · " + INTERVALS[snapshot.interval])
 
 

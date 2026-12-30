@@ -6,12 +6,16 @@ import pandas as pd
 
 
 def _fields(frame, columns):
+    """Check that each field required by the ESG mapping is present in the input frame."""
     if (not isinstance(frame, pd.DataFrame) or frame.empty or not frame.columns.is_unique
             or len(set(columns)) != len(columns) or not set(columns).issubset(frame)):
         raise ValueError(f"Expected a populated table with distinct fields {columns}.")
 
 
 def _numeric(series, *, missing=False, low=None, high=None):
+    """Convert a measure to numbers and enforce its missing-value policy and optional lower and upper
+    bounds.
+    """
     v = pd.to_numeric(series, errors="raise").astype(float)
     if (np.isinf(v).any() or (not missing and v.isna().any())
             or (low is not None and (v < low).any()) or (high is not None and (v > high).any())):
@@ -128,12 +132,18 @@ def esg_scores(data, indicators, *, pillar_weights=None, min_coverage=1.,
 
 @dataclass
 class CarbonFootprint:
+    """Store financed-emission measures with the underlying position table and portfolio coverage
+    information.
+    """
     detail: pd.DataFrame
     summary: pd.Series
     by_group: pd.DataFrame
 
 
 def _carbon_metrics(tab):
+    """Aggregate carbon and coverage metrics from position-level values using their eligible
+    denominators.
+    """
     w = tab.exposure
     total = w.sum()
     result = {"exposure": total, "issuers": len(tab)}

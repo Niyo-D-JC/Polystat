@@ -12,6 +12,7 @@ COLORS = [BLUE, TEAL, GOLD, ROSE, "#7656a7", "#3682af", "#895231"]
 
 
 def _style(fig, title, height=390, legend=False):
+    """Apply shared Plotly typography, height and legend settings and return the configured figure."""
     fig.update_layout(
         template="none", title=dict(text=title, x=.04, font_size=16),
         colorway=COLORS, height=height, showlegend=legend,
@@ -26,6 +27,7 @@ def _style(fig, title, height=390, legend=False):
 
 
 def missingness(profile_table, top=20):
+    """Return an interactive plot of the largest missing fractions in a predictor profile."""
     z = profile_table.nlargest(top, "missing_fraction").sort_values("missing_fraction")
     fig = go.Figure(go.Bar(x=z.missing_fraction, y=z.index.astype(str), orientation="h",
                            marker_color=TEAL, texttemplate="%{x:.1%}", textposition="outside",
@@ -35,6 +37,7 @@ def missingness(profile_table, top=20):
 
 
 def importance_plot(table, top=15):
+    """Show the leading predictor importance estimates in an interactive Plotly figure."""
     z = table.head(top).sort_values("mean_drop")
     fig = go.Figure(go.Bar(x=z.mean_drop, y=z.feature.astype(str), orientation="h",
                            marker_color=np.where(z.mean_drop >= 0, TEAL, ROSE).tolist(),
@@ -46,6 +49,7 @@ def importance_plot(table, top=15):
 
 
 def _intervals(z, point, low, high, reference, title, label):
+    """Plot labeled point estimates with asymmetric confidence limits and a reference line."""
     x = z[point]
     fig = go.Figure(go.Scatter(
         x=x, y=z.index.astype(str), mode="markers",
@@ -60,6 +64,7 @@ def _intervals(z, point, low, high, reference, title, label):
 
 
 def coefficient_plot(table, top=18, odds=False):
+    """Plot fitted coefficients and interval estimates on the raw or exponentiated odds scale."""
     z = table.loc[table.estimate.abs().nlargest(top).index].sort_values("estimate")
     if odds:
         fig = _intervals(z, "odds_ratio", "OR_lower", "OR_upper", 1, "Coefficient intervals", "Odds ratio (log scale)")
@@ -68,11 +73,15 @@ def coefficient_plot(table, top=18, odds=False):
 
 
 def survival_bootstrap_plot(table):
+    """Compare concordance point estimates and bootstrap limits interactively."""
     return _intervals(table.sort_values("score"), "score", "CI_lower", "CI_upper", .5,
                       "Conditional bootstrap", "C-index")
 
 
 def roc_pr_plot(y, p):
+    """Build linked ROC and precision–recall panels for binary outcomes and predicted event
+    probabilities.
+    """
     fpr, tpr, _ = roc_curve(y, p)
     precision, recall, _ = precision_recall_curve(y, p)
     fig = make_subplots(rows=1, cols=2, horizontal_spacing=.18)
@@ -88,6 +97,7 @@ def roc_pr_plot(y, p):
 
 
 def bin_plot(table, bin_col, title="Risk grade profile"):
+    """Display risk-bin support and event rates with their available uncertainty bounds."""
     z = table
     x = z[bin_col].astype(str)
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=.09)
@@ -103,6 +113,7 @@ def bin_plot(table, bin_col, title="Risk grade profile"):
 
 
 def stability_plot(table, bin_col):
+    """Plot changes in observed risk by bin and evaluation period."""
     fig = go.Figure()
     for label, z in table.groupby(bin_col, sort=True):
         z = z.sort_values("period")
@@ -113,6 +124,7 @@ def stability_plot(table, bin_col):
 
 
 def stress_heatmap(table):
+    """Display a scenario-by-model score matrix with interactive cell values."""
     fig = go.Figure(go.Heatmap(
         x=table.columns.astype(str), y=table.index.astype(str), z=table.to_numpy(float),
         colorscale="YlGnBu", zmin=.4, zmax=max(.8, np.nanmax(table.to_numpy(float))),
@@ -124,6 +136,7 @@ def stress_heatmap(table):
 
 
 def ale_plot(table, feature):
+    """Show the accumulated local effect curve for a selected predictor."""
     fig = go.Figure(go.Scatter(x=table.value, y=table.ALE, mode="lines+markers", name="ALE", line_color=TEAL))
     fig.update_xaxes(title=feature)
     fig.update_yaxes(title="Centered effect")
@@ -131,6 +144,9 @@ def ale_plot(table, feature):
 
 
 def km_by_risk(y, risk, groups=4):
+    """Stratify paired duration/event observations by risk quantiles and plot Kaplan–Meier survival
+    estimates.
+    """
     t, e = survival_target(y)
     z = pd.qcut(np.asarray(risk), groups, duplicates="drop")
     fig = go.Figure()

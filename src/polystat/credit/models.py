@@ -17,6 +17,9 @@ from .discrimination import somers_d
 
 
 def _check_data(X, y=None, columns=None):
+    """Validate a predictor DataFrame and its response alignment or compatibility with a previously
+    fitted schema.
+    """
     if not isinstance(X, pd.DataFrame) or X.empty or not X.columns.is_unique:
         raise ValueError("Provide a nonempty feature DataFrame with unique columns.")
     if columns is not None and not set(columns).issubset(X):
@@ -49,10 +52,16 @@ def credit_metrics(observed, predicted, *, weights=None):
 class PDModel(BaseEstimator):
     """Logistic, WOE scorecard or forest PD with optional held-out calibration."""
     def __init__(self, method="logit", *, random_state=DEFAULT_RANDOM_STATE):
+        """Choose a default probability estimator and seed. Calibration is learned separately on an
+        independent sample.
+        """
         self.method = method
         self.random_state = random_state
 
     def fit(self, X, y):
+        """Learn preprocessing and a probability-of-default model on aligned predictors and binary
+        outcomes containing both classes. Reset previous calibration and return self.
+        """
         _check_data(X, y)
         labels = binary(y)
         if self.method == "scorecard":
@@ -74,6 +83,9 @@ class PDModel(BaseEstimator):
         return self
 
     def _raw(self, X):
+        """Return the fitted model's uncalibrated probability of class one after checking predictor
+        compatibility.
+        """
         check_is_fitted(self, "columns_")
         _check_data(X, columns=self.columns_)
         Z = X if self.pre_ is None else self.pre_.transform(X)
@@ -81,6 +93,7 @@ class PDModel(BaseEstimator):
 
     @staticmethod
     def _log_odds(p):
+        """Clip probabilities away from zero and one before converting to log odds."""
         return logit(np.clip(p, 1e-10, 1 - 1e-10))
 
     def calibrate(self, X, y, method="intercept"):
@@ -98,6 +111,9 @@ class PDModel(BaseEstimator):
         return self
 
     def predict(self, X):
+        """Estimate probability of default per input row, applying the independent calibration when
+        available.
+        """
         raw = self._raw(X)
         if self.calibration_ is None:
             return raw
@@ -108,10 +124,12 @@ class PDModel(BaseEstimator):
     predict_pd = predict
 
     def predict_proba(self, X):
+        """Return two probability columns ordered as nondefault and default, summing to one per row."""
         p = self.predict(X)
         return np.column_stack((1 - p, p))
 
     def evaluate(self, X, y):
+        """Evaluate discrimination and probability accuracy on aligned held-out default indicators."""
         _check_data(X, y)
         return binary_metrics(y, self.predict(X))
 
@@ -119,10 +137,16 @@ class PDModel(BaseEstimator):
 class _ConditionalModel(BaseEstimator):
     """Fit on observed defaults only. Fractional logit accepts targets including 0 and 1."""
     def __init__(self, method="forest", *, random_state=DEFAULT_RANDOM_STATE):
+        """Configure the regression family and random seed for conditional loss, conversion or
+        exposure estimation.
+        """
         self.method = method
         self.random_state = random_state
 
     def fit(self, X, y):
+        """Learn the conditional parameter from finite outcomes and aligned predictors. Store a
+        constant predictor when the eligible outcome is constant.
+        """
         _check_data(X, y)
         target = finite(y, 1)
         if self.method not in ("fractional", "ridge", "forest"):
@@ -153,6 +177,9 @@ class _ConditionalModel(BaseEstimator):
         return self
 
     def predict(self, X):
+        """Apply fitted preprocessing and regression to compatible new cases, restoring the
+        parameter's output scale.
+        """
         check_is_fitted(self, "columns_")
         _check_data(X, columns=self.columns_)
         if self.constant_ is not None:
@@ -164,6 +191,9 @@ class _ConditionalModel(BaseEstimator):
         return np.maximum(values, 0.) if isinstance(self, (LGDModel, EADModel)) else values
 
     def evaluate(self, X, y, *, weights=None):
+        """Compare observed and fitted conditional amounts or rates, optionally weighting aligned
+        cases by exposure.
+        """
         _check_data(X, y)
         if isinstance(weights, pd.Series) and not weights.index.equals(X.index):
             raise ValueError("Weights must align with X.")

@@ -1,4 +1,5 @@
 """Censor-aware pair ranking, weighted Cox, kernels, discrete hazards and stability."""
+from .progress import track
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -14,18 +15,29 @@ from .features import RobustPreprocessor
 class ComparablePairs:
     """Event before later time or tied time with censoring. Exact scores, bounded sampled fit pairs."""
     def __init__(self,y):
+        """Validate two-column follow-up and event indicators and prepare the ordering used for
+        concordance calculations.
+        """
         self.t,self.e=survival_target(y); self.n=len(self.t); self.events=np.flatnonzero(self.e)
     def after(self,i):
+        """Return indices with longer follow-up or same-time censoring relative to event observation
+        i.
+        """
         return np.flatnonzero((self.t>self.t[i])|((self.t==self.t[i])&~self.e))
     def score(self,risk,weights=None):
+        """Compute the weighted fraction of comparable pairs ranked correctly. Earlier observed
+        events require higher risk and equal risks receive half credit.
+        """
         r=finite(risk,1); w=np.ones(self.n) if weights is None else finite(weights,1)
         if len(r)!=self.n or len(w)!=self.n or (w<0).any(): raise ValueError("Invalid prediction/weights.")
         # Weighted Fenwick tree over score ranks: exact O(n log n) comparable-pair sum.
         # At a time tie, add censors first, score all events, then insert those events.
         ranks=np.searchsorted(np.unique(r),r)+1; tree=np.zeros(int(ranks.max())+1)
         def add(k,value):
+            """Accumulate the weight of an observation at risk rank k in the prefix-sum tree."""
             while k<len(tree): tree[k]+=value; k+=k&-k
         def prefix(k):
+            """Retrieve cumulative weight through rank k from the current risk-set tree."""
             total=0.
             while k>0: total+=tree[k]; k-=k&-k
             return total
@@ -40,6 +52,7 @@ class ComparablePairs:
             for i in events: add(int(ranks[i]),w[i]); total+=w[i]
         return float(num/den) if den>0 else np.nan
     def pairs(self,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE):
+        """Enumerate or reproducibly sample comparable event pairs up to the requested maximum."""
         if max_pairs<1: raise ValueError("max_pairs must be positive.")
         # Counts can be obtained from sorted observed times without pair materialization.
         # Uniformly sample pair indices globally; enumerate one event row at a time.
@@ -56,8 +69,15 @@ class ComparablePairs:
             mask=rows==k; jj[mask]=self.after(self.events[k])[selected[mask]-starts[k]]
         return ii,jj
 
-def concordance(y,risk): return ComparablePairs(y).score(risk)
+def concordance(y,risk):
+    """Return Harrell-style concordance for positive durations and binary event flags. Larger risks
+    predict earlier events.
+    """
+    return ComparablePairs(y).score(risk)
 def stratified_concordance(y,risk,domain,return_details=False):
+    """Compute concordance within domains and average valid strata equally. Request details to
+    inspect individual domain scores.
+    """
     a=np.asarray(y); r=finite(risk,1); d=pd.Series(domain).astype("string").fillna("<MISSING>").to_numpy()
     values={str(g):concordance(a[d==g],r[d==g]) for g in np.unique(d)}
     valid=[v for v in values.values() if np.isfinite(v)]
@@ -72,6 +92,9 @@ def censor_ipcw(y, floor=.25,cap=5.):
     return np.minimum(cap,1/np.maximum(before[idx],floor)**2)
 
 def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
+    """Estimate ridge-penalized Cox slopes on a numeric design with optional observation weights and
+    bounded optimizer iterations.
+    """
     Z=finite(Z,2); t,e=survival_target(y)
     w=np.ones(len(t)) if weights is None else finite(weights,1)
     if len(Z)!=len(t) or len(w)!=len(t) or (w<=0).any() or not e.any() or alpha<0: raise ValueError("Invalid Cox data.")
@@ -80,6 +103,7 @@ def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
     d=np.add.reduceat(we,np.r_[0,ends[:-1]+1]); active=d>0; ends_active=ends[active]; d=d[active]
     target=A.T@we
     def objective(beta):
+        """Evaluate the negative weighted partial log likelihood and its penalized gradient at beta."""
         eta=A@beta; terms=eta+np.log(w); shift=terms.max(); exp=np.exp(terms-shift)
         risk=np.cumsum(exp)[ends_active]
         if (risk<1e-250).any():
@@ -98,10 +122,16 @@ def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
     return beta,timeline,hazard
 
 def pairwise_fit(Z,y,alpha=.35,ipcw=False,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE,max_iter=300):
+    """Estimate linear ranking coefficients from comparable pairs using a penalized logistic loss
+    with optional censoring weights.
+    """
     Z=finite(Z,2); p=ComparablePairs(y)
     if len(Z)!=p.n or alpha<0: raise ValueError("Invalid pairwise data.")
     i,j=p.pairs(max_pairs,random_state); w=censor_ipcw(y)[i] if ipcw else np.ones(len(i)); w=w/w.sum()
     def objective(beta):
+        """Return the penalized pairwise logistic loss and slope gradient for the sampled risk
+        differences.
+        """
         z=Z@beta; diff=z[j]-z[i]; g=w*expit(diff); grad=np.bincount(j,weights=g,minlength=p.n)-np.bincount(i,weights=g,minlength=p.n)
         return float(w@np.logaddexp(0,diff)+.5*alpha*(beta@beta)),Z.T@grad+alpha*beta
     opt=minimize(objective,np.zeros(Z.shape[1]),method="L-BFGS-B",jac=True,options={"maxiter":max_iter,"ftol":1e-10})
@@ -109,40 +139,74 @@ def pairwise_fit(Z,y,alpha=.35,ipcw=False,max_pairs=250000,random_state=DEFAULT_
     return opt.x
 
 class WeightedCox(BaseEstimator):
+    """Fit a regularized proportional-hazards model with optional case weights and fold-local
+    preprocessing.
+    """
     def __init__(self,alpha=.5,columns=None,prefixes=None,gaussian=True,max_iter=300):
+        """Configure ridge strength, included predictor names or prefixes, normal-score
+        transformation and optimizer iteration limit.
+        """
         self.alpha=alpha; self.columns=columns; self.prefixes=prefixes; self.gaussian=gaussian; self.max_iter=max_iter
     def fit(self,X,y,sample_weight=None):
+        """Estimate preprocessing, weighted Cox coefficients and the training baseline cumulative
+        hazard from duration/event rows. Return self.
+        """
         self.pre_=RobustPreprocessor(columns=self.columns,prefixes=self.prefixes,gaussian=self.gaussian).fit(X); Z=self.pre_.transform(X)
         self.coef_,self.timeline_,self.baseline_hazard_=weighted_cox_fit(Z,y,sample_weight,self.alpha,self.max_iter); return self
-    def predict(self,X): return self.pre_.transform(X)@self.coef_
+    def predict(self,X):
+        """Return linear log-risk scores on the fitted standardized predictor scale."""
+        return self.pre_.transform(X)@self.coef_
     predict_risk=predict
     def predict_survival(self,X,times):
+        """Return one survival probability per row and requested follow-up time using the fitted
+        baseline hazard.
+        """
         grid=finite(times,1)
         if (grid<0).any(): raise ValueError("Negative time.")
         i=np.searchsorted(self.timeline_,grid,side="right")-1; h=np.where(i>=0,self.baseline_hazard_[np.maximum(i,0)],0.)
         return np.exp(-np.exp(np.clip(self.predict(X),-700,700))[:,None]*h)
     def summary(self):
+        """Summarize fitted penalized log-risk coefficients and relative hazard estimates."""
         names=self.pre_.get_feature_names_out()
         table=pd.DataFrame({"coefficient":self.coef_,"hazard_ratio_per_transformed_unit":np.exp(np.clip(self.coef_,-700,700))},index=names)
         return StatisticalSummary("Penalized weighted Cox — Breslow",{"Alpha":self.alpha,"Features":len(names),"Distinct event times":len(self.timeline_)},{"Coefficients":table.sort_values("coefficient",key=abs,ascending=False)},["Penalized estimates, no unadjusted Wald p-values.","Hazard ratios refer to transformed feature units; association, not causation."])
 
 class PairwiseRanker(BaseEstimator):
+    """Learn a risk ordering directly from observed event comparisons with optional inverse censoring
+    weights.
+    """
     def __init__(self,alpha=.35,ipcw=True,columns=None,prefixes=None,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE):
+        """Set slope shrinkage, censoring adjustment, predictor selection, maximum pair count and
+        sampling seed.
+        """
         self.alpha=alpha; self.ipcw=ipcw; self.columns=columns; self.prefixes=prefixes; self.max_pairs=max_pairs; self.random_state=random_state
     def fit(self,X,y):
+        """Fit the preprocessing schema and penalized pairwise model on training outcomes and return
+        self.
+        """
         self.pre_=RobustPreprocessor(columns=self.columns,prefixes=self.prefixes).fit(X); Z=self.pre_.transform(X)
         self.coef_=pairwise_fit(Z,y,self.alpha,self.ipcw,self.max_pairs,self.random_state); return self
-    def predict(self,X): return self.pre_.transform(X)@self.coef_
+    def predict(self,X):
+        """Project new observations onto the fitted ranking direction. Higher values indicate earlier
+        events.
+        """
+        return self.pre_.transform(X)@self.coef_
 
 class StableCox(BaseEstimator):
     """Subsample preprocessing and sign agreement aligned by name."""
     def __init__(self,alpha=.8,repeats=12,fraction=.8,agreement=.75,min_features=3,columns=None,random_state=DEFAULT_RANDOM_STATE):
+        """Set ridge strength, subsampling fraction and repetitions, sign-agreement threshold,
+        minimum feature count and reproducible seed.
+        """
         self.alpha=alpha; self.repeats=repeats; self.fraction=fraction; self.agreement=agreement; self.min_features=min_features; self.columns=columns; self.random_state=random_state
     def fit(self,X,y):
+        """Refit preprocessing on training subsamples, compare coefficient signs by feature name and
+        retain a stable risk score.
+        """
         t,e=survival_target(y); y=np.asarray(y); self.pre_=RobustPreprocessor(columns=self.columns,gaussian=False).fit(X); Z=self.pre_.transform(X)
         full,*_=weighted_cox_fit(Z,y,alpha=self.alpha); names=list(self.pre_.get_feature_names_out()); agree=np.zeros(len(names)); seen=np.zeros(len(names)); gen=rng(self.random_state)
         if not 0<self.fraction<1 or self.repeats<1 or not 0<=self.agreement<=1: raise ValueError("Invalid stability configuration.")
-        for _ in range(self.repeats):
+        for _ in track(range(self.repeats), "Stabilité Cox"):
             ix=gen.choice(len(X),min(len(X),max(3,int(len(X)*self.fraction))),replace=False)
             if not e[ix].any(): continue
             try:
@@ -155,12 +219,22 @@ class StableCox(BaseEstimator):
         self.agreement_=agree/np.maximum(seen,1); self.support_=seen; self.retained_=(self.agreement_>=self.agreement)&(abs(full)>1e-5)
         if self.retained_.sum()<self.min_features: self.retained_[np.argsort(-abs(full))[:self.min_features]]=True
         self.coef_=np.zeros(len(full)); self.coef_[self.retained_]=weighted_cox_fit(Z[:,self.retained_],y,alpha=self.alpha)[0]; return self
-    def predict(self,X): return self.pre_.transform(X)@self.coef_
+    def predict(self,X):
+        """Return the linear risk score from the retained coefficients and final preprocessing
+        specification.
+        """
+        return self.pre_.transform(X)@self.coef_
     def summary(self):
+        """Report feature support, subsample sign agreement and coefficients. Agreement measures
+        stability rather than statistical significance.
+        """
         table=pd.DataFrame({"coefficient":self.coef_,"sign_agreement":self.agreement_,"subsamples_present":self.support_,"retained":self.retained_},index=self.pre_.get_feature_names_out())
         return StatisticalSummary("Stable Cox",{"Subsamples":self.repeats,"Agreement threshold":self.agreement},{"Stability":table.sort_values("coefficient",key=abs,ascending=False)},["Sign agreement is a descriptive stability diagnostic, not a p-value."])
 
 def multimodal_kernel(A,B,groups,weights=None,gamma=.35):
+    """Compute the weighted similarity matrix between numeric row sets A and B using the supplied
+    feature groups and bandwidth.
+    """
     A=finite(A,2); B=finite(B,2); weights=weights or {}; active={k:float(weights.get(k,1.)) for k,v in groups.items() if len(v)}
     if not active or min(active.values())<0 or sum(active.values())<=0 or gamma<=0: raise ValueError("Invalid kernel weights.")
     K=np.zeros((len(A),len(B)))
@@ -170,9 +244,16 @@ def multimodal_kernel(A,B,groups,weights=None,gamma=.35):
     return K
 
 class KernelRanker(BaseEstimator):
+    """Estimate nonlinear survival risk using a centered combination of modality-specific kernels."""
     def __init__(self,alpha=.05,loss="cox",weights=None,max_samples=1500,random_state=DEFAULT_RANDOM_STATE,columns=None):
+        """Set the loss, regularization, modality weights, maximum kernel training size and
+        reproducible sampling seed.
+        """
         self.alpha=alpha; self.loss=loss; self.weights=weights; self.max_samples=max_samples; self.random_state=random_state; self.columns=columns
     def fit(self,X,y):
+        """Learn preprocessing, kernel centering and dual risk coefficients on the selected training
+        observations.
+        """
         if len(X)>self.max_samples: raise ValueError("Exact multimodal kernel exceeds max_samples; use a linear candidate or increase bound deliberately.")
         self.pre_=RobustPreprocessor(columns=self.columns).fit(X); self.Z_=self.pre_.transform(X)
         K=multimodal_kernel(self.Z_,self.Z_,self.pre_.groups_,self.weights); self.colmean_=K.mean(0); self.grand_=K.mean()
@@ -185,17 +266,29 @@ class KernelRanker(BaseEstimator):
         else: raise ValueError("Unknown kernel loss.")
         self.dual_=(v/s)@beta; return self
     def predict(self,X):
+        """Compute scores against the training kernel basis using frozen training centering
+        constants.
+        """
         K=multimodal_kernel(self.pre_.transform(X),self.Z_,self.pre_.groups_,self.weights)
         return (K-K.mean(1,keepdims=True)-self.colmean_[None,:]+self.grand_)@self.dual_
 
 class DiscreteHazard(BaseEstimator):
     """Logistic hazard with time-bin intercepts, optional time interaction, negative RMST risk."""
     def __init__(self,edges=None,n_bins=8,C=.1,time_interaction=True,random_state=DEFAULT_RANDOM_STATE,columns=None):
+        """Configure event-time boundaries or a bin count, logistic shrinkage, time interactions and
+        predictors.
+        """
         self.edges=edges; self.n_bins=n_bins; self.C=C; self.time_interaction=time_interaction; self.random_state=random_state; self.columns=columns
     def _design(self,Z,bin_id):
+        """Combine transformed predictors and period indicators with optional period-by-feature
+        interactions.
+        """
         b=np.asarray(bin_id,int); one=np.eye(len(self.edges_))[b]
         return np.c_[Z,one,.25*Z*self.time_z_[b,None]] if self.time_interaction else np.c_[Z,one]
     def fit(self,X,y):
+        """Build the eligible person-period rows, fit their logistic hazards and retain training time
+        boundaries.
+        """
         t,e=survival_target(y); self.pre_=RobustPreprocessor(columns=self.columns).fit(X); Z=self.pre_.transform(X)
         raw=np.quantile(t,np.linspace(0,1,self.n_bins+1)[1:]) if self.edges is None else np.asarray(self.edges,float)
         self.edges_=np.unique(np.r_[raw[(raw>0)&(raw<t.max())],t.max()])
@@ -206,34 +299,53 @@ class DiscreteHazard(BaseEstimator):
         if len(np.unique(response))<2: raise ValueError("No event/non-event variation in expanded hazard data.")
         self.model_=LogisticRegression(C=self.C,max_iter=1000,random_state=self.random_state).fit(self._design(Z[i],b),response); return self
     def _surv(self,X):
+        """Accumulate predicted conditional survival over the fitted discrete periods."""
         Z=self.pre_.transform(X)
         h=np.column_stack([self.model_.predict_proba(self._design(Z,np.full(len(Z),b)))[:,1] for b in range(len(self.edges_))])
         return np.cumprod(1-h,axis=1)
     def predict(self,X):
+        """Return negative integrated survival over the fitted time window, so higher scores indicate
+        greater risk.
+        """
         s=self._surv(X); before=np.c_[np.ones(len(s)),s[:,:-1]]
         return -.5*(before+s)@np.diff(np.r_[0,self.edges_])
     def predict_survival(self,X,times):
+        """Evaluate each fitted discrete survival curve at the requested time points."""
         g=finite(times,1)
         if (g<0).any() or (g>self.edges_[-1]).any(): raise ValueError("Grid outside training support.")
         i=np.searchsorted(self.edges_,g,side="right"); return np.c_[np.ones(len(X)),self._surv(X)][:,i]
 
 def martingale_target(y):
+    """Compute null-model martingale residuals from event flags and cumulative Nelson–Aalen hazard at
+    each follow-up time.
+    """
     t,e=survival_target(y); _,idx,n=np.unique(t,return_inverse=True,return_counts=True); risk=len(t)-np.cumsum(n)+n
     return e-np.cumsum(np.bincount(idx,weights=e,minlength=len(n))/risk)[idx]
 
 class MartingaleForest(BaseEstimator):
+    """Fit a regression forest to null-model martingale residuals for nonlinear risk ranking."""
     def __init__(self,n_estimators=150,min_samples_leaf=8,random_state=DEFAULT_RANDOM_STATE,columns=None):
+        """Configure tree count, minimum leaf support, training seed and optional predictor subset."""
         self.n_estimators=n_estimators; self.min_samples_leaf=min_samples_leaf; self.random_state=random_state; self.columns=columns
     def fit(self,X,y):
+        """Estimate the training martingale response and fit a forest to preprocessed observations."""
         self.pre_=RobustPreprocessor(columns=self.columns,gaussian=False).fit(X)
         self.model_=ExtraTreesRegressor(n_estimators=self.n_estimators,min_samples_leaf=self.min_samples_leaf,max_features=.6,random_state=self.random_state,n_jobs=1).fit(self.pre_.transform(X),martingale_target(y)); return self
-    def predict(self,X): return self.model_.predict(self.pre_.transform(X))
+    def predict(self,X):
+        """Return fitted martingale-based relative risk scores for each input row."""
+        return self.model_.predict(self.pre_.transform(X))
 
 class BoostedSurvival(BaseEstimator):
     """Optional XGBoost Cox or CatBoost AFT, target encoding explicit."""
     def __init__(self,kind="xgboost_cox",n_estimators=300,depth=2,random_state=DEFAULT_RANDOM_STATE,columns=None):
+        """Select the optional boosting backend, number and depth of trees, random seed and input
+        fields.
+        """
         self.kind=kind; self.n_estimators=n_estimators; self.depth=depth; self.random_state=random_state; self.columns=columns
     def fit(self,X,y):
+        """Encode censored outcomes for the selected Cox or accelerated-failure-time backend and
+        train the ensemble.
+        """
         t,e=survival_target(y); self.pre_=RobustPreprocessor(columns=self.columns,gaussian=False).fit(X); Z=self.pre_.transform(X)
         if self.kind=="xgboost_cox":
             from xgboost import XGBRegressor
@@ -245,6 +357,9 @@ class BoostedSurvival(BaseEstimator):
         else: raise ValueError("Unknown boosting survival kind.")
         return self
     def predict(self,X):
+        """Return relative risk scores, reversing the sign of accelerated failure-time predictions to
+        preserve risk orientation.
+        """
         z=self.model_.predict(self.pre_.transform(X))
         return -z if self.kind=="catboost_aft" else z
 
@@ -252,8 +367,15 @@ class CoxInference(BaseEstimator):
     """Unpenalized Cox PH with Breslow ties and model-based information matrix.
     Inputs must be complete, numeric, full-rank and free from an intercept.
     """
-    def __init__(self,confidence=.95,max_iter=500): self.confidence=confidence; self.max_iter=max_iter
+    def __init__(self,confidence=.95,max_iter=500):
+        """Configure the confidence level and optimizer iteration limit for unpenalized Cox
+        inference.
+        """
+        self.confidence=confidence; self.max_iter=max_iter
     def fit(self,X,y):
+        """Estimate proportional-hazards coefficients, uncertainty and baseline cumulative hazard
+        from a complete numeric design.
+        """
         from scipy.stats import chi2
         from .common import significance
         A=finite(X,2); t,e=survival_target(y); n,p=A.shape
@@ -271,9 +393,17 @@ class CoxInference(BaseEstimator):
         self.schoenfeld_=pd.DataFrame(residual,columns=names).assign(event_time=times)
         self.statistics_={"Observations":n,"Events":int(e.sum()),"Partial log likelihood":ll,"Null partial log likelihood":null,"LR statistic":2*(ll-null),"LR p-value":chi2.sf(2*(ll-null),p),"AIC (partial likelihood)":2*p-2*ll,"C-index (apparent)":concordance(y,score)}
         return self
-    def predict(self,X): return finite(X,2)@self.coef_
+    def predict(self,X):
+        """Multiply the numeric design by the fitted log hazard ratios to obtain linear risk scores."""
+        return finite(X,2)@self.coef_
     def predict_survival(self,X,times):
+        """Use the fitted baseline cumulative hazard at each requested time to return
+        subject-specific survival curves.
+        """
         g=finite(times,1); i=np.searchsorted(self.timeline_,g,side="right")-1; h=np.where(i>=0,self.baseline_hazard_[np.maximum(i,0)],0.)
         return np.exp(-np.exp(np.clip(self.predict(X),-700,700))[:,None]*h)
     def summary(self):
+        """Report coefficient inference, hazard ratios and associated confidence bounds in a
+        StatisticalSummary.
+        """
         return StatisticalSummary("Cox PH regression — Breslow",self.statistics_,{"Coefficients":self.coefficients_},["Unpenalized partial likelihood; model-based Wald inference, asymptotic.","C-index is apparent training performance; evaluate on independent data.","Schoenfeld residuals available as schoenfeld_; examine proportional hazards before inference."])

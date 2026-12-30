@@ -1,4 +1,5 @@
 """Direct multi-horizon forecasts and chronological, delayed-label evaluation."""
+from ..progress import track
 import numpy as np
 import pandas as pd
 
@@ -9,6 +10,9 @@ MIN_DAYS = 150
 
 
 def _design(log_price):
+    """Build past-only log returns, rolling volatility and distance from the local moving average for
+    each forecast origin.
+    """
     series = pd.Series(log_price)
     return np.column_stack([
         series.diff(), series.diff(5), series.diff(20),
@@ -33,17 +37,26 @@ def _predict(log_price, design, origin, horizon):
     return np.array([*estimates, np.median(estimates)])
 
 
-def _evaluate(close, calendar):
+def _evaluate(close, calendar, *, include_history=False):
+    """Evaluate direct calendar horizons on matured outcomes. Return forecast and backtest tables,
+    plus origin-level paired relative errors when include_history is true.
+    """
     log_price = np.log(close.to_numpy(float))
     design = _design(log_price)
-    forecasts, scores = [], []
-    for label, h in zip(LABELS, HORIZONS[calendar]):
+    forecasts, scores, history = [], [], []
+    for label, h in track(zip(LABELS, HORIZONS[calendar]), "Horizon de marché"):
         # Origins are trailing daily closes. Only matured labels enter calibration.
         last = len(close)-1
         origins = np.arange(max(89, last-h-119), last-h+1)
         predictions = np.stack([_predict(log_price, design, i, h) for i in origins])
         observed = log_price[origins+h] - log_price[origins]
         residuals = np.abs(observed - predictions[:, -1])
+        if include_history:
+            history.append(pd.DataFrame(dict(
+                horizon=label, sessions=h, origin=close.index[origins], maturity=close.index[origins+h],
+                last_training_maturity=close.index[origins], actual=close.to_numpy()[origins+h],
+                baseline=close.to_numpy()[origins], ensemble=np.exp(log_price[origins]+predictions[:, -1]),
+                baseline_error=np.expm1(-observed), ensemble_error=np.expm1(predictions[:, -1]-observed))))
         current = _predict(log_price, design, last, h)
         radius = np.quantile(residuals, .8, method="higher")
         prices = close.iloc[-1]*np.exp(current)
@@ -67,4 +80,6 @@ def _evaluate(close, calendar):
                                Directions=int(active.sum()), Justesse=accuracy,
                                N80=len(covered) if k == len(MODELS)-1 else 0,
                                Couverture80=np.mean(covered) if covered and k == len(MODELS)-1 else np.nan))
+    if include_history:
+        return pd.DataFrame(forecasts), pd.DataFrame(scores), pd.concat(history, ignore_index=True)
     return pd.DataFrame(forecasts), pd.DataFrame(scores)

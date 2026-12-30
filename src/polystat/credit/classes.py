@@ -1,4 +1,5 @@
 """Frozen, ordered credit pools and independent validation of their separation."""
+from ..progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -14,6 +15,9 @@ from .exposure import _inputs
 
 @dataclass
 class ClassValidation:
+    """Collect class-level outcomes, adjacent separation, within-class tests and aggregate
+    monotonicity diagnostics.
+    """
     classes: pd.DataFrame
     adjacent: pd.DataFrame
     within: pd.DataFrame
@@ -22,6 +26,9 @@ class ClassValidation:
 
 
 def _interval(y, binary, confidence):
+    """Compute uncertainty bounds for a class proportion or continuous mean at the requested
+    confidence.
+    """
     n = len(y)
     if not n:
         return np.nan, np.nan
@@ -46,6 +53,9 @@ class HomogeneousClasses(BaseEstimator):
     """
     def __init__(self, parameter, *, max_classes=7, min_size=30, min_events=0,
                  prebins=40, min_gap=0.):
+        """Set the parameter, maximum number of ordered pools, minimum support and events, initial
+        quantile bins and minimum adjacent outcome gap.
+        """
         self.parameter = parameter
         self.max_classes = max_classes
         self.min_size = min_size
@@ -54,6 +64,9 @@ class HomogeneousClasses(BaseEstimator):
         self.min_gap = min_gap
 
     def _values(self, predicted, observed):
+        """Check equal-length score and outcome vectors, enforcing the PD or EAD support when
+        applicable.
+        """
         if np.ndim(predicted) != 1 or np.shape(predicted) != np.shape(observed):
             raise ValueError("Provide one prediction and observation per row.")
         index, (x, y) = _inputs(predicted, observed)
@@ -64,6 +77,10 @@ class HomogeneousClasses(BaseEstimator):
         return index, x, y
 
     def fit(self, predicted, observed):
+        """Merge adjacent score quantiles on the calibration population until the support and
+        ordering constraints hold. Store cutpoints_, labels_, reference_ and the merge history and
+        return self.
+        """
         if self.parameter not in ("pd", "lgd", "ccf", "ead"):
             raise ValueError("Expected pd, lgd, ccf or ead.")
         if (not all(isinstance(k, (int, np.integer)) for k in
@@ -113,6 +130,9 @@ class HomogeneousClasses(BaseEstimator):
         return self
 
     def transform(self, predicted):
+        """Assign new scores to frozen ordered classes with the learned boundary convention and no
+        outcome information.
+        """
         check_is_fitted(self, "cutpoints_")
         index, (x,) = _inputs(predicted)
         if x.ndim != 1 or (self.parameter == "pd" and ((x < 0) | (x > 1)).any()) or (
@@ -151,7 +171,7 @@ class HomogeneousClasses(BaseEstimator):
         samples, rows, comparisons, checks = [], [], [], []
         profiles = []
         residual_ss = 0.
-        for code, grade in enumerate(self.labels_):
+        for code, grade in enumerate(track(self.labels_, "Classes de risque")):
             mask = codes == code
             sample = y[mask]
             samples.append(sample)

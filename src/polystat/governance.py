@@ -1,4 +1,5 @@
 """Local immutable work versions, explicit trusted reloads and append-only reviews."""
+from .progress import track
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ from .data import as_frame
 
 
 def _safe(value):
+    """Validate a registry name as a safe single path component."""
     name = str(value)
     if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", name) or name.endswith(".")
             or re.match(r"^(con|nul|prn|aux|com[0-9]|lpt[0-9])($|\.)", name, re.I)):
@@ -27,6 +29,7 @@ def _safe(value):
 
 
 def _digest(path):
+    """Compute a streaming file digest for subsequent artifact integrity checks."""
     digest = hashlib.sha256()
     with Path(path).open("rb") as f:
         for chunk in iter(lambda: f.read(1024*1024), b""):
@@ -35,11 +38,14 @@ def _digest(path):
 
 
 def _now():
+    """Return a UTC timestamp for registry metadata."""
     return datetime.now(timezone.utc).isoformat()
 
 
 def _json(path, values):
+    """Serialize structured metadata to the registry in UTF-8 JSON."""
     def convert(value):
+        """Convert supported scalar or structured values into JSON-compatible metadata."""
         if isinstance(value, np.generic):
             return value.item()
         if isinstance(value, (datetime, Path)):
@@ -50,6 +56,7 @@ def _json(path, values):
 
 
 def _runtime():
+    """Collect interpreter and dependency versions needed to assess model portability."""
     packages = {"python": platform.python_version()}
     for key in ("polystat", "numpy", "pandas", "scikit-learn", "scipy", "joblib", "polars", "duckdb", "pyspark"):
         try:
@@ -87,9 +94,11 @@ def _metric_values(metrics):
 class WorkRegistry:
     """Every save creates a new directory. No mutable 'latest' model pointer."""
     def __init__(self, root=".polystat"):
+        """Set the local root for projects, immutable revisions and independent reviews."""
         self.root = Path(root).resolve()
 
     def _dir(self, project, revision=None):
+        """Resolve the project or revision folder from validated registry identifiers."""
         path = self.root/_safe(project)
         if revision is not None:
             path = path/_safe(revision)
@@ -138,6 +147,9 @@ class WorkRegistry:
         return key
 
     def inspect(self, project, revision, *, verify=True):
+        """Read a saved revision manifest and optionally verify the integrity of its recorded files
+        without loading the model.
+        """
         folder = self._dir(project, revision)
         record = json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
         if record["project"] != project or record["revision"] != revision or "model.joblib" not in record["files"]:
@@ -163,6 +175,7 @@ class WorkRegistry:
         return self.save(project, fitted, artifacts=artifacts, **metadata)
 
     def history(self, project):
+        """Return the saved revision metadata for one project in a tabular history."""
         rows = []
         for path in self._dir(project).glob("*/manifest.json"):
             if path.parent.name.startswith("."):
@@ -176,6 +189,9 @@ class WorkRegistry:
         return pd.DataFrame(rows).sort_values("created", ignore_index=True) if rows else pd.DataFrame()
 
     def review(self, project, revision, *, reviewer, decision, rationale):
+        """Append a dated review record with reviewer, explicit decision and rationale for an
+        existing revision.
+        """
         record = self.inspect(project, revision)
         if (not reviewer.strip() or not rationale.strip() or decision not in ("approved", "rejected", "review", "retired")
                 or decision == "approved" and reviewer.strip().casefold() == record["author"].strip().casefold()):
@@ -188,6 +204,7 @@ class WorkRegistry:
         os.rename(directory/(key+".tmp"), directory/(key+".json"))
 
     def reviews(self, project, revision):
+        """Retrieve the chronological appraisal records attached to one saved revision."""
         paths = (self._dir(project, revision)/"reviews").glob("*.json")
         rows = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
         return pd.DataFrame(rows).sort_values("created", ignore_index=True) if rows else pd.DataFrame()
@@ -206,6 +223,9 @@ class WorkRegistry:
         return joblib.load(self._dir(project, revision)/"model.joblib")
 
     def compare(self, project, before, after):
+        """Compare recorded metrics and metadata between two project revisions without retraining
+        either model.
+        """
         left, right = [self.inspect(project, r) for r in (before, after)]
         rows = []
         for section in ("parameters", "metrics", "environment", "data"):
@@ -221,7 +241,7 @@ class WorkRegistry:
         """Run archived estimators on independent copies of the exact same population."""
         frame = as_frame(data)
         rows = []
-        for key in revisions:
+        for key in track(revisions, "Versions"):
             fitted = self.load(project, key, trusted=trusted)
             result = fitted.evaluate(frame.copy()) if evaluator is None else evaluator(fitted, frame.copy())
             rows.append(pd.Series(_metric_values(result), name=key))

@@ -1,4 +1,5 @@
 """Join regional hazard curves to site inventories and integrate physical losses."""
+from ..progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -11,6 +12,9 @@ from .scenarios import damage_curve, exceedance_aal
 
 @dataclass
 class HazardResult:
+    """Collect physical-hazard estimates and the position-level diagnostics used for portfolio
+    aggregation.
+    """
     curves: pd.DataFrame
     sites: pd.DataFrame
     issuers: pd.DataFrame
@@ -37,6 +41,9 @@ def hazard_portfolio(sites, hazards, vulnerability, *, issuer_col, site_col, reg
             or insured_col is None and (deductible_col is not None or limit_col is not None)):
         raise ValueError("Check site keys, curve knots and insurance fields.")
     def amount(col, maximum=None):
+        """Read and validate a nonnegative amount from the current exposure row with an optional
+        upper bound.
+        """
         return _numeric(s[col], low=0, high=maximum) if col is not None else 0.
     positions = pd.DataFrame(dict(issuer=s[issuer_col], site=s[site_col], region=s[region_col],
         asset=s[asset_col], value=amount(value_col), adaptation=amount(adaptation_col, 1.),
@@ -56,7 +63,7 @@ def hazard_portfolio(sites, hazards, vulnerability, *, issuer_col, site_col, reg
             damage = damage_curve(intensity, *vulnerability[(hazard, asset)])
             if (np.diff(intensity) > 0).any():
                 raise ValueError("Hazard severity must decrease with exceedance probability.")
-            for row in book.itertuples(index=False):
+            for row in track(book.itertuples(index=False), "Expositions climatiques"):
                 gross = row.value*damage
                 after = gross*(1-row.adaptation)
                 paid = np.minimum(np.maximum(after-row.deductible, 0.)*row.share, row.limit)

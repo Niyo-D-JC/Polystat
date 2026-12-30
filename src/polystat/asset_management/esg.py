@@ -26,6 +26,7 @@ def optimize_esg(portfolio, intensity, *, carbon_budget, scores=None, min_esg=No
     n = len(names)
 
     def vector(v, high=None):
+        """Align an asset-level constraint vector to portfolio labels before optimization."""
         if (not isinstance(v, pd.Series) or not v.index.is_unique or set(v.index) != set(names)
                 or v.isna().any()):
             raise ValueError("Require complete ESG data with matching issuer labels.")

@@ -56,10 +56,12 @@ refreshMarket();
 
 
 def _origin(snapshot):
+    """Identify the market feed associated with a snapshot for presentation."""
     return str(snapshot.analysis.indicators.index[-1].date())
 
 
 def _page(snapshot):
+    """Render the local monitoring page with the initial snapshot and its refresh controls."""
     studio = Dashboard("Polystat | Marchés", DISCLAIMER)
     html = add_market_section(studio, snapshot).to_html()
     banner = (f'<div id="stream" data-origin="{_origin(snapshot)}" style="padding:10px 4%;'
@@ -72,6 +74,9 @@ def _page(snapshot):
 
 
 def _state(snapshot, error, since, limit):
+    """Serialize recent price updates, source status and any provider error for a bounded client
+    refresh.
+    """
     t = snapshot.received.isoformat()
     result = dict(origin=_origin(snapshot), received=t, status=snapshot.status, error=error, limit=limit)
     if since != t:
@@ -82,10 +87,15 @@ def _state(snapshot, error, since, limit):
 
 
 def _handler(state, limit):
+    """Build an HTTP request handler closing over the live state and its response size limit."""
     from urllib.parse import parse_qs, urlsplit
 
     class Handler(BaseHTTPRequestHandler):
+        """Serve the local dashboard and bounded state responses from the shared market monitor."""
         def do_GET(self):
+            """Process a dashboard or state request and return the appropriate payload or an HTTP
+            error.
+            """
             if self.headers.get("Host") not in {f"127.0.0.1:{self.server.server_port}",
                                                 f"localhost:{self.server.server_port}"}:
                 self.send_error(403)
@@ -110,6 +120,7 @@ def _handler(state, limit):
             self.wfile.write(data)
 
         def log_message(self, *args):
+            """Control request logging for the embedded market server."""
             pass
 
     return Handler
@@ -123,6 +134,9 @@ def serve_market(symbol="BTC/USD", *, provider="kraken", interval=15, port=8765,
     stop = Event()
 
     def update():
+        """Refresh shared market state from the configured stream and retain the latest provider
+        failure for display.
+        """
         events = stream
         delay = 15
         while not stop.is_set():
@@ -152,6 +166,9 @@ def serve_market(symbol="BTC/USD", *, provider="kraken", interval=15, port=8765,
 
 
 def main():
+    """Parse command-line feed, demo, export and local server options and run the selected market
+    workflow.
+    """
     parser = argparse.ArgumentParser(description=DISCLAIMER)
     parser.add_argument("symbol", nargs="?", default="BTC/USD")
     parser.add_argument("--provider", choices=("kraken","twelve"), default="kraken")

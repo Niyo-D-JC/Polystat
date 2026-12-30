@@ -1,4 +1,5 @@
 """Nested, stress-aware survival model selection and conditional entity bootstrap."""
+from .progress import track
 from dataclasses import dataclass,field
 import numpy as np
 import pandas as pd
@@ -9,17 +10,24 @@ from .common import DEFAULT_RANDOM_STATE,rng,survival_target,finite,StatisticalS
 from .survival import ComparablePairs,WeightedCox,PairwiseRanker,StableCox,KernelRanker,DiscreteHazard,MartingaleForest
 
 def empirical_percentile(reference,pred):
+    """Locate predicted risks on an empirical reference distribution for comparable ranking across
+    batches.
+    """
     a=np.sort(finite(reference,1)); z=finite(pred,1)
     if not len(a): raise ValueError("Reference scores required.")
     r=.5*(np.searchsorted(a,z,"left")+np.searchsorted(a,z,"right"))
     return np.clip((r+.5)/(len(a)+1),1e-6,1-1e-6)
 def transform_rank(p,method):
+    """Convert raw model scores to the selected scale before combining model ranks."""
     if method=="rank": return p
     if method=="probit": return norm.ppf(np.clip(p,1e-6,1-1e-6))
     raise ValueError("Unknown rank transform.")
 
 @dataclass(frozen=True)
 class StressScenario:
+    """Describe a reproducible perturbation of predictors or population composition with optional
+    feature recomputation.
+    """
     name:str
     kind:str
     columns:tuple=()
@@ -30,6 +38,9 @@ class StressScenario:
     # Recompute derived features after perturbation with a user-supplied FeatureRecipe.
     recipe:object=None
     def apply(self,X,reference,seed=DEFAULT_RANDOM_STATE):
+        """Return a perturbed copy of X and selected row positions. Reference data alone define
+        distribution thresholds. Apply the feature recipe after perturbing primitive fields.
+        """
         gen=rng(seed); out=X.copy(); ix=np.arange(len(X))
         if not 0<=self.fraction<1 or self.scale<0: raise ValueError("Invalid scenario parameters.")
         cols=list(self.columns) if self.columns else list(X.columns)
@@ -69,6 +80,9 @@ class StressScenario:
         return out,ix
 
 def survival_folds(y,n_splits=4,random_state=DEFAULT_RANDOM_STATE,groups=None,ordered=False):
+    """Yield training and validation positions for survival outcomes, honoring either repeated
+    subjects or temporal order when specified.
+    """
     t,e=survival_target(y); x=np.zeros(len(t))
     if groups is not None and ordered: raise ValueError("Combined temporal-group CV not implemented; provide a suitable outer study design instead.")
     if groups is not None: return list(GroupKFold(n_splits).split(x,e,groups))
@@ -86,7 +100,7 @@ def paired_bootstrap(folds,n_resamples=200,random_state=DEFAULT_RANDOM_STATE,con
     if not folds or n_resamples<1 or not 0<confidence<1: raise ValueError("Invalid bootstrap request.")
     gen=rng(random_state); names=list(folds[0][1]); rows=[]
     engines=[(ComparablePairs(y),pred) for y,pred in folds]
-    for _ in range(n_resamples):
+    for _ in track(range(n_resamples), "Bootstrap apparié"):
         values=[]
         for engine,pred in engines:
             w=np.bincount(gen.integers(0,engine.n,engine.n),minlength=engine.n)
@@ -122,6 +136,9 @@ def prediction_frame(ids, scores, *, id_col="id", prediction_col="risk", templat
 
 @dataclass
 class SurvivalConfig:
+    """Configure nested survival validation, model combination, perturbation repeats and
+    reproducibility.
+    """
     outer_folds:int=4
     inner_folds:int=3
     stress_repeats:int=2
@@ -141,11 +158,18 @@ class RobustSurvivalExperiment:
     Prediction ranks use the training distribution, not the current batch.
     """
     def __init__(self,config=None,models=None,scenarios=(),profiles=("clean","robust"),profile_models=None):
+        """Declare the model catalog, scenarios and selection profiles for a nested survival
+        comparison.
+        """
         self.config=config or SurvivalConfig(); self.models=models; self.scenarios=tuple(scenarios); self.profiles=tuple(profiles); self.profile_models=profile_models
     def _catalogue(self):
+        """Construct named survival estimators from the configuration or supplied model prototypes."""
         s=self.config.random_state
         return self.models if self.models is not None else {"cox":WeightedCox(),"pair_ipcw":PairwiseRanker(random_state=s),"discrete":DiscreteHazard(random_state=s),"martingale":MartingaleForest(n_estimators=80,random_state=s),"stable":StableCox(repeats=5,random_state=s)}
     def _fit(self,X,y):
+        """Fit independent copies of all candidate models to the provided predictor and survival
+        outcome block.
+        """
         result={}
         for name,est in self.catalogue_.items():
             m=clone(est)
@@ -153,6 +177,7 @@ class RobustSurvivalExperiment:
             result[name]=(m,ref)
         return result
     def _predict(self,models,X,bags=()):
+        """Build the candidate risk table for X, including any requested fitted bags."""
         out={}
         for n,(m,ref) in models.items():
             p=empirical_percentile(ref,m.predict(X))
@@ -162,6 +187,9 @@ class RobustSurvivalExperiment:
             out[n]=p
         return out
     def _scenario_records(self,models,X,y,ref,seed,bags=()):
+        """Collect clean and stressed predictions, matching perturbed row positions to their original
+        outcomes.
+        """
         records={"clean":[(ComparablePairs(y),self._predict(models,X,bags))]}
         for k,scenario in enumerate(self.scenarios):
             records[scenario.name]=[]
@@ -170,12 +198,16 @@ class RobustSurvivalExperiment:
                 records[scenario.name].append((ComparablePairs(y[ix]),self._predict(models,z,bags)))
         return records
     def _scores(self,records,weights,method):
+        """Compute concordance under each scenario for one set of ensemble weights and rank
+        transformation.
+        """
         out={}
         for s,rs in records.items():
             val=[p.score(sum(w*transform_rank(pred[n],method) for n,w in weights.items())) for p,pred in rs]
             v=[x for x in val if np.isfinite(x)]; out[s]=float(np.mean(v)) if v else np.nan
         return out
     def _objective(self,scores,profile):
+        """Reduce scenario concordances to the requested clean or robustness selection objective."""
         if not np.isfinite(scores["clean"]): return np.nan
         if profile=="clean": return scores["clean"]
         stress=[v for k,v in scores.items() if k!="clean" and np.isfinite(v)]
@@ -183,6 +215,9 @@ class RobustSurvivalExperiment:
         c=self.config
         return c.clean_weight*scores["clean"]+c.mean_stress_weight*np.mean(stress)+c.worst_stress_weight*min(stress)
     def _select(self,records,profile):
+        """Select the profile's transformation and ensemble weights from the inner validation
+        records.
+        """
         names=list((self.profile_models or {}).get(profile,self.catalogue_))
         if not names or not set(names).issubset(self.catalogue_): raise ValueError("Unknown/empty profile model set.")
         means={n:np.nanmean([self._objective(self._scores(r,{n:1.},"rank"),profile) for r in records]) for n in names}
@@ -198,13 +233,19 @@ class RobustSurvivalExperiment:
         choice=max((r for r in rows if r["objective"]>=maximum-self.config.tolerance),key=lambda r:(priority[r["recipe"]],r["objective"],r["method"]=="rank"))
         return {**choice,"individual":means}
     def _inner(self,X,y,groups,ordered,seed):
+        """Generate inner out-of-fold records from the current outer training sample and select
+        recipes by profile.
+        """
         records=[]; bags=[]
-        for k,(a,b) in enumerate(survival_folds(y,self.config.inner_folds,seed,groups,ordered)):
+        for k,(a,b) in enumerate(track(survival_folds(y,self.config.inner_folds,seed,groups,ordered), "Sélection interne")):
             models=self._fit(X.iloc[a],y[a]); bags.append(models)
             rec=self._scenario_records(models,X.iloc[b],y[b],X.iloc[a],seed+1000+k)
             records.append(rec)
         return records,bags
     def fit(self,X,y,groups=None,time=None):
+        """Fit nested validation and final recipes for positive durations and event flags. Groups or
+        time constrain splits. Keep out-of-fold risks and selections for paired evaluation.
+        """
         if not isinstance(X,pd.DataFrame): raise ValueError("Use a DataFrame for feature groups.")
         c=self.config; t,e=survival_target(y); y=np.c_[t,e]
         if len(X)!=len(y) or c.outer_folds<2 or c.inner_folds<2 or c.stress_repeats<1 or not 0<=c.bag_weight<=1 or not 0<=c.shrink<=1 or c.temperature<=0: raise ValueError("Invalid experiment config.")
@@ -220,7 +261,7 @@ class RobustSurvivalExperiment:
         if not self.catalogue_: raise ValueError("No models.")
         self.oof_=pd.DataFrame(np.nan,index=np.arange(len(X)),columns=[*self.catalogue_,*["ensemble_"+p for p in self.profiles]])
         rows=[]; choices=[]; self.bootstrap_folds_=[]; self.outer_models_=[]
-        for k,(a,b) in enumerate(survival_folds(y,c.outer_folds,c.random_state,groups,ordered)):
+        for k,(a,b) in enumerate(track(survival_folds(y,c.outer_folds,c.random_state,groups,ordered), "Validation externe")):
             g=groups[a] if groups is not None else None; records,bags=self._inner(X.iloc[a],y[a],g,ordered,c.random_state+100*k)
             selected={p:self._select(records,p) for p in self.profiles}; fitted=self._fit(X.iloc[a],y[a])
             rec=self._scenario_records(fitted,X.iloc[b],y[b],X.iloc[a],c.random_state+2000+k,bags)
@@ -237,10 +278,16 @@ class RobustSurvivalExperiment:
         self.recipes_={p:self._select(records,p) for p in self.profiles}; self.models_=self._fit(X,y); self.features_=list(X.columns); self.train_y_=y
         return self
     def fit_split(self,split,groups=None,time=None):
+        """Train from the development partition and retain the split for later independent prediction
+        and evaluation by role.
+        """
         X,y=split.xy("train"); self.split_=split
         if groups is None and time is None and getattr(split,"time_col",None): time=split.train[split.time_col]
         return self.fit(X,y,groups,time)
     def predict(self,X=None,profile="robust",role="test"):
+        """Predict relative risk for a frame or saved partition using a fitted profile. Larger scores
+        denote earlier expected events.
+        """
         if X is None: X,_=self.split_.xy(role)
         choice=self.recipes_[profile]; predictions=self._predict(self.models_,X,self.bags_)
         return sum(w*transform_rank(predictions[n],choice["method"]) for n,w in choice["weights"].items())
@@ -266,6 +313,9 @@ class RobustSurvivalExperiment:
         return result
 
     def evaluate(self,X=None,y=None,profile="robust",role="test",domain=None):
+        """Return independent concordance and optionally domain-level and macro concordance for the
+        selected profile.
+        """
         if X is None: X,y=self.split_.xy(role)
         if y is None: raise ValueError("Independent target required.")
         pred=self.predict(X,profile)
@@ -275,8 +325,14 @@ class RobustSurvivalExperiment:
             result["domain_C"]=stratified_concordance(y,pred,domain,True); result["macro_C"]=stratified_concordance(y,pred,domain)
         return result
     def bootstrap(self,n_resamples=200,baseline=None):
+        """Resample paired outer-fold predictions to quantify concordance uncertainty and optional
+        differences against a named baseline.
+        """
         return paired_bootstrap(self.bootstrap_folds_,n_resamples,self.config.random_state,baseline=baseline)
     def summary(self):
+        """Return a StatisticalSummary of nested selection, out-of-fold coverage and scenario
+        concordance by model.
+        """
         tab=self.fold_scores_.groupby("model").mean(numeric_only=True).drop(columns="fold").sort_values("clean",ascending=False)
         return StatisticalSummary(
             "Nested survival model selection",
@@ -288,6 +344,9 @@ class RobustSurvivalExperiment:
              "Stress scenarios cannot establish performance in a new domain."],
         )
     def submit(self,path,X=None,ids=None,profile="robust",id_col="id",prediction_col="risk",role="test",template=None):
+        """Export selected risk scores to CSV using explicit or partition identifiers. If provided,
+        the template sets key and column order.
+        """
         if X is None:
             X,_=self.split_.xy(role)
             frame=getattr(self.split_,role)

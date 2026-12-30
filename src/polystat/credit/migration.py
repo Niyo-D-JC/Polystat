@@ -25,6 +25,7 @@ def calibrate_ttc(pd_scores, target_rate, *, weights=1.):
 
 
 def _cycle_probability(probability, factor, correlation, inverse):
+    """Compute default probability conditional on the cycle factor and asset correlation."""
     index, (p, z, rho) = _inputs(probability, factor, correlation)
     if ((p < 0) | (p > 1) | (rho < 0) | (rho >= 1)).any():
         raise ValueError("PD must be in [0,1] and asset correlation in [0,1).")
@@ -51,10 +52,17 @@ class MacroPDModel(BaseEstimator):
     fitted cycle response to a different baseline PD, preserving its risk ordering.
     """
     def __init__(self, features, *, C=1.):
+        """Select numeric macro predictors and positive inverse logistic penalty strength C."""
         self.features = features
         self.C = C
 
     def fit(self, data, *, defaults_col, count_col):
+        """Fit a penalized binomial model from cohort default counts and population sizes.
+
+        defaults_col and count_col must hold integer counts with defaults between
+        zero and population size. Each macro feature must vary over the reference
+        history. Retain training scaling and coefficients for scenario projection.
+        """
         cols = list(self.features)
         _check_columns(data, [*cols, defaults_col, count_col])
         if not cols or not np.isfinite(self.C) or self.C <= 0:

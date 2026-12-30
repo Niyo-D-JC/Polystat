@@ -1,4 +1,5 @@
 """Index tracking and rolling, fully invested portfolio backtests."""
+from ..progress import track
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,6 +11,7 @@ from .portfolio import PERIODS, Portfolio, _frame, _prices, _returns, _solve, _a
 
 
 def _joint(assets, benchmark):
+    """Align component observations and benchmark by date for tracking-error calculations."""
     x, y = _frame(assets,"assets"), _frame(benchmark,"benchmark")
     if y.shape[1] != 1 or not x.index.equals(y.index):
         raise ValueError("Provide one benchmark on exactly the same dates as the assets.")
@@ -44,6 +46,9 @@ def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, object
     gram /= max(np.max(np.diag(gram)),1e-16)
 
     def fit(matrix):
+        """Fit tracking weights for the current subset of component returns against the aligned
+        benchmark.
+        """
         n = len(matrix)
         if n == 1:
             return np.ones(1)
@@ -60,6 +65,9 @@ def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, object
 
 @dataclass
 class BacktestResult:
+    """Store a rolling portfolio simulation with dated allocations, realized returns, turnover and
+    performance diagnostics.
+    """
     returns: pd.DataFrame
     growth: pd.DataFrame
     weights: pd.DataFrame
@@ -103,7 +111,7 @@ def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="w
     buckets = dates if rebalance == "period" else dates.to_period({"month":"M","quarter":"Q","year":"Y"}[rebalance])
     actual, weights, trades = [], [], []
     held = np.zeros(data.shape[1])
-    for i in range(window,len(data)):
+    for i in track(range(window,len(data)), "Réplication glissante"):
         amount = 0.
         if i == window or buckets[i] != buckets[i-1]:
             train = data.iloc[i-window:i]
@@ -147,6 +155,9 @@ def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="w
 
 
 def backtest_replication(prices, benchmark, **kwargs):
+    """Run benchmark replication on aligned prices using the rolling backtest options supplied in
+    kwargs.
+    """
     return backtest_portfolio(prices, benchmark, method="replication", **kwargs)
 
 
@@ -154,6 +165,9 @@ class IndexReplication:
     """Compatibility interface with an offline constructor and explicit downloads."""
     def __init__(self, index_ticker=None, component_tickers=None, start_date=None, end_date=None,
                  monthly=False, *, prices=None, benchmark=None):
+        """Configure index and component identifiers or provide local price histories, with optional
+        monthly sampling.
+        """
         self.index_ticker, self.component_tickers = index_ticker, component_tickers
         self.start_date, self.end_date, self.monthly = start_date, end_date, monthly
         self.period, self.weights_history, self.data = 52, [], None
@@ -161,6 +175,9 @@ class IndexReplication:
             self._set_data(prices,benchmark)
 
     def _set_data(self, prices, benchmark):
+        """Align price series and refresh the component and benchmark histories used by the
+        replication methods.
+        """
         x,b = _joint(prices, benchmark)
         self.portfolio_data = _prices(x,"week")
         self.benchmark_data = _prices(b,"week").iloc[:,0]
@@ -168,12 +185,14 @@ class IndexReplication:
         return self.data
 
     def get_data(self):
+        """Fetch the configured benchmark and component prices over the selected date range."""
         names = _tickers(self.component_tickers)
         ticker = self.index_ticker.upper()
         data = download_prices(names+[ticker],self.start_date,self.end_date).dropna()
         return self._set_data(data[names],data[ticker])
 
     def get_sub_data(self, start_date, end_date):
+        """Restrict the stored histories to a dated estimation or evaluation window."""
         if self.data is None:
             self.get_data()
         self.portfolio_data = self.data["portfolio_data"].loc[start_date:end_date]
@@ -182,18 +201,27 @@ class IndexReplication:
 
     @staticmethod
     def calculate_tracking_error(weights, benchmark_returns, portfolio_returns, rho_b_p=None, period=52):
+        """Compute annualized tracking risk from benchmark and component returns, weights and
+        optional correlation.
+        """
         if rho_b_p is not None:
             raise ValueError("Tracking error uses realized paired returns. Omit rho_b_p.")
         x,b = _joint(portfolio_returns,benchmark_returns)
         return tracking_error(x @ _align(weights,x.columns), b, period)
 
     def optimize_tracking_error(self, train_benchmark, train_portfolio, tol=1e-6, max_assets=40):
+        """Minimize tracking error on the supplied estimation window with at most max_assets active
+        components.
+        """
         x,b = _joint(train_portfolio,train_benchmark)
         rx = _prices(x).pct_change(fill_method=None).iloc[1:]
         rb = _prices(b).pct_change(fill_method=None).iloc[1:]
         return replicate_index(rx,rb,max_assets=max_assets).to_dict()
 
     def run_backtest(self, max_assets=40, *, lookback=52, cost_bps=0.):
+        """Simulate rolling index replication using only the preceding lookback periods and charging
+        cost_bps on trading.
+        """
         if self.data is None:
             self.get_data()
         self.result = backtest_replication(self.portfolio_data,self.benchmark_data,

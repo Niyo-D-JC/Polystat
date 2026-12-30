@@ -1,4 +1,5 @@
 """Rank discrimination for binary and continuous targets, including tied values."""
+from ..progress import track
 import numpy as np
 import pandas as pd
 from scipy.stats import kendalltau
@@ -8,6 +9,9 @@ from .exposure import _inputs
 
 
 def _pairs(y, x, weights):
+    """Validate and align observed outcomes, prediction scores and optional nonnegative observation
+    weights.
+    """
     if np.ndim(y) != 1 or np.shape(y) != np.shape(x):
         raise ValueError("Require one prediction per outcome.")
     _, (y, x, w) = _inputs(y, x, 1. if weights is None else weights)
@@ -17,6 +21,7 @@ def _pairs(y, x, weights):
 
 
 def _untied(values):
+    """Count unordered observation pairs with different values, removing ties from the denominator."""
     counts = np.unique(values, return_counts=True)[1]
     return (len(values)**2 - counts @ counts) // 2
 
@@ -24,6 +29,9 @@ def _untied(values):
 def _weighted_d(y, x, w):
     # Sort on the conditioning variable. Insert tied blocks only after querying
     # every member so they contribute neither to the numerator nor denominator.
+    """Compute directional weighted concordance minus discordance over pairs with different realized
+    outcomes.
+    """
     order = np.argsort(y, kind="stable")
     y, x, w = y[order], x[order], w[order]
     levels, codes = np.unique(x, return_inverse=True)
@@ -97,7 +105,7 @@ def somers_interval(observed, predicted, *, weights=None, clusters=None, conditi
             raise ValueError("Need at least two clusters.")
     rng = np.random.default_rng(random_state)
     draws = np.full(n_resamples, np.nan)
-    for i in range(n_resamples):
+    for i in track(range(n_resamples), "D de Somers"):
         ix = rng.integers(units, size=units)
         if clusters is not None:
             ix = np.concatenate([groups[j] for j in ix])

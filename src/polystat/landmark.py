@@ -1,4 +1,5 @@
 """Assemble entity, measurement and event tables at a numeric observation time."""
+from .progress import track
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
@@ -9,6 +10,9 @@ from .features import HistoryFeatures, longitudinal_features, _anchors, _columns
 
 
 def _require(frame, columns, name):
+    """Check that a named source table contains every field required to construct the prediction
+    snapshot.
+    """
     if not isinstance(frame, pd.DataFrame) or not frame.columns.is_unique:
         raise ValueError(f"{name} must be a DataFrame with unique columns.")
     missing = set(columns).difference(frame.columns)
@@ -30,6 +34,9 @@ class LandmarkFeatures(BaseEstimator):
     def __init__(self, id_col, *, anchor=0., baseline=(), measurements=None,
                  histories=None, time_col=None, event_col=None, domain_col=None,
                  recipe=None):
+        """Configure entity identifiers, availability cutoffs, baseline fields, longitudinal sources,
+        outcome roles and an optional feature recipe.
+        """
         self.id_col = id_col
         self.anchor = anchor
         self.baseline = baseline
@@ -41,6 +48,7 @@ class LandmarkFeatures(BaseEstimator):
         self.recipe = recipe
 
     def _cutoffs(self, base):
+        """Resolve one observation cutoff per entity from the configured anchor."""
         roles = [self.id_col, self.time_col, self.event_col, self.domain_col]
         required = [self.id_col]
         if isinstance(self.anchor, str):
@@ -74,6 +82,9 @@ class LandmarkFeatures(BaseEstimator):
                             index=cutoffs.index)
 
     def _table(self, tables, name, key, fields, ids):
+        """Select and validate the requested source fields and restrict records to the current entity
+        identifiers.
+        """
         if name not in tables:
             raise ValueError(f"Missing auxiliary table {name!r}.")
         frame = tables[name]
@@ -86,6 +97,9 @@ class LandmarkFeatures(BaseEstimator):
         return frame
 
     def _assemble(self, base, tables, *, fitting, require_new_ids=False):
+        """Assemble baseline, measurement and event aggregates as of each cutoff, fitting or reusing
+        the historical vocabularies.
+        """
         cutoffs = self._cutoffs(base)
         if require_new_ids and cutoffs.index.isin(self.train_ids_).any():
             raise ValueError("Entity overlap with training data.")
@@ -102,7 +116,7 @@ class LandmarkFeatures(BaseEstimator):
         parts = [static]
         tables = {} if tables is None else tables
         histories = {} if fitting else self.histories_
-        for group, spec in (self.histories or {}).items():
+        for group, spec in track((self.histories or {}).items(), "Historiques"):
             options = dict(spec)
             name = options.pop("table", group)
             key = options.pop("id_col", self.id_col)
@@ -116,7 +130,7 @@ class LandmarkFeatures(BaseEstimator):
                 histories[group] = history.fit(frame, base, self.anchor)
             parts.append(histories[group].transform(frame, base, self.anchor))
 
-        for group, spec in (self.measurements or {}).items():
+        for group, spec in track((self.measurements or {}).items(), "Mesures"):
             options = dict(spec)
             name = options.pop("table", group)
             key = options.pop("id_col", self.id_col)
@@ -149,6 +163,9 @@ class LandmarkFeatures(BaseEstimator):
         return self._assemble(base, tables, fitting=True)
 
     def fit(self, base, tables=None):
+        """Learn the as-of schema and category levels on the reference entities and their historical
+        tables. Return self for subsequent transformation.
+        """
         self.fit_transform(base, tables)
         return self
 

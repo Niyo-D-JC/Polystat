@@ -1,4 +1,5 @@
 """Transparent additive uncertainty analysis for a segment's arithmetic mean."""
+from ..progress import track
 from collections.abc import Mapping
 
 import numpy as np
@@ -9,6 +10,9 @@ from ..common import DEFAULT_RANDOM_STATE, finite
 
 
 def _amount(source, label, *, signed=False):
+    """Validate a finite source of uncertainty amounts, allowing signed corrections only when
+    requested.
+    """
     if isinstance(source, (Mapping, pd.Series)):
         if label not in source:
             raise ValueError(f"No amount for segment {label!r}.")
@@ -21,6 +25,9 @@ def _amount(source, label, *, signed=False):
 
 def _bootstrap_upper(values, groups, confidence, n_resamples, generator):
     # Draw entire clusters. Ratio of sums preserves the row-weighted estimand.
+    """Estimate the upper bootstrap quantile of a mean using paired group resampling when group
+    labels are supplied.
+    """
     if groups is None:
         totals = values
         sizes = np.ones(len(values))
@@ -33,7 +40,7 @@ def _bootstrap_upper(values, groups, confidence, n_resamples, generator):
         raise ValueError("Bootstrap requires at least two independent sampling units per segment.")
     draws = np.empty(n_resamples)
     block = max(1, 250000 // n)
-    for start in range(0, n_resamples, block):
+    for start in track(range(0, n_resamples, block), "Marges par bootstrap"):
         sample = generator.integers(n, size=(min(block, n_resamples - start), n))
         draws[start:start+block] = totals[sample].sum(axis=1) / sizes[sample].sum(axis=1)
     return np.quantile(draws, confidence), n

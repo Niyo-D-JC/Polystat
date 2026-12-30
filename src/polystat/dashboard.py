@@ -1,4 +1,5 @@
 """Self-contained interactive HTML dashboard. No server, CDN or telemetry."""
+from .progress import track
 from dataclasses import dataclass,field
 from pathlib import Path
 import base64,html,io,json
@@ -7,24 +8,33 @@ from plotly.graph_objects import Figure
 import numpy as np
 import pandas as pd
 
-def esc(x): return html.escape(str(x),quote=True)
+def esc(x):
+    """Escape a value for insertion in an HTML text or attribute context."""
+    return html.escape(str(x),quote=True)
 def safe_json(x):
+    """Serialize figure or state data for embedding in an HTML script without terminating the
+    surrounding tag.
+    """
     return json.dumps(x,ensure_ascii=False,allow_nan=False).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
 def _value(x):
+    """Format a scalar display value, treating missing values separately from numeric data."""
     if isinstance(x,(bool,np.bool_)): return bool(x)
     if isinstance(x,(int,np.integer)): return int(x)
     if isinstance(x,(float,np.floating)): return float(x) if np.isfinite(x) else None
     if x is None or x is pd.NA: return None
     return str(x)
 def _table(t):
+    """Render a labeled pandas table as an HTML fragment for a dashboard section."""
     if isinstance(t,pd.Series): t=t.to_frame()
     z=t.reset_index() if not isinstance(t.index,pd.RangeIndex) else t.copy()
     return {"columns":[str(c) for c in z.columns],"rows":[[_value(x) for x in row] for row in z.itertuples(index=False,name=None)]}
 def _image(fig):
+    """Encode a static figure for inline display in the exported dashboard."""
     buf=io.BytesIO(); fig.savefig(buf,format="png",dpi=135,bbox_inches="tight",facecolor="white"); return base64.b64encode(buf.getvalue()).decode("ascii")
 
 @dataclass
 class DashboardSection:
+    """Group a dashboard section title with its charts, data tables and narrative."""
     title:str
     subtitle:str=""
     facts:dict=field(default_factory=dict)
@@ -35,13 +45,20 @@ class DashboardSection:
 class Dashboard:
     """Build analytical reports with interactive Plotly figures, optional Matplotlib previews and sortable tables."""
     def __init__(self,title="Polystat · Model studio",subtitle="Statistical validation and model interpretation"):
+        """Create a report container with display metadata and an empty collection of sections."""
         self.title=title; self.subtitle=subtitle; self.sections=[]
     def add(self,title,subtitle="",facts=None,charts=None,tables=None,interactive=None):
+        """Append a titled section of charts, tables and explanatory notes and return the dashboard
+        for chaining.
+        """
         self.sections.append(DashboardSection(title,subtitle,facts or {},charts or {},tables or {},interactive)); return self
     def to_html(self):
+        """Render the configured report, including plot data and interactive controls, into a
+        complete HTML document.
+        """
         if not self.sections: raise ValueError("At least one section required.")
         payload=[]; panels=[]; nav=[]
-        for i,s in enumerate(self.sections):
+        for i,s in enumerate(track(self.sections, "Sections du rapport")):
             k=f"p{i}"; nav.append(f'<button class="navbtn{" active" if i==0 else ""}" data-panel="{k}">{esc(s.title)}</button>')
             cards="".join(f'<div class="kpi"><span>{esc(n)}</span><strong>{esc(v)}</strong></div>' for n,v in s.facts.items())
             charts = []
@@ -93,6 +110,9 @@ drawCharts();"""
         return result
 
     def export(self, path):
+        """Write the rendered dashboard to the requested file. The document may embed the underlying
+        observation values.
+        """
         result = self.to_html()
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +136,9 @@ def credit_dashboard(card,split,path,role="oot",repeats=5):
     return Dashboard("Polystat | Credit model studio").add("Credit evaluation",f"Partition: {role} · {len(X)} observations",{"AUC":f"{score['AUC']:.3f}","Gini":f"{score['Gini']:.1%}","KS":f"{score['KS']:.1%}","Brier":f"{score['Brier']:.3f}"},charts,reports,interactive=grade.set_index("grade")[["event_rate","mean_pd","frequency"]]).export(path)
 
 def survival_dashboard(experiment,X,y,path,profile="robust",groups=None,n_resamples=100,repeats=5):
+    """Build a survival performance report for a fitted experiment and an independently labeled
+    evaluation sample.
+    """
     from .explain import grouped_permutation
     from .survival import concordance
     from . import visuals as viz

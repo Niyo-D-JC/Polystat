@@ -1,4 +1,5 @@
 """Guarded, explicit covariate-only domain adaptation; no assertion of transportability."""
+from .progress import track
 import numpy as np
 import pandas as pd
 from scipy.stats import ks_2samp,rankdata
@@ -12,11 +13,15 @@ from .survival import WeightedCox
 from sklearn.base import BaseEstimator
 
 def effective_sample_size(w):
+    """Return Kish effective sample size, the squared sum of weights divided by their squared norm."""
     w=finite(w,1)
     if (w<0).any() or w.sum()<=0: raise ValueError("Invalid weights.")
     return float(w.sum()**2/(w@w))
 
 def domain_audit(source,target,columns=None):
+    """Compare source and destination predictors for distribution shift and support on the selected
+    fields.
+    """
     rows=[]
     for c in columns or list(source):
         if c not in source or c not in target: continue
@@ -29,7 +34,13 @@ def domain_audit(source,target,columns=None):
     return pd.DataFrame(rows,columns=["feature","source_missing","target_missing","SMD","KS"]).sort_values("SMD",key=abs,ascending=False)
 
 class GuardedDomainWeights(BaseEstimator):
+    """Estimate source importance weights from shared predictors and neutralize adaptation when
+    overlap is inadequate.
+    """
     def __init__(self,anchors=None,min_group=60,min_anchors=2,auc_range=(.60,.90),max_extreme_fraction=.25,clip=(.5,2.),shrink=.5,min_ess_fraction=.8,random_state=DEFAULT_RANDOM_STATE):
+        """Set shared anchors, minimum population sizes, acceptable domain AUC, extreme-weight
+        controls, clipping, shrinkage and minimum effective sample fraction.
+        """
         self.anchors=anchors; self.min_group=min_group; self.min_anchors=min_anchors; self.auc_range=auc_range; self.max_extreme_fraction=max_extreme_fraction; self.clip=clip; self.shrink=shrink; self.min_ess_fraction=min_ess_fraction; self.random_state=random_state
     def fit(self,source,target):
         """Return source case weights, estimated by cross-fitted domain probabilities."""
@@ -67,11 +78,24 @@ def quantile_align(source,target,columns,alpha=.25,min_count=30):
 class DomainBridge(BaseEstimator):
     """Explicit transductive target-batch adaptation. No labels from that batch."""
     def __init__(self,alpha=.9,anchors=None,align_columns=(),adaptation_strength=.25,min_group=60,random_state=DEFAULT_RANDOM_STATE):
+        """Specify regularization, stable anchors, columns for marginal alignment and blending
+        strength for target-batch adaptation.
+        """
         self.alpha=alpha; self.anchors=anchors; self.align_columns=align_columns; self.adaptation_strength=adaptation_strength; self.min_group=min_group; self.random_state=random_state
     def fit(self,X,y):
+        """Fit the baseline survival risk estimator and retain source observations for later
+        unlabeled batch comparisons.
+        """
         self.source_=X.copy(); self.y_=np.asarray(y).copy(); self.raw_=WeightedCox(alpha=self.alpha,columns=self.anchors,gaussian=False).fit(X,y); return self
-    def predict(self,X): return self.raw_.predict(X)
+    def predict(self,X):
+        """Predict baseline survival risks without using the target batch to modify the fitted
+        estimator.
+        """
+        return self.raw_.predict(X)
     def predict_adapted(self,target):
+        """Use the unlabeled target distribution to gate alignment and reweighting, then combine
+        adapted and baseline risk ranks.
+        """
         from .competition import empirical_percentile
         if not 0<=self.adaptation_strength<=1: raise ValueError("Invalid adaptation strength.")
         raw=self.predict(target); gate=GuardedDomainWeights(anchors=self.anchors,min_group=self.min_group,random_state=self.random_state).fit(self.source_,target)
@@ -91,7 +115,7 @@ def validate_domain_bridge(X,y,scenarios=(),folds=3,anchors=None,align_columns=(
     from .competition import survival_folds,empirical_percentile
     from .survival import concordance
     y=np.asarray(y); rows=[]
-    for k,(a,b) in enumerate(survival_folds(y,folds,random_state)):
+    for k,(a,b) in enumerate(track(survival_folds(y,folds,random_state), "Validation par domaine")):
         ref=X.iloc[a]; hold=X.iloc[b]; m=DomainBridge(anchors=anchors,align_columns=align_columns,min_group=min_group,random_state=random_state).fit(ref,y[a])
         batches=[("clean",hold,np.arange(len(hold)))]
         for j,s in enumerate(scenarios):

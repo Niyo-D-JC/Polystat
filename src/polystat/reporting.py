@@ -11,6 +11,7 @@ from .visuals import _style
 
 
 def _number(value):
+    """Format one scalar report metric, keeping missing and nonfinite values identifiable."""
     if value is None or value is pd.NA:
         return "—"
     if isinstance(value, (float, np.floating, int, np.integer)):
@@ -21,10 +22,12 @@ def _number(value):
 
 
 def _flat(df):
+    """Flatten a report table's labels into a rectangular export-friendly frame."""
     return df.reset_index() if not isinstance(df.index, pd.RangeIndex) or df.index.name else df.copy()
 
 
 def _bars(frame, field, title):
+    """Build a labeled Plotly bar chart for one numeric field of a diagnostic table."""
     fig = go.Figure(go.Bar(x=frame.index.astype(str), y=frame[field],
         marker_color=np.where(frame[field] >= 0, "#087e72", "#ba3e59"),
         hovertemplate="%{x} · %{y:,.5g}<extra></extra>"))
@@ -33,6 +36,7 @@ def _bars(frame, field, title):
 
 @dataclass
 class ReportPage:
+    """Group the narrative, summary facts, diagnostic tables and figures used by one report section."""
     title: str
     narrative: str
     facts: dict = field(default_factory=dict)
@@ -42,7 +46,11 @@ class ReportPage:
 
 
 class RiskReport:
+    """Compose validation, attribution and stress results into a consistent interactive or
+    office-document risk review.
+    """
     def __init__(self, title="Polystat | Revue des risques", subtitle="Validation indépendante"):
+        """Initialize an empty risk report with a common heading and subtitle."""
         self.title, self.subtitle, self.pages = title, subtitle, []
 
     def add(self, title, narrative, *, facts=None, tables=None, charts=None, display=None):
@@ -57,6 +65,9 @@ class RiskReport:
 
     @classmethod
     def from_validation(cls, result, **kwargs):
+        """Construct the report pages from a ValidationResult including its metrics, findings and
+        action plan.
+        """
         out = cls(**kwargs)
         totals, checks, tables = result.metrics, result.issues, result.tables
         alerts = checks[checks.status != "ok"]
@@ -112,6 +123,9 @@ class RiskReport:
         return out
 
     def add_competition(self, study, evaluation=None):
+        """Include a fitted competition's candidate and scenario results with optional independent
+        performance estimates.
+        """
         ranking = study.leaderboard_
         tests = study.scores_.groupby(["model", "scenario"]).score.mean().unstack()
         fig = go.Figure(go.Heatmap(x=tests.columns, y=tests.index, z=tests.to_numpy(),
@@ -131,6 +145,9 @@ class RiskReport:
                         tables=tables, display=view, charts={"Comparaison des scénarios": _style(fig, "Résistance des modèles")})
 
     def add_attribution(self, bridge, *, include_positions=False):
+        """Add the reconciliation by driver and optionally include position-level values in the
+        export.
+        """
         totals = bridge.totals
         summary = totals.reindex(["opening", "entries", "exits", *bridge.drivers, "residual", "closing"]).rename(
             index={"opening":"Ouverture", "entries":"Entrées", "exits":"Sorties", "residual":"Résiduel",
@@ -146,6 +163,7 @@ class RiskReport:
                         charts={"Pont de variation": bridge.plot()})
 
     def add_stress(self, result):
+        """Add the supplied stress outcomes and diagnostics to the review."""
         z = result.summary.copy()
         z["label"] = z.scenario.astype(str)+" · "+z.year.astype(str)
         view = z[["label", "combined_loss"]].rename(columns={"label": "Scénario", "combined_loss": "Perte cumulée"})
@@ -155,6 +173,9 @@ class RiskReport:
                         tables={"Résultats par scénario": result.summary}, display=view)
 
     def export(self, path):
+        """Write a report in the format selected by the destination suffix, importing optional
+        document libraries as needed.
+        """
         if not self.pages:
             raise ValueError("Add at least one section.")
         path = Path(path)
@@ -175,5 +196,6 @@ class RiskReport:
         return path
 
     def bundle(self, directory, stem="Polystat"):
+        """Generate the supported report editions under one output directory and common file stem."""
         return {ext: self.export(Path(directory)/f"{stem}.{ext}") for ext in
                 ("html", "xlsx", "docx", "pdf", "pptx")}
