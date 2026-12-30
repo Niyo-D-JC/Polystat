@@ -3,6 +3,25 @@
 Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
+## Revue de portefeuille et compétition
+
+Le [notebook 19](notebooks/19_validation_et_competition.ipynb) part de cohortes de crédit
+simulées. Il compare les modèles sous plusieurs perturbations et réserve une période à la
+validation indépendante. Il explique les résultats localement, rapproche les variations
+de pertes et recharge un modèle archivé.
+
+[Rapport interactif](reports/Polystat_Risques.html) · [Aperçu](reports/preview/risk_review.png) · [Classeur Excel](reports/Polystat_Risques.xlsx) · [Note Word](reports/Polystat_Risques.docx) · [Synthèse PDF](reports/Polystat_Risques.pdf) · [Présentation PowerPoint](reports/Polystat_Risques.pptx)
+
+| Besoin | API principale | Guide |
+|---|---|---|
+| Valider des scores externes, comparer et expliquer les modèles | `ModelValidation`, `AutoCompetition`, `local_explanation`, `interpret_tests` | [Compétition et validation](docs/VALIDATION.md) |
+| Suivre la dérive et l’incertitude | `adversarial_validation`, `concept_drift`, `bootstrap_interval`, `SplitConformal` | [Population et incertitude](docs/VALIDATION.md) |
+| Réconcilier deux arrêtés, simuler un choc climatique et financier | `financial_attribution`, `ifrs9_attribution`, `hazard_portfolio`, `stress_book` | [Attribution et scénarios](docs/STRESS_ATTRIBUTION.md) |
+| Travailler avec pandas, Polars, SQL, DuckDB ou Spark | `as_frame`, `aggregate`, `score_batches`, `streaming_metrics` | [Moteurs de données](docs/DONNEES_VERSIONS.md) |
+| Conserver les versions et produire les cinq éditions | `WorkRegistry`, `RiskReport` | [Registre et livrables](docs/DONNEES_VERSIONS.md) |
+
+## Autres domaines
+
 - [Ouvrir Model Studio](reports/Polystat_Model_Studio.html) pour explorer les quatre domaines.
 - [Rapport Crédit](reports/Polystat_Credit.html) et [guide de modélisation](docs/CREDIT.md) pour la PD, la LGD, le CCF, l’EAD et les marges de conservatisme.
 - [Crédit à maturité](docs/CREDIT_LIFETIME.md) pour les stages IFRS 9, les projections macroéconomiques, les recouvrements et les RWA.
@@ -21,7 +40,10 @@ Les exemples livrés utilisent uniquement des données artificielles.
 
 Avec Python 3.10 ou plus récent, activer un environnement virtuel et exécuter
 `python -m pip install -e .` à la racine du dépôt pour utiliser les sources locales.
-Les options disponibles sont `.[yahoo]`, `.[boosting]`, `.[shap]`, `.[notebooks]` et `.[qa]`.
+Les options disponibles sont `.[yahoo]`, `.[boosting]`, `.[shap]`, `.[notebooks]`, `.[qa]`,
+`.[data]`, `.[spark]` et `.[reports]`. Pour les cinq éditions du rapport, installer
+`python -m pip install -e ".[reports]"`. Le moteur de recommandations et les interprétations
+fonctionnent sans serveur ni clé. Les sources externes de cours restent facultatives.
 
 Pour migrer un ancien projet, utiliser un environnement neuf et remplacer les imports par
 `import polystat as ps` ou `from polystat import Scorecard, WeightedCox`.
@@ -314,11 +336,15 @@ python examples/model_studio.py
 python examples/finance.py
 python examples/credit_risk.py
 python examples/climate_esg.py
+python examples/risk_study.py
 python -m polystat.market --demo --export reports/Polystat_Marches.html
 python scripts/check_dashboard.py
 ```
 
 La dernière commande requiert Playwright (`.[qa]`) et Chrome ou Chromium.
-Les dix notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Les onze notebooks enregistrent les figures au format Plotly pour un lecteur compatible.
+Le test d’intégration Spark utilise une session Java locale. Pour l’activer dans PowerShell,
+définir `$env:POLYSTAT_SPARK_TEST="1"` avant les tests. Les agrégations peuvent être
+exécutées sur le moteur de données. L’ajustement des modèles est local et borné en nombre de lignes.
 Les tests de flux utilisent des réponses simulées et ne nécessitent aucune clé.
 Voir les [méthodes](docs/METHODS.md) et la [correspondance des sources](docs/MAPPING.md).

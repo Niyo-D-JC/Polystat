@@ -1,5 +1,6 @@
 """Bounded ingestion, native aggregation and batch scoring for tabular data."""
 from dataclasses import dataclass
+from contextlib import nullcontext
 from itertools import islice
 
 import numpy as np
@@ -36,16 +37,19 @@ def _batches(data, size):
         con, sql, params = data.connection, data.query, data.params
         if _kind(con) == "sqlalchemy":
             from sqlalchemy import text
-            with con.execution_options(stream_results=True).execute(text(sql), params or {}) as result:
-                while rows := result.fetchmany(size):
-                    yield pd.DataFrame.from_records(rows, columns=list(result.keys()))
+            from sqlalchemy.engine import Engine
+            with con.connect() if isinstance(con, Engine) else nullcontext(con) as connection:
+                stmt = text(sql).execution_options(stream_results=True)
+                with connection.execute(stmt, params or {}) as result:
+                    while rows := result.fetchmany(size):
+                        yield pd.DataFrame.from_records(rows, columns=list(result.keys()), coerce_float=True)
         else:
             cursor = con.cursor()
             try:
                 cursor.execute(sql) if params is None else cursor.execute(sql, params)
                 names = [c[0] for c in cursor.description]
                 while rows := cursor.fetchmany(size):
-                    yield pd.DataFrame.from_records(rows, columns=names)
+                    yield pd.DataFrame.from_records(rows, columns=names, coerce_float=True)
             finally:
                 cursor.close()
     elif _kind(data) == "polars":
@@ -59,7 +63,7 @@ def _batches(data, size):
     elif _kind(data) == "pyspark":
         stream = data.toLocalIterator()
         while rows := list(islice(stream, size)):
-            yield pd.DataFrame.from_records(rows, columns=data.columns)
+            yield pd.DataFrame.from_records(rows, columns=data.columns, coerce_float=True)
     else:
         raise TypeError("Expected pandas, Polars, SQLSource, a DuckDB relation or a Spark DataFrame.")
 

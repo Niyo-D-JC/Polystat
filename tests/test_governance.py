@@ -46,6 +46,17 @@ class InterpretationTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
+    def test_multi_parameter_metrics(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = ps.WorkRegistry(folder)
+            metrics = pd.DataFrame({"auc":[.7, np.nan], "bias":[.01,.02]}, index=["pd","lgd"])
+            key = store.save("multi", LinearRegression(), author="A", description="test", metrics=metrics)
+            record = store.inspect("multi", key)
+            self.assertIsNone(record["metrics"]["lgd.auc"])
+            rows = store.reassess("multi", [key], pd.DataFrame({"field":[0]}), trusted=True,
+                                  evaluator=lambda m, d: metrics)
+            self.assertEqual(rows.loc[key, "pd.auc"], .7)
+
     def test_import_past_work(self):
         x = pd.DataFrame(dict(a=[0.,1.,2.]))
         with tempfile.TemporaryDirectory() as folder:

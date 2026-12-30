@@ -68,6 +68,22 @@ def data_fingerprint(data):
     return dict(rows=len(d), schema=schema, fingerprint=digest.hexdigest())
 
 
+def _metric_values(metrics):
+    """Keep scalar and multi-parameter scores comparable, including undefined statistics."""
+    if metrics is None:
+        return {}
+    if isinstance(metrics, pd.DataFrame):
+        if not metrics.index.is_unique or not metrics.columns.is_unique:
+            raise ValueError("Use unique labels for stored metrics.")
+        metrics = {f"{i}.{j}": metrics.loc[i, j] for i in metrics.index for j in metrics.columns}
+    out = {}
+    for key, value in dict(metrics).items():
+        if not pd.api.types.is_scalar(value) or str(key) in out:
+            raise ValueError("Expected unique names and scalar metrics.")
+        out[str(key)] = None if pd.isna(value) else value
+    return out
+
+
 class WorkRegistry:
     """Every save creates a new directory. No mutable 'latest' model pointer."""
     def __init__(self, root=".polystat"):
@@ -112,7 +128,7 @@ class WorkRegistry:
                           model_type=type(model).__module__+"."+type(model).__qualname__,
                           data=data_fingerprint(data) if data is not None else None,
                           parameters=dict(parameters) if parameters is not None else {},
-                          metrics=dict(metrics) if metrics is not None else {}, tags=list(tags),
+                          metrics=_metric_values(metrics), tags=list(tags),
                           environment=_runtime(), files=files)
             _json(tmp/"manifest.json", record)
             os.rename(tmp, final)
@@ -208,5 +224,5 @@ class WorkRegistry:
         for key in revisions:
             fitted = self.load(project, key, trusted=trusted)
             result = fitted.evaluate(frame.copy()) if evaluator is None else evaluator(fitted, frame.copy())
-            rows.append(pd.Series(result, name=key))
+            rows.append(pd.Series(_metric_values(result), name=key))
         return pd.DataFrame(rows).rename_axis("revision")

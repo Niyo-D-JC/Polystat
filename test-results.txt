@@ -80,6 +80,7 @@ test_interpret_statistical_evidence (test_governance.InterpretationTests.test_in
 test_rules (test_governance.InterpretationTests.test_rules) ... ok
 test_history_lineage_and_integrity (test_governance.RegistryTests.test_history_lineage_and_integrity) ... ok
 test_import_past_work (test_governance.RegistryTests.test_import_past_work) ... ok
+test_multi_parameter_metrics (test_governance.RegistryTests.test_multi_parameter_metrics) ... ok
 test_external_regression_and_single_class (test_governance.ValidationTests.test_external_regression_and_single_class) ... ok
 test_html (test_governance.ValidationTests.test_html) ... ok
 test_office_and_pdf (test_governance.ValidationTests.test_office_and_pdf) ... ok
@@ -156,6 +157,6 @@ test_reproducibility_and_blocks (test_risk_analytics.UncertaintyTests.test_repro
 test_split_conformal (test_risk_analytics.UncertaintyTests.test_split_conformal) ... ok
 
 ----------------------------------------------------------------------
-Ran 156 tests in 53.635s
+Ran 157 tests in 91.886s
 
 OK

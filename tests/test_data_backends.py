@@ -45,9 +45,12 @@ class DataTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("sqlalchemy"), "Install data extras")
     def test_sqlalchemy(self):
         import sqlalchemy
-        with sqlalchemy.create_engine("sqlite://").begin() as con:
+        engine = sqlalchemy.create_engine("sqlite://")
+        with engine.begin() as con:
             ps.to_backend(self.d, "sql", connection=con, table="cases")
             self.verify(ps.SQLSource(con, "SELECT * FROM cases WHERE obs >= :v", {"v": 1}))
+        self.verify(ps.SQLSource(engine, "SELECT * FROM cases"))
+        engine.dispose()
 
     @unittest.skipUnless(importlib.util.find_spec("polars"), "Install data extras")
     def test_polars_and_lazy(self):

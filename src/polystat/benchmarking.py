@@ -110,9 +110,17 @@ def _metrics(task, y, p, labels=None):
 
 def _predict(model, x, task):
     if task in ("binary", "multiclass"):
-        proba = model.predict_proba(x)
+        proba = np.asarray(model.predict_proba(x), float)
+        classes = np.asarray(model.classes_)
+        if (proba.shape != (len(x), len(classes)) or not np.isfinite(proba).all()
+                or (proba < 0).any() or (proba > 1).any() or not np.allclose(proba.sum(axis=1), 1.)):
+            raise ValueError("The classifier must return one probability distribution per observation.")
+        proba = proba[:, np.argsort(classes)]
         return proba[:, 1] if task == "binary" else proba
-    return np.asarray(model.predict(x), float)
+    values = finite(model.predict(x), 1)
+    if len(values) != len(x):
+        raise ValueError("Expected one score per observation.")
+    return values
 
 
 def _models(task, n, d, imbalance, seed):
@@ -251,7 +259,8 @@ class AutoCompetition:
                                   validation_start=d[self.time_col].iloc[j].min() if self.time_col else None))
             weights = None
             if self.adapt:
-                gate = adversarial_validation(train, test, columns=self.features_, folds=min(4, len(j), len(i)),
+                gate = adversarial_validation(d.iloc[i], d.iloc[j], columns=self.features_,
+                                              group_col=self.group_col, folds=min(4, len(j), len(i)),
                                               random_state=self.random_state+k)
                 gates.append(dict(fold=split.name, auc=gate.auc, ess=gate.effective_n, reason=gate.reason))
                 weights = gate.weights.to_numpy() if gate.used else None
@@ -297,7 +306,7 @@ class AutoCompetition:
         self.domain_ = None
         if self.adapt:
             destination = as_frame(deployment)
-            self.domain_ = adversarial_validation(x, destination[self.features_],
+            self.domain_ = adversarial_validation(d, destination, group_col=self.group_col,
                                                    columns=self.features_, random_state=self.random_state)
         prototype, adapted = candidates[self.champion_]
         self.model_ = self._fit_one(prototype, x, y,

@@ -1,5 +1,16 @@
 # Améliorations prioritaires
 
+## Validation, versions et exploitation
+
+- Confronter les décisions du [moteur de compétition](VALIDATION.md) à des jeux externes
+  autorisés. Étudier l’effet des seuils de pondération et la robustesse sur des périodes de crise.
+- Qualifier les pilotes SQL et Spark sur l’infrastructure cible. Mesurer mémoire, temps de réponse
+  et coûts de transfert avec des distributions réalistes. L’entraînement demeure local.
+- Relier le [registre des versions](DONNEES_VERSIONS.md) aux habilitations et aux politiques
+  de conservation de l’établissement. Tester les restaurations dans un environnement isolé.
+- Étendre le [pont IFRS 9](STRESS_ATTRIBUTION.md) aux changements de durée résiduelle
+  et de référentiel de scénarios. Vérifier les hypothèses contrefactuelles avec les métiers.
+
 ## Risque de crédit
 
 - Valider les seuils des classes sur plusieurs cohortes matures. Définir les tolérances par produit et unité de risque, analyser les inversions récurrentes et mesurer la perte de discrimination liée au regroupement.
@@ -51,8 +62,8 @@
   scikit-learn. Anticiper la migration du paramètre de pénalisation des régressions logistiques.
 - Tester les options SHAP, CatBoost et XGBoost et les exemples sur des jeux de validation
   autorisés. Documenter les performances sur de grands volumes.
-- Combiner groupes et dates dans la validation en survie, en tenant compte du délai de disponibilité
-  des cibles. Étudier la calibration des probabilités à horizon fixe.
+- Étendre la purge par groupe, date et maturité des cibles déjà disponible dans `AutoCompetition`
+  aux sélections imbriquées de `RobustSurvivalExperiment`. Étudier la calibration à horizon fixe.
 - Accepter directement les dates horodatées dans `LandmarkFeatures` et automatiser
   l’apprentissage des catégories dans chaque pli de validation imbriquée.
 - Prévoir une migration vérifiée des anciens modèles persistés si des exemples historiques et
