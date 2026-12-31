@@ -90,6 +90,12 @@ def _excel(report, path):
                     sheet.autofilter(4, 0, 4+len(table), len(table.columns)-1)
                     sheet.conditional_format(5, 0, 4+len(table), len(table.columns)-1,
                         {"type":"cell", "criteria":"==", "value":'"review"', "format":alert})
+                    for column in ("status","reported_status"):
+                        if column in table:
+                            j = table.columns.get_loc(column)
+                            for state in ("fail","watch","unavailable"):
+                                sheet.conditional_format(5,j,4+len(table),j,
+                                    {"type":"cell","criteria":"==","value":f'"{state}"',"format":alert})
                 contents.write(pos, 0, page.title)
                 contents.write_url(pos, 1, f"internal:'{key}'!A1", link, name)
                 contents.write(pos, 2, len(table))

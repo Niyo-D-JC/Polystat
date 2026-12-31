@@ -1,0 +1,220 @@
+"""Bounded evidence ingestion and static Python, notebook and Dataiku recipe checks."""
+import ast
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import tokenize
+
+import pandas as pd
+
+from ..data import as_frame
+
+MAX_SOURCE = 16*1024*1024
+
+
+def read_table(value, *, max_rows=250000):
+    """Read an audit table from a Polystat backend, records, CSV, Parquet, JSON or Excel."""
+    if isinstance(value,(str,Path)):
+        path = Path(value)
+        ext = path.suffix.lower()
+        if ext==".csv":
+            value = pd.read_csv(path,nrows=max_rows+1)
+        elif ext in (".xlsx",".xls"):
+            value = pd.read_excel(path,nrows=max_rows+1)
+        elif ext==".parquet":
+            value = pd.read_parquet(path)
+        elif ext==".json":
+            value = pd.read_json(path)
+        else:
+            raise ValueError(f"Unsupported evidence table {ext}.")
+    if isinstance(value,(list,tuple)):
+        value = pd.DataFrame(value)
+    return as_frame(value,max_rows=max_rows)
+
+
+@dataclass
+class SourceReview:
+    """Evidence inventory, located findings, observed operations and literal audit declarations."""
+    inventory: pd.DataFrame
+    findings: pd.DataFrame
+    operations: pd.DataFrame
+    declarations: dict
+
+
+def _items(inputs):
+    """Yield named bounded files from local paths or in-memory bytes, without following references."""
+    if isinstance(inputs,(str,Path,dict)):
+        inputs = [inputs]
+    for item in inputs:
+        if isinstance(item,dict):
+            for name,data in item.items():
+                if not isinstance(data,(bytes,str)):
+                    raise TypeError("In-memory sources must contain text or bytes.")
+                yield name,data.encode() if isinstance(data,str) else data
+        else:
+            path = Path(item)
+            with path.open("rb") as stream:
+                yield path.name,stream.read(MAX_SOURCE+1)
+
+
+def _path(node):
+    """Extract qualified call names without evaluating expressions."""
+    if isinstance(node,ast.Name):
+        return node.id
+    if isinstance(node,ast.Attribute):
+        return _path(node.value)+"."+node.attr
+    if isinstance(node,ast.Call):
+        return _path(node.func)
+    return ""
+
+
+def _code(text,cell,issue,operations,declare):
+    """Scan statements, flag opaque notebook magics and record line-specific review leads."""
+    if text.lstrip().startswith("%%"):
+        issue(cell,1,"magic","review","Vérifier cette cellule dans son langage d’origine.")
+        return False
+    lines = text.splitlines()
+    for i,line in enumerate(lines):
+        if line.lstrip().startswith(("%","!","?")):
+            issue(cell,i+1,"magic","review","Instruction IPython à vérifier séparément.")
+            lines[i] = " "*(len(line)-len(line.lstrip()))+"pass"
+    try:
+        tree = ast.parse("\n".join(lines))
+    except (SyntaxError,ValueError,RecursionError) as exc:
+        issue(cell,getattr(exc,"lineno",0),"syntax","fail","Source Python non analysable. Vérifier la syntaxe.")
+        return False
+    for stmt in tree.body:
+        if isinstance(stmt,(ast.Assign,ast.AnnAssign)):
+            targets = stmt.targets if isinstance(stmt,ast.Assign) else [stmt.target]
+            if any(_path(t)=="POLYSTAT_AUDIT" for t in targets):
+                try:
+                    record = ast.literal_eval(stmt.value)
+                except (TypeError,ValueError,RecursionError):
+                    issue(cell,stmt.lineno,"manifest","fail","Le dossier déclaré doit être un dictionnaire littéral.")
+                else:
+                    declare(record)
+    for node in ast.walk(tree):
+        number = getattr(node,"lineno",0)
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and not ast.get_docstring(node):
+            issue(cell,number,"documentation","review","Documenter les entrées, sorties et hypothèses.")
+        if isinstance(node,ast.ExceptHandler) and (node.type is None or
+                all(isinstance(s,ast.Pass) for s in node.body)):
+            issue(cell,number,"exception","review","Tracer les erreurs et éviter les exceptions silencieuses.")
+        if isinstance(node,ast.ImportFrom) and any(alias.name=="*" for alias in node.names):
+            issue(cell,number,"wildcard","review","Nommer les imports pour faciliter la reproduction.")
+        if isinstance(node,ast.Assign) and isinstance(node.value,ast.Constant) and isinstance(node.value.value,str):
+            if any(re.search(r"(password|api_key|secret|token)$",_path(t),re.I) for t in node.targets):
+                issue(cell,number,"credential","fail","Retirer la valeur sensible du code et vérifier sa diffusion.")
+        if not isinstance(node,ast.Call):
+            continue
+        call = _path(node.func)
+        name = call.split(".")[-1]
+        args = {k.arg:k.value for k in node.keywords}
+        if name in {"fit","fit_transform","fit_predict","partial_fit","train_test_split","predict",
+                    "predict_proba","cross_validate","transform","Dataset","Folder","write_with_schema",
+                    "get_dataframe","iter_dataframes","read_csv","read_parquet","merge","join","to_csv"}:
+            operations.append(dict(cell=cell,line=number,call=call,
+                                   input=_path(node.args[0]) if node.args else ""))
+        if name in ("eval","exec"):
+            issue(cell,number,"dynamic","review","Le contenu exécuté dynamiquement nécessite une revue séparée.")
+        if name in ("train_test_split","RandomForestClassifier","RandomForestRegressor","KMeans","sample"):
+            if ("random_state" not in args or isinstance(args["random_state"],ast.Constant)
+                    and args["random_state"].value is None) and not (
+                    isinstance(args.get("shuffle"),ast.Constant) and args["shuffle"].value is False):
+                issue(cell,number,"seed","review","Documenter la graine et le protocole de reproduction.")
+        if name in ("fit","fit_transform","fit_predict","partial_fit") and node.args:
+            labels = [v.id for v in ast.walk(node.args[0]) if isinstance(v,ast.Name)]
+            if any(re.search(r"(^|_)(test|valid|validation|oot|holdout)($|_)",s,re.I) for s in labels):
+                issue(cell,number,"heldout_fit","review","Vérifier un ajustement sur une population réservée.")
+        if name=="merge" and "validate" not in args:
+            issue(cell,number,"join","review","Contrôler la cardinalité de la jointure.")
+        if name=="get_dataframe" and not any(k in args for k in ("limit","ratio")):
+            issue(cell,number,"materialization","review","Vérifier le volume chargé localement dans la recette.")
+        if name=="shift":
+            period = node.args[0] if node.args else args.get("periods")
+            if isinstance(period,ast.UnaryOp) and isinstance(period.op,ast.USub):
+                issue(cell,number,"lead","review","Décalage vers le futur. Distinguer cible et prédicteur.")
+    return True
+
+
+def inspect_sources(sources):
+    """Analyze .py, .ipynb and .json evidence without importing, running or displaying its contents.
+
+    Pass paths or a mapping of file names to bytes/text. Notebook outputs are counted
+    and checked for errors only. A JSON manifest, notebook metadata.polystat_audit or
+    top-level POLYSTAT_AUDIT dictionary can declare evidence. Conflicts are rejected.
+    """
+    files,issues,calls,manifest = [],[],[],{}
+    seen = set()
+    for name,data in _items(sources):
+        name = str(name)
+        if name in seen or len(data)>MAX_SOURCE:
+            raise ValueError("Provide unique source names of at most 16 MiB each.")
+        seen.add(name)
+        ext = Path(name).suffix.lower()
+        declared = set()
+        def issue(cell,line,rule,status,action):
+            """Record a location and guidance, never source text or output values."""
+            issues.append(dict(file=name,cell=cell,line=line,rule=rule,status=status,action=action))
+        def declare(record):
+            """Accept JSON-compatible evidence only, avoiding ambiguous overrides."""
+            if not isinstance(record,dict) or not all(isinstance(k,str) for k in record):
+                raise ValueError("Audit metadata must be a mapping.")
+            json.dumps(record,allow_nan=False)
+            for k,v in record.items():
+                if k in manifest and manifest[k]!=v:
+                    raise ValueError(f"Conflicting declarations for {k}.")
+                manifest[k] = v
+                declared.add(k)
+        cells,outputs,execution = [],0,[]
+        if ext==".py":
+            encoding,_ = tokenize.detect_encoding(io.BytesIO(data).readline)
+            cells = [(0,data.decode(encoding))]
+        elif ext==".ipynb":
+            book = json.loads(data)
+            if not isinstance(book,dict) or not isinstance(book.get("cells"),list):
+                raise ValueError("A notebook with a cells array is required.")
+            declare(book.get("metadata",{}).get("polystat_audit",{}))
+            for i,cell in enumerate(book["cells"],1):
+                if cell.get("cell_type")!="code":
+                    continue
+                cells.append((i,"".join(cell.get("source",""))))
+                count = cell.get("execution_count")
+                if count is not None:
+                    if not isinstance(count,int) or execution and count<=execution[-1]:
+                        issue(i,0,"order","review","Rejouer les cellules dans un noyau neuf et vérifier l’ordre.")
+                    if isinstance(count,int):
+                        execution.append(count)
+                elif cells[-1][1].strip():
+                    issue(i,0,"unexecuted","review","Cellule sans compteur d’exécution enregistré.")
+                for out in cell.get("outputs",[]):
+                    outputs += 1
+                    if out.get("output_type")=="error":
+                        issue(i,0,"cell_error","fail","Une erreur est enregistrée dans la cellule.")
+                    structured = out.get("data",{}).get("application/json")
+                    if isinstance(structured,dict) and "polystat_audit" in structured:
+                        declare(structured["polystat_audit"])
+        elif ext==".json":
+            declare(json.loads(data))
+        else:
+            raise ValueError("Submit .py, .ipynb or .json audit sources.")
+        operations = []
+        parsed = sum(_code(text,i,issue,operations,declare) for i,text in cells)
+        if ext!=".json" and not any(text.strip() for _,text in cells):
+            issue(0,0,"empty","review","Fournir le code des traitements.")
+        splits = [r for r in operations if r["call"].split(".")[-1]=="train_test_split"]
+        if splits:
+            first = min((r["cell"],r["line"]) for r in splits)
+            for r in operations:
+                if r["call"].endswith("fit_transform") and (r["cell"],r["line"])<first:
+                    issue(r["cell"],r["line"],"before_split","review","Transformation ajustée avant le découpage apparent.")
+        calls.extend(dict(file=name,**r) for r in operations)
+        files.append(dict(file=name,format=ext,sha256=hashlib.sha256(data).hexdigest(),
+                          size=len(data),code_cells=len(cells),parsed=parsed,outputs=outputs,
+                          declared=", ".join(sorted(declared))))
+    return SourceReview(pd.DataFrame(files,columns=["file","format","sha256","size","code_cells","parsed","outputs","declared"]),
+        pd.DataFrame(issues,columns=["file","cell","line","rule","status","action"]),
+        pd.DataFrame(calls,columns=["file","cell","line","call","input"]),manifest)

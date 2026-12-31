@@ -1,5 +1,7 @@
 # Compétition, validation indépendante et interprétation locale
 
+Pour contrôler un dossier soumis, rapprocher les indicateurs des seuils de référence et suivre les réserves, consulter le [guide d’audit et de backtesting](AUDIT.md).
+
 Voir le [guide de revue scientifique](REVUE_SCIENTIFIQUE.md) pour le diagnostic structurel, les proxys de cible, la sélection par pli, la frontière de Pareto et la revue des modèles externes.
 
 [Notebook 19](../notebooks/19_validation_et_competition.ipynb) · [Étude reproductible](../examples/risk_study.py) · [Rapport interactif](../reports/Polystat_Risques.html) · [Sources et versions](DONNEES_VERSIONS.md)

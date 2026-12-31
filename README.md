@@ -3,6 +3,36 @@
 Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
+## Audit de modèles et backtesting
+
+[Guide d’audit](docs/AUDIT.md) · [Notebook exécuté](notebooks/27_audit_modeles.ipynb) · [Rapport interactif](reports/Polystat_Audit.html) · [Classeur](reports/Polystat_Audit.xlsx) · [Recette Dataiku](examples/dataiku_audit_recipe.py)
+
+`ModelAudit` rapproche les données, le modèle figé, les scores, les pièces de conception et les exercices de backtesting. Il distingue le respect de la cible, la reproduction du résultat annoncé et la conformité du seuil à la politique fournie.
+
+Depuis la racine du dépôt, essayer la revue sur des dossiers fictifs avec une politique indépendante des résultats soumis.
+
+```python
+import polystat as ps
+from examples.audit_model import sample
+
+model, dev, validation, population = sample()
+audit = ps.ModelAudit(
+    parameter="pd", observed="default", predicted="score",
+    features=["usage", "overdue", "coverage"], id_col="id",
+    period="year", segment="segment", decision_col="decision", maturity_col="mature",
+    rules="examples/audit_policy.csv", expected_periods=[2021, 2022, 2023],
+)
+result = audit.run(
+    validation, development=dev, population=population, model=model,
+    sources=["examples/audit_model.py", "examples/audit_exercises.ipynb"],
+    as_of="2024-12-31", n_resamples=20,
+)
+print(result.findings())
+print(result.backtests.query("segment == 'ALL'"))
+```
+
+`inspect_sources` examine les scripts et notebooks sans les exécuter. `BacktestEngine` s’utilise aussi séparément pour les cibles binaires ou continues. `audit_dataiku` lit les datasets et les dossiers gérés de DSS. L’appréciation de fond des exigences réglementaires reste à la charge du validateur.
+
 ## Sélection, compétition, validation indépendante et incertitude
 
 [Notebook exécuté](notebooks/26_revue_scientifique.ipynb) · [Rapport interactif autonome](reports/Polystat_Revue_Scientifique.html) · [Guide des méthodes et des limites](docs/REVUE_SCIENTIFIQUE.md)

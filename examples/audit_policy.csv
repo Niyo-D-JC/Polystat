@@ -1,0 +1,6 @@
+metric,direction,target,limit,min_n,min_events,source
+auc,min,0.70,0.60,100,10,Politique fictive BT-01
+brier,max,0.10,0.13,100,0,Politique fictive BT-01
+bias,abs,0.015,0.035,100,0,Politique fictive BT-01
+somers_d,min,0.40,0.20,100,10,Politique fictive BT-01
+psi,max,0.10,0.25,100,0,Politique fictive BT-01

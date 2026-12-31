@@ -145,6 +145,21 @@ test_no_future_information (test_market.MarketAnalysisTests.test_no_future_infor
 test_offline (test_market.MarketAnalysisTests.test_offline) ... ok
 test_shapes_and_prior_levels (test_market.MarketAnalysisTests.test_shapes_and_prior_levels) ... ok
 test_validation (test_market.MarketAnalysisTests.test_validation) ... ok
+test_complete_recalculation (test_model_audit.AuditTests.test_complete_recalculation) ... ok
+test_continuous_benchmark_and_drift (test_model_audit.AuditTests.test_continuous_benchmark_and_drift) ... ok
+test_dataiku_recipe (test_model_audit.AuditTests.test_dataiku_recipe) ... ok
+test_files_and_external_contributions (test_model_audit.AuditTests.test_files_and_external_contributions) ... ok
+test_invalid_predictions_and_late_features (test_model_audit.AuditTests.test_invalid_predictions_and_late_features) ... ok
+test_maturity_and_framework (test_model_audit.AuditTests.test_maturity_and_framework) ... ok
+test_overlap_partial_policy_and_mismatched_local_scores (test_model_audit.AuditTests.test_overlap_partial_policy_and_mismatched_local_scores) ... ok
+test_declared_results_remain_distinct (test_model_audit.Backtests.test_declared_results_remain_distinct) ... ok
+test_inclusive_thresholds (test_model_audit.Backtests.test_inclusive_thresholds) ... ok
+test_periods_support_and_reconciliation (test_model_audit.Backtests.test_periods_support_and_reconciliation) ... ok
+test_threshold_reconciliation_and_dates (test_model_audit.Backtests.test_threshold_reconciliation_and_dates) ... ok
+test_documentary_only (test_model_audit.SourceTests.test_documentary_only) ... ok
+test_literal_only_and_syntax (test_model_audit.SourceTests.test_literal_only_and_syntax) ... ok
+test_notebook_and_python_are_not_executed (test_model_audit.SourceTests.test_notebook_and_python_are_not_executed) ... ok
+test_notebook_json_evidence (test_model_audit.SourceTests.test_notebook_json_evidence) ... ok
 test_duplicate_days (test_polystat.TestFeatures.test_duplicate_days) ... ok
 test_future_excluded (test_polystat.TestFeatures.test_future_excluded) ... ok
 test_history (test_polystat.TestFeatures.test_history) ... ok
@@ -245,6 +260,6 @@ test_target_transpositions (test_tasks.SpecializedTasks.test_target_transpositio
 test_temporal (test_tasks.SpecializedTasks.test_temporal) ... ok
 
 ----------------------------------------------------------------------
-Ran 245 tests in 108.554s
+Ran 260 tests in 150.515s
 
 OK (skipped=1)

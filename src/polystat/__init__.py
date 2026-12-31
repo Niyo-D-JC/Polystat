@@ -94,6 +94,10 @@ from .scenarios import (
     stress_book, stress_losses,
 )
 from .reporting import RiskReport
+from .audit import (
+    ModelAudit, AuditResult, BacktestRule, BacktestEngine, backtest_plot,
+    inspect_sources, SourceReview, audit_dataiku,
+)
 from .progress import progress
 from .imputation import DataImputer, ImputationStudy, compare_imputations, impute
 from .discretization import Discretizer, BinValidation, BinStability

@@ -78,6 +78,9 @@ def somers_d(observed, predicted, *, weights=None, condition_on="observed"):
     ordered = _untied(x)
     if not ordered:
         return 0.
+    if len(y)==2:
+        # A single comparable pair has no asymptotic variance to estimate.
+        return 1. if (x[1]>x[0])==(y[1]>y[0]) else -1.
     # Kendall tau-b has the same numerator but a geometric-mean denominator.
     tau = kendalltau(y, x, method="asymptotic").statistic
     return float(np.clip(tau * np.sqrt(ordered / available), -1., 1.))
