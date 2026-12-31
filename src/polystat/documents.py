@@ -78,12 +78,12 @@ def _excel(report, path):
                 sheet.set_row(4, 24)
                 for j, field in enumerate(table):
                     col = table[field]
-                    size = max(len(str(field))+5, 16, *col.astype(str).str.len().head(150).tolist())
+                    size = max(len(str(field))+5, 16, *(len(str(s)) for s in col.head(150)))
                     fmt = number if pd.api.types.is_float_dtype(col) else wrap if size > 55 else None
                     sheet.set_column(j, j, min(size+1, 65), fmt)
                     if size > 55:
-                        for k, s in enumerate(col.astype(str)):
-                            h = min(390, 16*(1+len(s)//54))
+                        for k, s in enumerate(col):
+                            h = min(390, 16*(1+len(str(s))//54))
                             if h > 16:
                                 sheet.set_row(k+5, h)
                 if len(table):
@@ -93,7 +93,7 @@ def _excel(report, path):
                     for column in ("status","reported_status"):
                         if column in table:
                             j = table.columns.get_loc(column)
-                            for state in ("fail","watch","unavailable"):
+                            for state in ("fail","watch","unavailable","écart","indisponible"):
                                 sheet.conditional_format(5,j,4+len(table),j,
                                     {"type":"cell","criteria":"==","value":f'"{state}"',"format":alert})
                 contents.write(pos, 0, page.title)

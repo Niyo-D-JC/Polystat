@@ -33,6 +33,16 @@ result.plot("auc").show()
 
 Utiliser `result.export("revue.html")` ou `result.export("revue.xlsx")`. Les autres extensions sont `.docx`, `.pptx` et `.pdf`. La commande `result.report().bundle("livrables", "Revue")` crée les cinq éditions. Installer les options `.[reports,notebooks]` pour reproduire le notebook et le classeur avec `python scripts/check_model_audit.py`. Les éditions destinées à l’impression présentent des extraits, le HTML et Excel conservent les tables complètes.
 
+## Retrouver les pièces probantes
+
+`result.findings()` et la table `Actions` portent une colonne `proof_refs`. Pour retrouver les pièces d’un constat, utiliser `result.proofs("code")`, `result.proofs("thresholds")` ou l’identifiant de tout autre contrôle. Le registre complet est dans `result.tables["Pièces probantes"]` et dans les éditions HTML et Excel. Une preuve absente est marquée à compléter. Il faut conserver les fichiers originaux avec le rapport pour pouvoir vérifier leurs empreintes SHA-256.
+
+La détection statique sur Python et notebooks fonctionne sans gabarit. Chaque signalement localisé reprend le fichier, la cellule et la ligne numérotées à partir de 1, l’extrait et l’empreinte. La cellule 0 désigne un script. La ligne 0 signale un repère de structure, par exemple une sortie de cellule. Les chaînes et commentaires sont masqués dans les extraits. Examiner les noms de variables et données sensibles avant toute diffusion. Les traitements dynamiques et les appels indirects peuvent nécessiter une lecture manuelle.
+
+L’attribut `locations` de `ps.inspect_sources(...)` repère les déclarations, y compris les chemins JSON et la ligne de l’affectation Python. Dans les exercices, `submitted_record` désigne la position dans le tableau déclaré à partir de 1, hors en-tête. Il s’agit du numéro d’enregistrement logique, qui reste utilisable même lorsqu’un champ CSV occupe plusieurs lignes physiques.
+
+Les [exercices CSV](../examples/audit_exercises.csv), le [notebook](../examples/audit_exercises.ipynb) et le [script](../examples/audit_model.py) sont des modèles reproductibles. Les déclarations sont utiles pour rapprocher des montants sans deviner le sens de sorties en texte libre. Pour les contrôles DIC et les modèles de valorisation, voir le [guide PRIIPs](PRIIPS.md).
+
 ## Pièces admissibles
 
 | Pièce | Paramètre et contenu |

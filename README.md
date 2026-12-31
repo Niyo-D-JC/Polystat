@@ -3,6 +3,12 @@
 Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
+## Audit des DIC PRIIPs
+
+[Guide et limites](docs/PRIIPS.md) · [Dossier type fictif](examples/priips_autocall/) · [Notebook exécuté](notebooks/28_audit_dic_autocall.ipynb) · [Rapport hors ligne](reports/Polystat_DIC.html) · [Classeur](reports/Polystat_DIC.xlsx)
+
+`ps.PRIIPSAudit().run("examples/priips_autocall")` traite un premier autocall à un an sur indice. Le rapport sépare le rapprochement du DIC sous conventions à confirmer, la valorisation indépendante par sept variantes et le challenge des contrôles sur pièces. La vérification juridique du référentiel requiert les annexes applicables.
+
 ## Audit de modèles et backtesting
 
 [Guide d’audit](docs/AUDIT.md) · [Notebook exécuté](notebooks/27_audit_modeles.ipynb) · [Rapport interactif](reports/Polystat_Audit.html) · [Classeur](reports/Polystat_Audit.xlsx) · [Recette Dataiku](examples/dataiku_audit_recipe.py)

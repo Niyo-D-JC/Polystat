@@ -96,6 +96,7 @@ from .scenarios import (
 from .reporting import RiskReport
 from .audit import (
     ModelAudit, AuditResult, BacktestRule, BacktestEngine, backtest_plot,
+    Autocall, classify_priip, PRIIPSAudit, PRIIPSResult,
     inspect_sources, SourceReview, audit_dataiku,
 )
 from .progress import progress

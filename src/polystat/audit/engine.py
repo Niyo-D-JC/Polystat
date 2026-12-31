@@ -14,6 +14,7 @@ from .backtest import BacktestEngine, backtest_plot, valid_rows, policies
 from .controls import (audit_design,audit_features,audit_dependence,audit_population,audit_fit,
                        audit_explanations,audit_regulations,status)
 from .sources import inspect_sources, read_table
+from .evidence import bind_evidence
 
 
 @dataclass
@@ -43,6 +44,12 @@ class AuditResult:
     def findings(self):
         """Return all controls for filtering, audit tracking and Dataiku output."""
         return pd.DataFrame(self.records)
+
+    def proofs(self,control):
+        """Resolve the evidence IDs for a control without returning raw individual observations."""
+        refs = self.findings().set_index("id").at[control,"proof_refs"].split(", ")
+        table = self.tables["Pièces probantes"]
+        return table[table.ref.isin(refs)].copy()
 
     def summary(self):
         """Count controlled outcomes including explicitly unavailable assessments."""
@@ -78,7 +85,7 @@ class AuditResult:
             "Qualité":["Qualité des données","Maturité","Représentativité","Couverture des segments","Proxys de cible"],
             "Variables":["Construction des variables","Hypothèses de signe","Corrélations","VIF"],
             "Performance":["Généralisation","Réconciliation du score","Explications locales","Contributions externes"],
-            "Code":["Pièces","Constats de code","Opérations"]}
+            "Code":["Pièces","Constats de code","Opérations","Pièces probantes"]}
         for page,names in grouped.items():
             tables = {n:self.tables[n] for n in names if n in self.tables and len(self.tables[n])}
             if tables:
@@ -347,7 +354,9 @@ class ModelAudit:
         policy["design_sha256"] = hashlib.sha256(json.dumps([design,variables,regulations],sort_keys=True,
                                                             default=str).encode()).hexdigest()
         r.tables["Politique de revue"] = pd.DataFrame({"setting":list(policy),"value":list(map(str,policy.values()))})
-        plan = r.findings().query("status!='pass'")[["id","axis","status","action"]].copy()
+        bind_evidence(r,src,{"Validation":validation,"Développement":development,"Population":population,
+                             "rules":rules,"exercises":submitted,"contributions":contributions})
+        plan = r.findings().query("status!='pass'")[["id","axis","status","action","proof_refs"]].copy()
         plan = plan.assign(owner="",due_date="",disposition="ouvert",evidence="")
         for key,entry in (actions or {}).items():
             if key not in set(plan.id) or set(entry)-{"owner","due_date","disposition","evidence"}:

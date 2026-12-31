@@ -1,0 +1,10 @@
+{
+  "history_start": "2020-06-01",
+  "as_of": "2024-12-31",
+  "payoff": "european_autocall_cumulative_v1",
+  "stress_window": 21,
+  "protection": 0.7,
+  "reference_fair_value": 9740.0,
+  "seed": 102,
+  "paths": 10000
+}

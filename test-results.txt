@@ -200,6 +200,20 @@ test_reference_and_limits (test_pricing.VanillaTests.test_reference_and_limits) 
 test_spreads (test_pricing.VanillaTests.test_spreads) ... ok
 test_surface (test_pricing.VanillaTests.test_surface) ... ok
 test_tree (test_pricing.VanillaTests.test_tree) ... ok
+test_early_redemption_and_equality (test_priips.ContractTests.test_early_redemption_and_equality) ... ok
+test_flat_dupire_and_calibration (test_priips.ContractTests.test_flat_dupire_and_calibration) ... ok
+test_fourier_bs_limit_and_jump_compensator (test_priips.ContractTests.test_fourier_bs_limit_and_jump_compensator) ... ok
+test_risk_boundaries_and_charges (test_priips.ContractTests.test_risk_boundaries_and_charges) ... ok
+test_screening_is_explicit (test_priips.ContractTests.test_screening_is_explicit) ... ok
+test_automatic_control_location_and_dated_execution (test_priips.DossierTests.test_automatic_control_location_and_dated_execution) ... ok
+test_joint_model_comparison (test_priips.DossierTests.test_joint_model_comparison) ... ok
+test_missing_dossier_and_bad_configuration (test_priips.DossierTests.test_missing_dossier_and_bad_configuration) ... ok
+test_no_credit_input (test_priips.DossierTests.test_no_credit_input) ... ok
+test_no_history_never_replaced_by_mc (test_priips.DossierTests.test_no_history_never_replaced_by_mc) ... ok
+test_no_rates_or_wrong_market_date (test_priips.DossierTests.test_no_rates_or_wrong_market_date) ... ok
+test_synthetic_recalculation_offline_and_repeatable (test_priips.DossierTests.test_synthetic_recalculation_offline_and_repeatable) ... ok
+test_extract_and_hide_sensitive_data (test_priips.EvidenceTests.test_extract_and_hide_sensitive_data) ... ok
+test_notebook_and_all_recommendations (test_priips.EvidenceTests.test_notebook_and_all_recommendations) ... ok
 test_exact_interaction_and_reconciliation (test_risk_analytics.AttributionTests.test_exact_interaction_and_reconciliation) ... ok
 test_ifrs9_contract_attribution (test_risk_analytics.AttributionTests.test_ifrs9_contract_attribution) ... ok
 test_sequential_sampled_and_changes (test_risk_analytics.AttributionTests.test_sequential_sampled_and_changes) ... ok
@@ -260,6 +274,6 @@ test_target_transpositions (test_tasks.SpecializedTasks.test_target_transpositio
 test_temporal (test_tasks.SpecializedTasks.test_temporal) ... ok
 
 ----------------------------------------------------------------------
-Ran 260 tests in 150.515s
+Ran 274 tests in 217.613s
 
 OK (skipped=1)

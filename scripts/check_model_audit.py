@@ -88,6 +88,8 @@ display(result.plot("auc"),result.plot("bias",segment="Particuliers"))
 assert len(bt)==80 and bt.policy_match.eq("écart").sum()==1
 assert result.verdict=="fail"
 display(result.tables["Actions"])
+display(result.proofs("code"))
+display(result.proofs("thresholds"))
 """)
     section("## 6 · Conserver les preuves",
         "Le rapport HTML fonctionne hors connexion. Le classeur reprend les résultats et les contrôles "

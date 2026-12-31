@@ -143,7 +143,8 @@ def _exercises(submitted,period,segment):
     if frame[["metric","period","segment"]].isna().any().any():
         raise ValueError("Incomplete exercise keys.")
     records = {}
-    for row in frame.to_dict("records"):
+    for position,row in enumerate(frame.to_dict("records"),1):
+        row["_record"] = position
         key = tuple(_label(row[k]) for k in ("period","segment","metric"))
         if key in records:
             raise ValueError(f"Duplicate exercise {key}.")
@@ -243,6 +244,7 @@ class BacktestEngine:
                 direction=rule.direction if rule else "",target=rule.target if rule else None,
                 limit=rule.limit if rule else None,source=rule.source if rule else "",
                 measured=value,reported=stated,gap=gap,reconciliation=match,
+                submitted_record=row["_record"] if row else None,
                 policy_match=_policy_gap(rule,row,self.tolerance),
                 reported_target=row.get("target") if row else None,reported_limit=row.get("limit") if row else None,
                 reported_direction=row.get("direction") if row else None,

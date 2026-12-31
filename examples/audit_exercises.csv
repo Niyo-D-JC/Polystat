@@ -1,0 +1,4 @@
+period,segment,metric,result,direction,target,limit
+2021,ALL,auc,0.71,min,0.70,0.60
+2022,ALL,brier,0.095,max,0.10,0.13
+2023,ALL,auc,0.99,min,0.65,0.55

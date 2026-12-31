@@ -1,0 +1,5 @@
+id,metrics,objective,risk,test,limits,evidence,line
+C01,category,Classer le produit,Méthode inadéquate,Lecture des termes,Appréciation manuelle,checks.py,1
+C02,stress|unfavourable|moderate|favourable,Vérifier les remboursements,Montants inexacts,Contrôle des quatre montants,Fenêtre non réconciliée,checks.py,2
+C03,sri|mrm,Revoir le risque,Classe erronée,Lecture de la grille,CRM fourni,checks.py,3
+C04,entry_cost|total_cost|riy,Vérifier les frais,Sous-estimation,Rapprochement du prix,Juste valeur fournie par le fabricant,checks.py,4

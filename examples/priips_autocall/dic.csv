@@ -1,0 +1,16 @@
+metric,value,document,page,location,as_of
+category,3,DIC fictif v1,1,Rubrique category,2024-12-31
+stress,4900,DIC fictif v1,2,Rubrique stress,2024-12-31
+unfavourable,10000,DIC fictif v1,2,Rubrique unfavourable,2024-12-31
+moderate,10200,DIC fictif v1,2,Rubrique moderate,2024-12-31
+favourable,10800,DIC fictif v1,2,Rubrique favourable,2024-12-31
+stress_return,-0.51,DIC fictif v1,2,Rubrique stress_return,2024-12-31
+unfavourable_return,0,DIC fictif v1,2,Rubrique unfavourable_return,2024-12-31
+moderate_return,0.0836,DIC fictif v1,2,Rubrique moderate_return,2024-12-31
+favourable_return,0.08,DIC fictif v1,2,Rubrique favourable_return,2024-12-31
+mrm,3,DIC fictif v1,2,Rubrique mrm,2024-12-31
+sri,3,DIC fictif v1,2,Rubrique sri,2024-12-31
+entry_cost,260,DIC fictif v1,3,Rubrique entry_cost,2024-12-31
+exit_cost,0,DIC fictif v1,3,Rubrique exit_cost,2024-12-31
+total_cost,260,DIC fictif v1,3,Rubrique total_cost,2024-12-31
+riy,0.026,DIC fictif v1,3,Rubrique riy,2024-12-31

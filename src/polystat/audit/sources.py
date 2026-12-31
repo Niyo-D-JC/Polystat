@@ -1,6 +1,6 @@
 """Bounded evidence ingestion and static Python, notebook and Dataiku recipe checks."""
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import io
 import json
@@ -42,6 +42,26 @@ class SourceReview:
     findings: pd.DataFrame
     operations: pd.DataFrame
     declarations: dict
+    locations: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+
+def _redacted(text):
+    """Keep executable structure, masking comments, strings and sensitive assignments before export."""
+    lines = text.splitlines()
+    hidden = "⟪masqué⟫"
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError,IndentationError,SyntaxError):
+        return [hidden]*len(lines)
+    for token in reversed(tokens):
+        kind = tokenize.tok_name[token.type]
+        if kind in {"STRING","COMMENT","ERRORTOKEN"} or kind.startswith(("FSTRING","TSTRING")):
+            (i,a),(j,b) = token.start,token.end
+            for n in range(i,j+1):
+                if 1<=n<=len(lines):
+                    lines[n-1] = (lines[n-1][:a] if n==i else "")+hidden+(lines[n-1][b:] if n==j else "")
+    return [hidden if re.search(r"password|api.?key|secret|token|credential|authorization",line,re.I)
+            else line.strip()[:360] for line in lines]
 
 
 def _items(inputs):
@@ -95,7 +115,7 @@ def _code(text,cell,issue,operations,declare):
                 except (TypeError,ValueError,RecursionError):
                     issue(cell,stmt.lineno,"manifest","fail","Le dossier déclaré doit être un dictionnaire littéral.")
                 else:
-                    declare(record)
+                    declare(record,cell,stmt.lineno,"POLYSTAT_AUDIT")
     for node in ast.walk(tree):
         number = getattr(node,"lineno",0)
         if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and not ast.get_docstring(node):
@@ -141,13 +161,13 @@ def _code(text,cell,issue,operations,declare):
 
 
 def inspect_sources(sources):
-    """Analyze .py, .ipynb and .json evidence without importing, running or displaying its contents.
+    """Analyze .py, .ipynb and .json evidence statically. Include redacted excerpts and locators.
 
     Pass paths or a mapping of file names to bytes/text. Notebook outputs are counted
     and checked for errors only. A JSON manifest, notebook metadata.polystat_audit or
     top-level POLYSTAT_AUDIT dictionary can declare evidence. Conflicts are rejected.
     """
-    files,issues,calls,manifest = [],[],[],{}
+    files,issues,calls,manifest,locations = [],[],[],{},[]
     seen = set()
     for name,data in _items(sources):
         name = str(name)
@@ -156,10 +176,12 @@ def inspect_sources(sources):
         seen.add(name)
         ext = Path(name).suffix.lower()
         declared = set()
+        digest = hashlib.sha256(data).hexdigest()
+        start = len(issues)
         def issue(cell,line,rule,status,action):
-            """Record a location and guidance, never source text or output values."""
+            """Record a location and guidance, with excerpts resolved after cell parsing."""
             issues.append(dict(file=name,cell=cell,line=line,rule=rule,status=status,action=action))
-        def declare(record):
+        def declare(record,cell=0,line=0,pointer="$"):
             """Accept JSON-compatible evidence only, avoiding ambiguous overrides."""
             if not isinstance(record,dict) or not all(isinstance(k,str) for k in record):
                 raise ValueError("Audit metadata must be a mapping.")
@@ -169,6 +191,8 @@ def inspect_sources(sources):
                     raise ValueError(f"Conflicting declarations for {k}.")
                 manifest[k] = v
                 declared.add(k)
+                locations.append(dict(file=name,sha256=digest,cell=cell,line=line,
+                                      section=k,pointer=pointer+"."+k))
         cells,outputs,execution = [],0,[]
         if ext==".py":
             encoding,_ = tokenize.detect_encoding(io.BytesIO(data).readline)
@@ -177,7 +201,7 @@ def inspect_sources(sources):
             book = json.loads(data)
             if not isinstance(book,dict) or not isinstance(book.get("cells"),list):
                 raise ValueError("A notebook with a cells array is required.")
-            declare(book.get("metadata",{}).get("polystat_audit",{}))
+            declare(book.get("metadata",{}).get("polystat_audit",{}),pointer="metadata.polystat_audit")
             for i,cell in enumerate(book["cells"],1):
                 if cell.get("cell_type")!="code":
                     continue
@@ -190,13 +214,13 @@ def inspect_sources(sources):
                         execution.append(count)
                 elif cells[-1][1].strip():
                     issue(i,0,"unexecuted","review","Cellule sans compteur d’exécution enregistré.")
-                for out in cell.get("outputs",[]):
+                for j,out in enumerate(cell.get("outputs",[])):
                     outputs += 1
                     if out.get("output_type")=="error":
                         issue(i,0,"cell_error","fail","Une erreur est enregistrée dans la cellule.")
                     structured = out.get("data",{}).get("application/json")
                     if isinstance(structured,dict) and "polystat_audit" in structured:
-                        declare(structured["polystat_audit"])
+                        declare(structured["polystat_audit"],i,0,f"outputs[{j}].data.application/json.polystat_audit")
         elif ext==".json":
             declare(json.loads(data))
         else:
@@ -211,10 +235,19 @@ def inspect_sources(sources):
             for r in operations:
                 if r["call"].endswith("fit_transform") and (r["cell"],r["line"])<first:
                     issue(r["cell"],r["line"],"before_split","review","Transformation ajustée avant le découpage apparent.")
+        masked = {i:_redacted(code) for i,code in cells}
+        for row in issues[start:]+operations:
+            code,number = masked.get(row["cell"],[]),row["line"]
+            row["sha256"] = digest
+            row["excerpt"] = (code[number-1] if number and number<=len(code)
+                              else "Métadonnées ou sortie de cellule" if row["cell"] else "")
+            if row.get("rule") in {"magic","credential","syntax"}:
+                row["excerpt"] = "⟪masqué⟫"
         calls.extend(dict(file=name,**r) for r in operations)
-        files.append(dict(file=name,format=ext,sha256=hashlib.sha256(data).hexdigest(),
+        files.append(dict(file=name,format=ext,sha256=digest,
                           size=len(data),code_cells=len(cells),parsed=parsed,outputs=outputs,
                           declared=", ".join(sorted(declared))))
     return SourceReview(pd.DataFrame(files,columns=["file","format","sha256","size","code_cells","parsed","outputs","declared"]),
-        pd.DataFrame(issues,columns=["file","cell","line","rule","status","action"]),
-        pd.DataFrame(calls,columns=["file","cell","line","call","input"]),manifest)
+        pd.DataFrame(issues,columns=["file","cell","line","rule","status","action","excerpt","sha256"]),
+        pd.DataFrame(calls,columns=["file","cell","line","call","input","excerpt","sha256"]),manifest,
+        pd.DataFrame(locations,columns=["file","sha256","cell","line","section","pointer"]))

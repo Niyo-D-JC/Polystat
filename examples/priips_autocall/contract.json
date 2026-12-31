@@ -1,0 +1,46 @@
+{
+  "index": "INDEX-FICTIF",
+  "currency": "EUR",
+  "as_of": "2024-12-31",
+  "spot": 100.0,
+  "nominal": 10000.0,
+  "issue_price": 10000.0,
+  "payoff": "european_autocall_cumulative_v1",
+  "protection": 0.7,
+  "terms_source": "Conditions fictives §2",
+  "observations": [
+    {
+      "date": "2025-03-31",
+      "level": 1.0,
+      "premium": 0.02
+    },
+    {
+      "date": "2025-06-30",
+      "level": 1.0,
+      "premium": 0.04
+    },
+    {
+      "date": "2025-09-30",
+      "level": 1.0,
+      "premium": 0.06
+    },
+    {
+      "date": "2025-12-31",
+      "level": 1.0,
+      "premium": 0.08
+    }
+  ],
+  "classification": {
+    "loss_above_investment": false,
+    "standalone_derivative": false,
+    "unobservable_factors": false,
+    "sufficient_history_or_proxy": true,
+    "linear_or_constant_leverage": false
+  },
+  "crm": 2,
+  "credit_source": "Cotation interne fictive §4",
+  "credit_date": "2024-12-31",
+  "reference_fair_value": 9720.0,
+  "fair_value_source": "Juste valeur de fabrication fictive §5",
+  "redemption_fee": 0.0
+}
