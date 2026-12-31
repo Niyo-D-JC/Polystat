@@ -23,8 +23,15 @@ def _vectors(*arrays):
     return values
 
 
-def _indices(n, rng, clusters, block_size):
+def _indices(n, rng, clusters, block_size, periods=None):
     """Build a seeded index sampler for independent rows, intact groups or contiguous moving blocks."""
+    if periods is not None:
+        if (len(periods)!=n or pd.isna(periods).any() or block_size is None or clusters is not None):
+            raise ValueError("Choose complete periods with a block length, or clusters.")
+        times = pd.Series(periods).reset_index(drop=True)
+        parts = list(times.groupby(times,sort=True,observed=True).indices.values())
+        draw = _indices(len(parts),rng,None,block_size)
+        return lambda: np.concatenate([parts[j] for j in draw()])
     if clusters is not None:
         if block_size is not None or len(clusters) != n or pd.isna(clusters).any():
             raise ValueError("Select complete clusters or a block length.")
@@ -56,15 +63,15 @@ class BootstrapResult:
 
 
 def bootstrap_interval(statistic, *arrays, n_resamples=500, confidence=.95, clusters=None,
-                       block_size=None, random_state=DEFAULT_RANDOM_STATE):
-    """Paired percentile bootstrap of any scalar or named dictionary of statistics."""
+                       block_size=None, periods=None, random_state=DEFAULT_RANDOM_STATE):
+    """Paired percentile bootstrap. With periods, block_size counts ordered dates instead of rows."""
     vectors = _vectors(*arrays)
     if not 0 < confidence < 1 or not isinstance(n_resamples, int) or n_resamples < 20:
         raise ValueError("Check confidence and use at least 20 resamples.")
-    if isinstance(clusters, pd.Series) and any(isinstance(v, pd.Series) and
-                                              not clusters.index.equals(v.index) for v in arrays):
-        raise ValueError("Cluster labels must be aligned.")
-    sample = _indices(len(vectors[0]), np.random.default_rng(random_state), clusters, block_size)
+    if any(isinstance(k,pd.Series) and isinstance(v,pd.Series) and not k.index.equals(v.index)
+           for v in arrays for k in (clusters,periods)):
+        raise ValueError("Cluster and period labels must be aligned.")
+    sample = _indices(len(vectors[0]), np.random.default_rng(random_state), clusters, block_size,periods)
 
     def evaluate(ix):
         """Evaluate a scalar or named statistic on the same resampled positions across all paired
@@ -85,13 +92,13 @@ def bootstrap_interval(statistic, *arrays, n_resamples=500, confidence=.95, clus
 
 
 def refit_uncertainty(estimator, X, y, evaluation, *, n_resamples=100, confidence=.95,
-                      clusters=None, block_size=None, probability=False, random_state=DEFAULT_RANDOM_STATE):
+                      clusters=None, block_size=None, periods=None, probability=False, random_state=DEFAULT_RANDOM_STATE):
     """Re-estimate an entire estimator/pipeline per draw, predict on fixed independent rows."""
     if (len(X) != len(y) or not 0 < confidence < 1 or n_resamples < 20 or not len(evaluation)
             or any(isinstance(v, (pd.Series, pd.DataFrame)) and not v.index.equals(X.index)
-                   for v in (y, clusters))):
+                   for v in (y, clusters, periods))):
         raise ValueError("Check training alignment, draws and confidence.")
-    sample = _indices(len(y), np.random.default_rng(random_state), clusters, block_size)
+    sample = _indices(len(y), np.random.default_rng(random_state), clusters, block_size,periods)
     target = np.asarray(y)
     if probability and (target.ndim != 1 or set(target) != {0, 1}):
         raise ValueError("Probability intervals require binary labels.")

@@ -137,3 +137,5 @@ print(search.best_params_)
 ```
 
 Pour le même parcours dans Jupyter, fournir `imputation=candidates` à `ps.starter_notebook`. En ligne de commande, utiliser `polystat-starter data/credit_train.csv etude.ipynb --target default --time-col date --id-col id --imputation median predictive ffill`.
+
+Pour estimer l’incertitude due aux données manquantes, voir [MultipleImputer et pool_imputations](REVUE_SCIENTIFIQUE.md). Chaque table complète donne une estimation et une variance à combiner selon les règles de Rubin.

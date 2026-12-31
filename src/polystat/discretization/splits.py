@@ -86,6 +86,9 @@ def _recursive(x, y, cfg, rng):
 
 def _quantiles(x, n):
     """Return unique lower-inclusive quantile cuts, omitting empty leading bins."""
+    levels = np.unique(x)
+    if len(levels) <= n:
+        return levels[1:].tolist()
     cuts = np.unique(np.quantile(x,np.arange(1,n)/n,method="higher"))
     return cuts[cuts > x.min()].tolist()
 

@@ -79,6 +79,15 @@ from .interpretation import interpret_test, interpret_tests, recommend_methods, 
 from .benchmarking import AutoCompetition, StudyFold, validation_folds
 from .attribution import Attribution, financial_attribution, ifrs9_attribution
 from .validation import ModelValidation, ValidationResult
+from .review import IndependentValidation
+from .leakage import leakage_audit
+from .selection import StableFeatureSelector
+from .strategy import pareto_frontier
+from .resampling import (
+    PartitionUncertainty, binning_uncertainty, credit_uncertainty, scenario_uncertainty, selection_uncertainty,
+)
+from .inference import MultipleImputer, pool_imputations, QuantileRegression, BayesianRegression
+from .conformal import ConditionalConformal, AdaptiveConformal
 from .governance import WorkRegistry, data_fingerprint
 from .scenarios import (
     StressResult, climate_accounts, climate_paths, contagion, factor_scenarios, reverse_stress,

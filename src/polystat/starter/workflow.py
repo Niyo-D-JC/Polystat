@@ -184,10 +184,12 @@ def starter_split(data, plan):
                           gap=plan.gap, stratify=strata, random_state=plan.random_state)
     for fold in cv:
         train = dev.iloc[fold.train]
-        for col in plan.features:
-            if train[col].nunique() > 1 and any(train[col].astype(object).equals(train[y].astype(object))
-                                                for y in plan.outcomes):
-                raise ValueError(f"Copie de la cible dans {col}. Exclure ce champ et vérifier sa provenance.")
+        from ..leakage import leakage_audit
+        for outcome in plan.outcomes:
+            proxies = leakage_audit(train[plan.features], train[outcome])
+            if proxies.blocked.any():
+                fields = ", ".join(proxies.index[proxies.blocked])
+                raise ValueError(f"Copie de la cible ou information future dans {fields}. Vérifier la provenance.")
         if plan.task in ("binary", "multiclass") and set(train[plan.target]) != set(dev[plan.target]):
             raise ValueError(f"Classe absente du pli {fold.name}. Revoir les dates ou les effectifs.")
         if plan.task == "survival" and not train[plan.outcomes[1]].sum():

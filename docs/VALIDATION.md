@@ -1,5 +1,7 @@
 # Compétition, validation indépendante et interprétation locale
 
+Voir le [guide de revue scientifique](REVUE_SCIENTIFIQUE.md) pour le diagnostic structurel, les proxys de cible, la sélection par pli, la frontière de Pareto et la revue des modèles externes.
+
 [Notebook 19](../notebooks/19_validation_et_competition.ipynb) · [Étude reproductible](../examples/risk_study.py) · [Rapport interactif](../reports/Polystat_Risques.html) · [Sources et versions](DONNEES_VERSIONS.md)
 
 ## 1. Définir la question avant de choisir le modèle
@@ -12,9 +14,9 @@ des prédicteurs, l’horizon, le domaine de déploiement et le coût d’une er
 
 | Cible | Argument | Candidats par défaut | Score à maximiser |
 |---|---|---|---|
-| Binaire 0/1 | `task="binary"` | Logistique, forêt, arbres extrêmement aléatoires, logistique équilibrée si classe rare | Opposé du Brier |
+| Binaire 0/1 | `task="binary"` | Taux du pli, logistique, forêt, arbres extrêmement aléatoires, logistique équilibrée si classe rare | Opposé du Brier |
 | Plusieurs classes | `task="multiclass"` | Classifieurs probabilistes analogues | Opposé de la perte logarithmique |
-| Continue | `task="regression"` | Ridge, forêt et arbres extrêmement aléatoires | Opposé de la RMSE |
+| Continue | `task="regression"` | Moyenne du pli, Ridge, forêt, arbres extrêmement aléatoires et Huber en présence d’extrêmes | Opposé de la RMSE |
 | Durée, événement | `target=("duree", "evenement")` | Cox pénalisé, classement par paires IPCW, forêt de martingales | Concordance sur les paires comparables |
 
 Le mode `auto` traite les codes numériques hors 0/1 comme des quantités continues. Pour

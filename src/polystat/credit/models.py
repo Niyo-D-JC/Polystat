@@ -74,6 +74,10 @@ class PDModel(BaseEstimator):
         """
         _check_data(X, y, fitting=True)
         labels = binary(y)
+        from ..leakage import leakage_audit
+        audit = leakage_audit(X, labels)
+        if audit.blocked.any():
+            raise ValueError(f"Vérifier la disponibilité des variables {list(audit.index[audit.blocked])}.")
         if self.method == "scorecard":
             self.pre_ = None
             self.model_ = Scorecard(random_state=self.random_state,discretization=self.discretization).fit(X,labels)

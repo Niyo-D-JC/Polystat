@@ -6,8 +6,8 @@
   macroéconomiques et les dates de publication aux calendriers de chaque série.
 - Étendre la validation aux prévisions hiérarchiques réconciliées entre plusieurs entités.
   Tester les ruptures en ligne et étudier la calibration des bandes lors des changements de régime.
-- Ajouter des imputations multiples stochastiques avec agrégation des estimations et des variances.
-  Mesurer la sensibilité aux absences liées aux valeurs non observées.
+- Étendre les [imputations multiples](REVUE_SCIENTIFIQUE.md) aux variables nominales et ordinales.
+  Mesurer la sensibilité aux absences liées aux valeurs non observées et aux choix de priors.
 
 ## Tâches spécialisées
 
@@ -36,7 +36,7 @@
 
 - Valider les seuils des classes sur plusieurs cohortes matures. Définir les tolérances par produit et unité de risque, analyser les inversions récurrentes et mesurer la perte de discrimination liée au regroupement.
 - Valider les projections des dossiers ouverts sur plusieurs arrêtés historiques. Modéliser les cures, les redéfauts et les tirages après défaut. Justifier le choix des fenêtres de ralentissement par segment.
-- Réentraîner les modèles dans le bootstrap, mesurer la dépendance temporelle et tester la robustesse des marges sur plusieurs cycles. Conserver un registre des anomalies et des décisions de revue.
+- Comparer les résultats du bootstrap conjoint par cohorte et par client sur plusieurs cycles. Conserver un registre des anomalies et des décisions de revue.
 - Mesurer les erreurs des scénarios macroéconomiques hors période. Étendre le calcul aux actifs acquis ou créés dépréciés, aux restructurations et aux règles de sortie de défaut de chaque établissement.
 - Versionner les règles locales d’éligibilité, planchers, pondérations et garanties. Rapprocher les RWA du crédit avec les autres risques avant tout calcul à l’échelle de l’établissement.
 

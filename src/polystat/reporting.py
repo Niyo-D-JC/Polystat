@@ -104,7 +104,24 @@ class RiskReport:
                         "Actions à examiner": result.recommendations()})
         view = cal[["axis", "level", "n", "observed", "predicted", "bias"]].copy()
         view.columns = ["Axe", "Groupe", "N", "Réalisé", "Prévu", "Biais"]
+        diagnostics = {}
+        if "Courbe de calibration" in tables:
+            curve = tables["Courbe de calibration"]
+            figure = go.Figure()
+            figure.add_scatter(x=[0,1],y=[0,1],name="Identité",mode="lines",line=dict(dash="dot"))
+            figure.add_scatter(x=curve.predicted,y=curve.observed,mode="markers+lines",
+                name="Taux observé",customdata=curve.n,
+                hovertemplate="Prévu %{x:.2%}<br>Réalisé %{y:.2%}<br>N %{customdata}<extra></extra>")
+            figure.update_xaxes(title="Probabilité moyenne",tickformat=".0%")
+            figure.update_yaxes(title="Fréquence observée",tickformat=".0%")
+            diagnostics["Calibration"] = _style(figure,"Calibration par tranche de probabilité",405,True)
+        if "Sensibilité et références" in tables:
+            changes = tables["Sensibilité et références"]
+            labels = changes.kind+" · "+changes.name
+            diagnostics["Sensibilité"] = _bars(changes.set_index(labels),"delta_mse",
+                                                  "Variation de l’erreur quadratique moyenne")
         out.add("Calibration", "Comparer les moyennes sur des observations matures. Les valeurs q corrigent les tests multiples.",
+                charts=diagnostics,
                 tables={k: v for k, v in tables.items() if k not in ("Qualité", "Méthodes", "Population",
                         "Dérive conditionnelle", "Règles", "Fiche de validation", "Plan de remédiation")}, display=view)
         if "Population" in tables:
@@ -135,6 +152,12 @@ class RiskReport:
                   "Pistes méthodologiques": study.recommendations_}
         if len(study.gates_):
             tables["Adaptation des domaines"] = study.gates_
+        tables["Structure du développement"] = study.diagnostics_.to_frame()
+        tables["Frontière de Pareto"] = study.strategies_
+        tables["Proxys de cible"] = study.leakage_
+        if not study.fold_selection_.empty:
+            tables["Sélection par pli"] = study.fold_selection_
+            tables["Décision finale"] = study.selector_.decision_table_
         if evaluation is not None:
             tables["Validation finale"] = study.evaluate(evaluation).to_frame("value")
             tables["Importance par permutation"] = study.explain(evaluation)
@@ -142,7 +165,8 @@ class RiskReport:
         view.columns = ["Modèle", "Initial", "Pire stress", "Dispersion", "Objectif"]
         return self.add("Compétition", study.decision(),
                         facts={"Modèle retenu": study.champion_, "Critère": study.metric_, "Plis": len(study.splits_)},
-                        tables=tables, display=view, charts={"Comparaison des scénarios": _style(fig, "Résistance des modèles")})
+                        tables=tables, display=view, charts={"Comparaison des scénarios": _style(fig, "Résistance des modèles"),
+                                                           "Frontière de Pareto":study.plot_frontier()})
 
     def add_attribution(self, bridge, *, include_positions=False):
         """Add the reconciliation by driver and optionally include position-level values in the

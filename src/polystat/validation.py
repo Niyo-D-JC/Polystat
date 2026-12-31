@@ -5,8 +5,9 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 from scipy import stats
-from scipy.special import logit
-from sklearn.metrics import roc_auc_score, average_precision_score
+from scipy.special import logit, expit
+from scipy.optimize import minimize
+from sklearn.metrics import roc_auc_score, average_precision_score, roc_curve
 
 from .common import DEFAULT_RANDOM_STATE
 from .credit import credit_metrics, somers_d
@@ -51,6 +52,33 @@ class ValidationResult:
         return RiskReport.from_validation(self, **kwargs).export(path)
 
 
+def _binary_diagnostics(y,p,w):
+    """Weighted AUC, Gini, two-sided KS and joint recalibration on log odds, without refitting scores."""
+    out = dict(auc=np.nan,gini=np.nan,ks=np.nan,calibration_intercept=np.nan,
+               calibration_slope=np.nan,brier=np.average((p-y)**2,weights=w))
+    use = w>0
+    y,p,w = y[use],p[use],w[use]
+    if len(np.unique(y))<2:
+        return out
+    auc = roc_auc_score(y,p,sample_weight=w)
+    fp,tp,_ = roc_curve(y,p,sample_weight=w)
+    out.update(auc=auc,gini=2*auc-1,ks=np.max(abs(tp-fp)))
+    x = logit(np.clip(p,1e-10,1-1e-10))
+    if (np.ptp(x)<1e-10 or x[y==0].max()<=x[y==1].min() or
+            x[y==1].max()<=x[y==0].min()):
+        return out
+    m = np.column_stack([np.ones(len(x)),x])
+    w = w/w.sum()
+    def objective(b):
+        """Return weighted negative Bernoulli log likelihood and its gradient."""
+        z = m@b
+        return w@(np.logaddexp(0,z)-y*z), m.T@(w*(expit(z)-y))
+    fit = minimize(objective,[0.,1.],jac=True,method="BFGS",tol=1e-8)
+    if fit.success:
+        out.update(calibration_intercept=fit.x[0],calibration_slope=fit.x[1])
+    return out
+
+
 def _performance(y, p, w, binary):
     """Compute weighted credit error and discrimination measures, economic bias and optional binary
     probability metrics.
@@ -60,11 +88,9 @@ def _performance(y, p, w, binary):
     result["economic_bias"] = w@(p-y)
     result["unweighted_somers_d"] = somers_d(y, p)
     if binary:
-        result.update(events=int(y.sum()), brier=np.average((p-y)**2, weights=w), auc=np.nan,
-                      average_precision=np.nan)
+        result.update(events=int(y.sum()),average_precision=np.nan,**_binary_diagnostics(y,p,w))
         if len(np.unique(y[w > 0])) == 2:
-            result.update(auc=roc_auc_score(y, p, sample_weight=w),
-                          average_precision=average_precision_score(y, p, sample_weight=w))
+            result.update(average_precision=average_precision_score(y, p, sample_weight=w))
     return result
 
 
@@ -132,17 +158,32 @@ class ModelValidation:
         if binary:
             tables["Taux bayésien non pondéré"] = bayesian_rate(int(y.sum()), len(y),
                                                               confidence=self.confidence).to_frame().T
+            bands = np.minimum((p*10).astype(int),9)
+            curve = []
+            for k in np.unique(bands):
+                ix = bands==k
+                if w[ix].sum()>0:
+                    curve.append(dict(lower=k/10,upper=(k+1)/10,n=int(ix.sum()),weight=w[ix].sum(),
+                                      predicted=np.average(p[ix],weights=w[ix]),
+                                      observed=np.average(y[ix],weights=w[ix])))
+            tables["Courbe de calibration"] = pd.DataFrame(curve)
         if n_resamples:
             clusters = None if self.cluster is None else d[self.cluster]
             def sample(a, b, weight):
                 """Recompute bias, RMSE and directional discrimination on one weighted bootstrap
                 sample.
                 """
+                keys = ["bias","rmse","somers_d"]
+                if binary:
+                    keys.extend(["auc","gini","ks","calibration_intercept","calibration_slope","brier"])
                 if weight.sum() == 0:
-                    return dict(bias=np.nan, rmse=np.nan, somers_d=np.nan)
+                    return dict.fromkeys(keys,np.nan)
                 item = credit_metrics(a, b, weights=weight)
-                return {k: item[k] for k in ("bias", "rmse", "somers_d")}
+                if binary:
+                    item.update(_binary_diagnostics(a,b,weight))
+                return {k:item[k] for k in keys}
             tables["Incertitude"] = bootstrap_interval(sample, y, p, w, clusters=clusters,
+                periods=d[self.period] if block_size and self.period else None,
                 block_size=block_size, confidence=self.confidence, n_resamples=n_resamples,
                 random_state=self.random_state).summary
             notes.append(f"Intervalles à {self.confidence:.0%} sur {n_resamples} tirages.")

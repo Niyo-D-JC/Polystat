@@ -196,6 +196,21 @@ test_trajectory_and_book (test_risk_analytics.ScenarioTests.test_trajectory_and_
 test_refit_uncertainty_and_prior (test_risk_analytics.UncertaintyTests.test_refit_uncertainty_and_prior) ... ok
 test_reproducibility_and_blocks (test_risk_analytics.UncertaintyTests.test_reproducibility_and_blocks) ... ok
 test_split_conformal (test_risk_analytics.UncertaintyTests.test_split_conformal) ... ok
+test_binary_and_leakage (test_scientific_workflow.ScientificTests.test_binary_and_leakage) ... ok
+test_calibration_identification (test_scientific_workflow.ScientificTests.test_calibration_identification) ... ok
+test_complete_reselection (test_scientific_workflow.ScientificTests.test_complete_reselection) ... ok
+test_conformal (test_scientific_workflow.ScientificTests.test_conformal) ... ok
+test_continuous_collinear_and_cluster (test_scientific_workflow.ScientificTests.test_continuous_collinear_and_cluster) ... ok
+test_fold_selection_and_frozen_scores (test_scientific_workflow.ScientificTests.test_fold_selection_and_frozen_scores) ... ok
+test_imputation_and_distributions (test_scientific_workflow.ScientificTests.test_imputation_and_distributions) ... ok
+test_intact_dates_and_groups (test_scientific_workflow.ScientificTests.test_intact_dates_and_groups) ... ok
+test_pareto_nested_and_compromise (test_scientific_workflow.ScientificTests.test_pareto_nested_and_compromise) ... ok
+test_partition_intervals (test_scientific_workflow.ScientificTests.test_partition_intervals) ... ok
+test_portfolio_and_scenarios (test_scientific_workflow.ScientificTests.test_portfolio_and_scenarios) ... ok
+test_prediction_validation (test_scientific_workflow.ScientificTests.test_prediction_validation) ... ok
+test_review_policy_and_class_support (test_scientific_workflow.ScientificTests.test_review_policy_and_class_support) ... ok
+test_score_uncertainty (test_scientific_workflow.ScientificTests.test_score_uncertainty) ... ok
+test_select_with_metadata (test_scientific_workflow.ScientificTests.test_select_with_metadata) ... ok
 test_anonymous_competition_and_explicit_groups (test_starter.StarterTests.test_anonymous_competition_and_explicit_groups) ... ok
 test_auto_and_ambiguous (test_starter.StarterTests.test_auto_and_ambiguous) ... ok
 test_calendar_and_market_error_reference (test_starter.StarterTests.test_calendar_and_market_error_reference) ... ok
@@ -230,6 +245,6 @@ test_target_transpositions (test_tasks.SpecializedTasks.test_target_transpositio
 test_temporal (test_tasks.SpecializedTasks.test_temporal) ... ok
 
 ----------------------------------------------------------------------
-Ran 230 tests in 108.753s
+Ran 245 tests in 108.554s
 
 OK (skipped=1)

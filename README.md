@@ -1,7 +1,27 @@
-# Polystat 0.4.0
+# Polystat
 
 Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
+
+## Sélection, compétition, validation indépendante et incertitude
+
+[Notebook exécuté](notebooks/26_revue_scientifique.ipynb) · [Rapport interactif autonome](reports/Polystat_Revue_Scientifique.html) · [Guide des méthodes et des limites](docs/REVUE_SCIENTIFIQUE.md)
+
+```python
+import polystat as ps
+
+d = ps.credit_risk_demo(3600)
+dev = d[d.year < 2022]
+selector = ps.StableFeatureSelector(objective="pd", time_col="year", bootstrap=30)
+selector.fit(dev[["year", "usage", "overdue", "coverage", "segment"]], dev.default)
+print(selector.summary())
+selector.plot().show()
+```
+
+`AutoCompetition(selector=..., selection="pareto")` réestime la sélection dans chaque pli.
+`IndependentValidation` accepte des modèles figés ou des prédictions externes.
+Les intervalles peuvent intégrer le réentraînement de la sélection, des coupures et
+des composantes du risque de crédit. Le notebook illustre les quatre parcours sur 3 600 contrats simulés.
 
 ## Créer un notebook à partir de ses données
 

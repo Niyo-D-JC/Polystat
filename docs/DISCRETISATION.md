@@ -129,6 +129,8 @@ La révision vérifie l’empreinte des couples variable–cible du développeme
 
 ## Contrôler les classes hors période
 
+Sur le développement, [`binning_uncertainty`](REVUE_SCIENTIFIQUE.md) réestime les coupures, les WoE et l’IV par tirage. Lorsque le nombre de valeurs distinctes respecte le plafond, les quantiles proposent d’abord une classe par valeur. Les contraintes d’effectif et de séparation restent applicables aux indicateurs binaires.
+
 ```python
 future = oot[features]
 checks = disc.validate(future, oot["default"], subgroup=oot["segment"])

@@ -274,7 +274,11 @@ def tabular(cells, plan, has_test):
             ).fit(dev)
         display(study.fold_info_)
         display(study.feature_plan_)
+        display(study.diagnostics_.to_frame())
+        display(study.leakage_)
         display(study.leaderboard_)
+        display(study.frontier_)
+        display(study.plot_frontier())
         if PLAN.imputation is not None:
             display(study.imputation_results_)
             print("Imputation retenue", study.best_imputation_)
@@ -693,6 +697,10 @@ study.forecasts.to_csv(OUTPUT / "forecasts.csv", index=False)'''
     else:
         extra = '''split.audit.to_csv(OUTPUT / "split.csv", index=False)
 study.leaderboard_.to_csv(OUTPUT / "leaderboard.csv")
+study.diagnostics_.to_csv(OUTPUT / "structure.csv")
+study.leakage_.to_csv(OUTPUT / "leakage.csv")
+study.strategies_.to_csv(OUTPUT / "strategies.csv")
+study.frontier_.to_csv(OUTPUT / "pareto.csv")
 study.imputation_results_.to_csv(OUTPUT / "imputations.csv")
 study.scores_.to_csv(OUTPUT / "scenarios.csv", index=False)'''
         if plan.discretization is not False:
