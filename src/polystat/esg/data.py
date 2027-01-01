@@ -6,7 +6,15 @@ import pandas as pd
 
 
 def _fields(frame, columns):
-    """Check that each field required by the ESG mapping is present in the input frame."""
+    """Check that each field required by the ESG mapping is present in the input frame.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    columns : sequence of str
+        Names of the variables to use, in design order.
+    """
     if (not isinstance(frame, pd.DataFrame) or frame.empty or not frame.columns.is_unique
             or len(set(columns)) != len(columns) or not set(columns).issubset(frame)):
         raise ValueError(f"Expected a populated table with distinct fields {columns}.")
@@ -15,6 +23,17 @@ def _fields(frame, columns):
 def _numeric(series, *, missing=False, low=None, high=None):
     """Convert a measure to numbers and enforce its missing-value policy and optional lower and upper
     bounds.
+
+    Parameters
+    ----------
+    series : pandas.Series
+        Ordered observations for one variable.
+    missing : bool, default=False
+        Whether missing indicator values are allowed.
+    low : float, optional
+        Smallest allowed observation on the original scale.
+    high : float, optional
+        Largest allowed observation on the original scale.
     """
     v = pd.to_numeric(series, errors="raise").astype(float)
     if (np.isinf(v).any() or (not missing and v.isna().any())
@@ -24,7 +43,29 @@ def _numeric(series, *, missing=False, low=None, high=None):
 
 
 def esg_snapshot(data, *, id_col, period_col, published_col, as_of, max_age_days=None):
-    """Select the latest reported period then latest available revision for each issuer."""
+    """Select the latest reported period then latest available revision for each issuer.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    period_col : str
+        Observation period used to define reporting cohorts.
+    published_col : str
+        First publication date, used to exclude information unavailable at the cutoff.
+    as_of : date-like
+        Information cutoff. Exclude data that became available after this date.
+    max_age_days : int, optional
+        Maximum age in calendar days of an eligible observation.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Latest eligible issuer observations available as of the cutoff date, subject to the maximum
+        age.
+    """
     _fields(data, [id_col, period_col, published_col])
     if data[id_col].isna().any() or {"age_days", "stale"}.intersection(data):
         raise ValueError("Missing issuer or conflict with output fields age_days and stale.")
@@ -52,6 +93,20 @@ def esg_coverage(exposures, snapshot, indicators):
 
     Exposures are positive or zero amounts aggregated by issuer. The four
     amounts are mutually exclusive. Stale records take precedence over gaps.
+
+    Parameters
+    ----------
+    exposures : pandas.Series
+        Position values aligned with the issuer snapshot.
+    snapshot : pandas.DataFrame
+        Issuer observations available at the requested reporting date.
+    indicators : sequence of str
+        Fields whose nonmissing exposure coverage is measured.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Coverage by field, including the share of exposure supported by observed data.
     """
     columns = list(indicators)
     if (not isinstance(exposures, pd.Series) or not exposures.index.is_unique or exposures.index.hasnans
@@ -78,7 +133,23 @@ def esg_coverage(exposures, snapshot, indicators):
 
 @dataclass(frozen=True)
 class ESGIndicator:
-    """A raw indicator mapped linearly to 0 at bad and 100 at good, clipped outside."""
+    """A raw indicator mapped linearly to 0 at bad and 100 at good, clipped outside.
+
+    Attributes
+    ----------
+    column : str
+        Source measure in the issuer data.
+    pillar : str
+        Environmental, social or governance dimension receiving the score.
+    bad : float
+        Raw levels mapped to the worst and best score respectively. Their ordering determines the
+        preferred direction.
+    good : float
+        Raw levels mapped to the worst and best score respectively. Their ordering determines the
+        preferred direction.
+    weight : float, default=1.0
+        Relative importance within the pillar.
+    """
     column: str
     pillar: str
     bad: float
@@ -92,6 +163,27 @@ def esg_scores(data, indicators, *, pillar_weights=None, min_coverage=1.,
 
     Controversies use an explicit severity threshold. A missing severity leaves
     eligibility unknown. The exclusion flag is independent of the aggregate score.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    indicators : sequence
+        ESGIndicator definitions specifying direction, pillar and relative weight.
+    pillar_weights : mapping, optional
+        Relative importance of the pillars in the aggregate score.
+    min_coverage : float, default=1.0
+        Required observed fraction of indicator weight before reporting a score.
+    controversy_col : str, optional
+        Recorded controversy severity level.
+    exclusion_at : float, optional
+        Severity threshold used to flag exclusions.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Issuer scores, coverage and exclusion diagnostics. Interpret scores only for observations
+        meeting the stated coverage rule.
     """
     rules = list(indicators)
     pillars = ("E", "S", "G")
@@ -134,6 +226,15 @@ def esg_scores(data, indicators, *, pillar_weights=None, min_coverage=1.,
 class CarbonFootprint:
     """Store financed-emission measures with the underlying position table and portfolio coverage
     information.
+
+    Attributes
+    ----------
+    detail : pandas.DataFrame
+        Row-level contributions underlying the aggregate results.
+    summary : pandas.Series
+        Aggregate results across observations.
+    by_group : pandas.DataFrame
+        Exposure, coverage and footprint statistics by reporting group.
     """
     detail: pd.DataFrame
     summary: pd.Series
@@ -143,6 +244,11 @@ class CarbonFootprint:
 def _carbon_metrics(tab):
     """Aggregate carbon and coverage metrics from position-level values using their eligible
     denominators.
+
+    Parameters
+    ----------
+    tab : pandas.DataFrame
+        Financed amounts and issuer carbon measures to aggregate.
     """
     w = tab.exposure
     total = w.sum()
@@ -169,6 +275,35 @@ def carbon_footprint(data, *, id_col, exposure_col, revenue_col, value_col,
     Emissions are tonnes of CO2e. WACI is per million revenue, normalized over
     covered positions. The attribution denominator is supplied for each issuer.
     Missing observations never become reported zero emissions.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    exposure_col : str
+        Exposure used to weight observations or scale rates.
+    revenue_col : str
+        Annual issuer revenue in the currency used for costs and exposure.
+    value_col : str
+        Issuer valuation denominator for attributing emissions to financed exposure.
+    scope1_col : str
+        Direct emissions from controlled sources, in tonnes of CO2 equivalent.
+    scope2_col : str
+        Indirect emissions from purchased energy, in tonnes of CO2 equivalent.
+    scope3_col : str, optional
+        Other value-chain emissions, in the same units and period as direct emissions.
+    group_col : str, optional
+        Sector or portfolio label defining footprint subtotals.
+    quality_col : str, optional
+        Data-quality indicator describing the underlying emissions estimate.
+
+    Returns
+    -------
+    CarbonFootprint
+        Position-level attributed emissions, aggregate indicators and optional group totals.
+        Distinguish absolute financed emissions from intensities.
     """
     fields = [id_col, exposure_col, revenue_col, value_col, scope1_col, scope2_col]
     _fields(data, fields + [c for c in (scope3_col, group_col, quality_col) if c is not None])

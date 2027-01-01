@@ -16,6 +16,49 @@ def project_workouts(defaults, flows, *, id_col, default_date_col, ead_col, clos
     Match open episodes to mature episodes from the same segment still in workout
     at the same age. Include mature cases with no subsequent cash flow. A closed
     episode or one at the observation horizon retains its actual cash flows.
+
+    Parameters
+    ----------
+    defaults : pandas.DataFrame
+        One record per default with exposure and default date.
+    flows : pandas.DataFrame
+        Dated recovery and cost transactions linked to defaults by identifier.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    default_date_col : str
+        Date of entry into default.
+    ead_col : str
+        Exposure at default in monetary units.
+    closed_date_col : str
+        Resolution date. Missing or later dates indicate ongoing recovery at the cutoff.
+    date_col : str
+        Date associated with each record.
+    recovery_col : str
+        Cash received from recoveries, expressed as a positive amount.
+    discount_rate : float or array-like
+        Annual effective discount rate as a decimal, applied from the default date.
+    as_of : date-like
+        Information cutoff. Exclude data that became available after this date.
+    horizon_days : int
+        Number of days from default defining the projection window.
+    cost_col : str, optional
+        Collection expenses as positive amounts, deducted from recoveries.
+    flow_id_col : str, optional
+        Unique cash-flow key used to detect duplicate entries.
+    segment_col : str, optional
+        Population segment used for separate estimates and comparisons.
+    min_reference : int, default=5
+        Minimum number of comparable observations needed to estimate remaining cash flows.
+    recovery_haircut : float, default=0.0
+        Fractional reduction applied to projected collections.
+    cost_uplift : float, default=0.0
+        Fractional increase applied to projected expenses.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Discounted realized and estimated remaining collections, costs and loss per case.
+        Projections are conditional on the supplied reference population.
     """
     if (not isinstance(horizon_days, (int, np.integer)) or horizon_days < 1
             or not isinstance(min_reference, (int, np.integer)) or min_reference < 1
@@ -91,6 +134,28 @@ def downturn_lgd(data, *, lgd_col, period_col, downturn_periods, segment_col=Non
 
     Supply a mapping of window name to periods. Report each window and the maximum
     supported mean floored at the long-run mean. Missing coverage blocks calibration.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    lgd_col : str
+        Loss given default per unit of exposure, expressed as a fraction.
+    period_col : str
+        Observation period used to define reporting cohorts.
+    downturn_periods : sequence
+        Period labels identified as adverse before measuring loss severity.
+    segment_col : str, optional
+        Population segment used for separate estimates and comparisons.
+    id_col : str, optional
+        Unique observation or entity key used to align records across tables.
+    min_defaults : int, default=1
+        Minimum default count supporting an estimate.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Observed loss levels and downturn comparisons by segment and reference window.
     """
     columns = [c for c in [lgd_col, period_col, segment_col, id_col] if c is not None]
     _check_columns(data, columns)

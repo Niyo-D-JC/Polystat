@@ -7,6 +7,14 @@ import polystat as ps
 
 
 def loans_and_macro():
+    """Create illustrative contracts and macroeconomic inputs for the impairment study.
+
+    Returns
+    -------
+    tuple
+        Facility balances and risk measures, historical macro and default counts, and monthly
+        scenarios.
+    """
     loans = pd.DataFrame({
         "id": ["P01", "P02", "P03", "P04", "P05", "P06"],
         "months": [36, 24, 36, 18, 30, 18], "eir": [.04, .05, .06, .04, .05, .05],
@@ -41,6 +49,18 @@ def loans_and_macro():
 
 
 def baseline_paths(loans):
+    """Expand synthetic loan balances to a monthly path before scenario adjustments.
+
+    Parameters
+    ----------
+    loans : pandas.DataFrame
+        Synthetic facility terms, gross balances, remaining months and baseline credit parameters.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per facility and remaining month, with baseline risk and recovery assumptions.
+    """
     rows = []
     for loan in loans.itertuples():
         balances = ps.amortizing_ead(loan.gross, loan.months, loan.eir)
@@ -56,7 +76,18 @@ def baseline_paths(loans):
 
 
 def impairment_example():
+    """Assign stages, fit the economic cycle response and calculate scenario-weighted losses.
+
+    Returns
+    -------
+    tuple
+        Staged facilities, adjusted scenario paths and the ECLResult containing the allowance and
+        its monthly reconciliation.
+    """
     loans, history, scenarios = loans_and_macro()
+    # Variante Excel avec trois feuilles. Ne charger que les données disponibles à l’arrêté.
+    # tables = pd.read_excel("cycle.xlsx", sheet_name=["Prets", "Historique", "Scenarios"])
+    # loans, history, scenarios = tables["Prets"], tables["Historique"], tables["Scenarios"]
     audit = ps.ifrs9_stage(loans.dpd, impaired=loans.impaired,
                            initial_pd=loans.initial_risk, current_pd=loans.current_risk,
                            relative_threshold=2.)
@@ -72,10 +103,20 @@ def impairment_example():
         lgd_shift_col="severity_shift", ead_multiplier_col="draw_x",
         recovery_multiplier_col="recovery_x")
     result = ps.ifrs9_ecl(loans, paths, {"Favorable": .2, "Central": .5, "Dégradé": .3})
+    # Sensibilité illustrative au poids du scénario dégradé, à trajectoires inchangées.
+    # autre = ps.ifrs9_ecl(loans, paths, {"Favorable": .1, "Central": .4, "Dégradé": .5})
+    # print("Variation de l’ECL", autre.total - result.total)
     return loans, paths, result
 
 
 def workout_inputs():
+    """Build synthetic default cases with completed and incomplete recovery histories.
+
+    Returns
+    -------
+    tuple
+        One table of default dates and balances and a second table of dated workout transactions.
+    """
     rng = np.random.default_rng(ps.DEFAULT_RANDOM_STATE)
     cases, payments = [], []
     for i in range(120):
@@ -94,6 +135,13 @@ def workout_inputs():
 
 
 def recovery_example():
+    """Estimate unresolved cash flows and compare severity under adverse conditions.
+
+    Returns
+    -------
+    tuple
+        Recovery projections by case and the downturn estimates by segment and reference window.
+    """
     cases, flows = workout_inputs()
     recovery = ps.project_workouts(
         cases, flows, id_col="case", default_date_col="start", closed_date_col="end",
@@ -106,6 +154,21 @@ def recovery_example():
 
 
 def capital_example(loans, uplift):
+    """Measure capital sensitivity to the downturn increase in loss severity.
+
+    Parameters
+    ----------
+    loans : pandas.DataFrame
+        Synthetic facility terms, gross balances, remaining months and baseline credit parameters.
+    uplift : float
+        Additive increase in LGD expressed as a decimal. A value of 0.02 adds two percentage points.
+
+    Returns
+    -------
+    tuple
+        Internal and standardized exposure calculations followed by the aggregate capital and floor
+        comparison.
+    """
     data = loans.set_index("id")
     irb = ps.irb_rwa(data.ttc, data.lgd_base + uplift, data.gross, asset_class=data.asset,
                      maturity=np.maximum(1., data.months/12), defaulted=data.in_default, elbe=data.elbe)
@@ -115,6 +178,13 @@ def capital_example(loans, uplift):
 
 
 def migration_example():
+    """Estimate a synthetic credit migration matrix allowing entry into absorbing default.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Empirical transition probabilities, with initial grades in rows and final grades in columns.
+    """
     grades = ["A", "B", "C", "D"]
     counts = [[862, 98, 35, 5], [80, 751, 147, 22], [15, 110, 764, 111]]
     changes = pd.DataFrame([(grade, target, n) for grade, row in zip(grades, counts)
@@ -124,6 +194,18 @@ def migration_example():
 
 
 def add_lifetime_sections(report):
+    """Add impairment, recoveries, rating migrations and capital diagnostics to the example report.
+
+    Parameters
+    ----------
+    report : Dashboard
+        Dashboard to extend in place with additional credit sections.
+
+    Returns
+    -------
+    Dashboard
+        The supplied report with the new sections appended, ready for export.
+    """
     loans, paths, result = impairment_example()
     recovery, adverse = recovery_example()
     irb, standard, capital = capital_example(loans, adverse.uplift.iloc[0])

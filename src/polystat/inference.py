@@ -17,13 +17,64 @@ class MultipleImputer(TransformerMixin,BaseEstimator):
 
     Fit on training covariates only. transform returns a list of m complete DataFrames.
     Each imputation uses its own seeded chain. Original observations and index are preserved.
+
+    Parameters
+    ----------
+    m : int, default=10
+        Number of completed samples to draw, at least two for estimating between-imputation
+        uncertainty.
+    iterations : int, default=10
+        Number of chained updates for each imputation.
+    lower : float or array-like, default=-np.inf
+        Lower and upper permissible imputed values respectively.
+    upper : float or array-like, default=np.inf
+        Lower and upper permissible imputed values respectively.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    feature_names_in_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    models_ : object
+        Component estimators fitted on their respective training samples.
     """
     def __init__(self,m=10,*,iterations=10,lower=-np.inf,upper=np.inf,random_state=DEFAULT_RANDOM_STATE):
-        """Specify the number of chains, conditional iterations and admissible imputed bounds."""
+        """Specify the number of chains, conditional iterations and admissible imputed bounds.
+
+        Parameters
+        ----------
+        m : int, default=10
+            Number of completed samples to draw, at least two for estimating between-imputation
+            uncertainty.
+        iterations : int, default=10
+            Number of chained updates for each imputation.
+        lower : float or array-like, default=-np.inf
+            Lower and upper permissible imputed values respectively.
+        upper : float or array-like, default=np.inf
+            Lower and upper permissible imputed values respectively.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        """
         self.m,self.iterations,self.lower,self.upper,self.random_state = m,iterations,lower,upper,random_state
 
     def fit(self,X,y=None):
-        """Learn all conditional regressions on numeric predictors with observed support."""
+        """Learn all conditional regressions on numeric predictors with observed support.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+        y : object, optional
+            Ignored for compatibility with estimator pipelines. Keep outcomes out of the predictor
+            table.
+
+        Returns
+        -------
+        MultipleImputer
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         try:
             from sklearn.impute import IterativeImputer
         except ImportError:
@@ -40,7 +91,20 @@ class MultipleImputer(TransformerMixin,BaseEstimator):
         return self
 
     def transform(self,X):
-        """Draw complete tables from independent training chains. Repeating the call reuses the same seeds."""
+        """Draw complete tables from independent training chains. Repeating the call reuses the same seeds.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+
+        Returns
+        -------
+        list
+            Separate completed DataFrames in input order. Estimate the analysis independently on
+            each before pooling.
+        """
         from copy import deepcopy
         check_is_fitted(self,"models_")
         d = as_frame(X)
@@ -56,6 +120,28 @@ def pool_imputations(estimates,variances,*,confidence=.95):
 
     Rows identify imputations. Supply within-imputation sampling variances, not standard errors.
     A one-dimensional sequence represents estimates for one parameter.
+
+    Parameters
+    ----------
+    estimates : 2D array-like
+        Estimates for the same parameters from each completed sample.
+    variances : 2D array-like
+        Within-imputation sampling variances corresponding to the estimates. Square standard errors
+        before supplying them.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Pooled estimate, within- and between-imputation uncertainty, total variance and interval
+        limits per parameter.
+
+    Notes
+    -----
+    For m imputations, total variance is the mean within-imputation variance plus (1 + 1/m) times
+    the sample variance of the estimates. Keep coefficient order and coding identical across
+    completed data sets. A changed reference level changes the estimand.
     """
     a,v = pd.DataFrame(estimates,dtype=float),pd.DataFrame(variances,dtype=float)
     if (len(a)<2 or a.empty or not a.index.equals(v.index) or not a.columns.equals(v.columns)
@@ -73,13 +159,52 @@ def pool_imputations(estimates,variances,*,confidence=.95):
 
 
 class QuantileRegression(RegressorMixin,BaseEstimator):
-    """Fit multiple linear conditional quantiles with L1 regularization on a numeric design."""
+    """Fit multiple linear conditional quantiles with L1 regularization on a numeric design.
+
+    Parameters
+    ----------
+    quantiles : sequence, default=(0.05, 0.5, 0.95)
+        Strictly increasing probabilities in (0, 1), such as 0.1, 0.5 and 0.9 for lower, median and
+        upper estimates.
+    alpha : float, default=0.001
+        Nonnegative L1 penalty on quantile regression coefficients.
+
+    Attributes
+    ----------
+    feature_names_in_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    models_ : object
+        Component estimators fitted on their respective training samples.
+    """
     def __init__(self,quantiles=(.05,.5,.95),*,alpha=.001):
-        """Set strictly ordered quantiles and nonnegative L1 penalty."""
+        """Set strictly ordered quantiles and nonnegative L1 penalty.
+
+        Parameters
+        ----------
+        quantiles : sequence, default=(0.05, 0.5, 0.95)
+            Strictly increasing probabilities in (0, 1), such as 0.1, 0.5 and 0.9 for lower, median
+            and upper estimates.
+        alpha : float, default=0.001
+            Nonnegative L1 penalty on quantile regression coefficients.
+        """
         self.quantiles,self.alpha = quantiles,alpha
 
     def fit(self,X,y):
-        """Fit one independent linear program per requested quantile."""
+        """Fit one independent linear program per requested quantile.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+        y : array-like
+            Response in the same row order as X. Exclude it from the predictors.
+
+        Returns
+        -------
+        QuantileRegression
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         d = as_frame(X).astype(float)
         target = aligned(y,d.index,"outcome")
         q = finite(self.quantiles,1)
@@ -91,7 +216,21 @@ class QuantileRegression(RegressorMixin,BaseEstimator):
         return self
 
     def predict_quantiles(self,X,*,rearrange=True):
-        """Report crossings and optionally monotonize fitted quantiles within each observation."""
+        """Report crossings and optionally monotonize fitted quantiles within each observation.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+        rearrange : bool, default=True
+            Sort each row’s estimates by quantile to remove crossing predictions.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Conditional response quantiles in the original outcome units, indexed by input row.
+        """
         check_is_fitted(self,"models_")
         d = as_frame(X)[list(self.feature_names_in_)]
         values = np.column_stack([model.predict(d) for model in self.models_.values()])
@@ -100,7 +239,19 @@ class QuantileRegression(RegressorMixin,BaseEstimator):
         return result
 
     def predict(self,X):
-        """Predict the median when requested, otherwise the closest fitted quantile."""
+        """Predict the median when requested, otherwise the closest fitted quantile.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+
+        Returns
+        -------
+        array-like
+            Prediction from the fitted quantile closest to the median.
+        """
         values = self.predict_quantiles(X)
         return values.iloc[:,np.argmin(abs(values.columns.to_numpy()-.5))].to_numpy()
 
@@ -110,9 +261,38 @@ class BayesianRegression(RegressorMixin,BaseEstimator):
 
     Center the training features and outcome. Intercept is treated as fixed at the
     training mean. Hyperparameter and model selection uncertainty are excluded.
+
+    Attributes
+    ----------
+    feature_names_in_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    center_ : array-like
+        Training predictor means used to center the regression.
+    mean_ : float
+        Training response mean.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    coef_ : array-like
+        Coefficients in fitted design order, including transformed variables.
+    covariance_ : 2D array-like
+        Posterior coefficient covariance for predictive uncertainty.
     """
     def fit(self,X,y):
-        """Estimate prior and noise precision by evidence maximization on complete numeric data."""
+        """Estimate prior and noise precision by evidence maximization on complete numeric data.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+        y : array-like
+            Response in the same row order as X. Exclude it from the predictors.
+
+        Returns
+        -------
+        BayesianRegression
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         d = as_frame(X).astype(float)
         z = aligned(y,d.index,"response").astype(float)
         self.feature_names_in_,self.center_,self.mean_ = d.columns.to_numpy(),d.mean(),z.mean()
@@ -122,13 +302,42 @@ class BayesianRegression(RegressorMixin,BaseEstimator):
         return self
 
     def predict(self,X):
-        """Return posterior mean predictions."""
+        """Return posterior mean predictions.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+
+        Returns
+        -------
+        array-like
+            Posterior mean predictions in response units.
+        """
         check_is_fitted(self,"model_")
         d = as_frame(X)[list(self.feature_names_in_)]
         return self.mean_+self.model_.predict(d-self.center_)
 
     def interval(self,X,*,confidence=.95,predictive=True):
-        """Return Gaussian intervals for future observations or the conditional mean alone."""
+        """Return Gaussian intervals for future observations or the conditional mean alone.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Numeric observations with matching feature names and order across fitting and
+            transformation.
+        confidence : float, default=0.95
+            Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+        predictive : bool, default=True
+            Include observation noise in addition to uncertainty in the conditional mean.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Mean, standard deviation and lower and upper limits for the chosen predictive or mean
+            uncertainty.
+        """
         if not 0<confidence<1:
             raise ValueError("Confidence must lie in (0,1).")
         mean = self.predict(X)

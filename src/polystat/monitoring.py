@@ -20,6 +20,15 @@ from .features import RobustPreprocessor
 def _buckets(ref, cur, bins):
     """Build reference-only numeric thresholds or frequent category levels and assign both samples to
     comparable buckets.
+
+    Parameters
+    ----------
+    ref : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    cur : pandas.DataFrame
+        Destination population compared with the development sample.
+    bins : int
+        Requested number of intervals for a numeric variable.
     """
     a, b = pd.Series(ref).reset_index(drop=True), pd.Series(cur).reset_index(drop=True)
     if a.empty or b.empty or not isinstance(bins, int) or bins < 2:
@@ -34,6 +43,11 @@ def _buckets(ref, cur, bins):
         def assign(s):
             """Map numeric observations to reference intervals, reserving a separate bucket for
             missing values.
+
+            Parameters
+            ----------
+            s : pandas.Series
+                Values to assign to reference-defined population buckets.
             """
             codes = np.searchsorted(cuts, s.to_numpy(float, na_value=np.nan), side="right")
             return pd.Series(codes).astype(str).where(s.notna(), "missing")
@@ -42,6 +56,11 @@ def _buckets(ref, cur, bins):
         def assign(s):
             """Preserve frequent reference categories and distinguish other categories from missing
             data.
+
+            Parameters
+            ----------
+            s : pandas.Series
+                Values to assign to reference-defined population buckets.
             """
             s = s.astype("string")
             return ("="+s).where(s.isin(levels), "other").where(s.notna(), "missing")
@@ -49,7 +68,34 @@ def _buckets(ref, cur, bins):
 
 
 def population_stability_index(reference, current, *, bins=10, smoothing=.5, details=False):
-    """Reference-only quantiles or most frequent categories, including missing and overflow."""
+    """Reference-only quantiles or most frequent categories, including missing and overflow.
+
+    Parameters
+    ----------
+    reference : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    current : pandas.DataFrame
+        Destination population compared with the development sample.
+    bins : int, default=10
+        Requested number of intervals for a numeric variable.
+    smoothing : float, default=0.5
+        Pseudo-count added to avoid unstable estimates in sparse cells.
+    details : bool, default=False
+        Include the per-bin frequencies and contributions to the total index.
+
+    Returns
+    -------
+    float or DataFrame
+        Total PSI, or bin shares and their contributions when details=True. Zero indicates identical
+        binned shares. Larger values signal distribution change.
+
+    Notes
+    -----
+    For each bucket, multiply the change in normalized share by the logarithm of the ratio of the
+    two shares. Sum the contributions across all buckets. Fix the reference and the smoothing
+    convention when comparing periods. PSI alone cannot establish that the conditional relationship
+    with the outcome has changed.
+    """
     a, b, _ = _buckets(reference, current, bins)
     if not np.isfinite(smoothing) or smoothing <= 0:
         raise ValueError("Positive pseudocount required.")
@@ -64,6 +110,23 @@ def population_stability_index(reference, current, *, bins=10, smoothing=.5, det
 def covariate_shift(source, target, *, columns=None, bins=10):
     """Compare predictor distributions using reference-defined PSI bins, missing and unseen shares,
     effects and adjusted tests. Return one row per field ordered by descending PSI.
+
+    Parameters
+    ----------
+    source : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    target : pandas.DataFrame
+        Destination population compared with the development sample.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    bins : int, default=10
+        Requested number of intervals for a numeric variable.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Predictor shifts sorted by descending PSI. Missingness changes and composition shifts may
+        both increase this index.
     """
     a, b = as_frame(source), as_frame(target)
     rows = []
@@ -97,6 +160,24 @@ def covariate_shift(source, target, *, columns=None, bins=10):
 class DomainReport:
     """Store out-of-fold domain probabilities, discrimination, shift diagnostics, effective sample
     size and the decision on importance weighting.
+
+    Attributes
+    ----------
+    auc : float
+        Out-of-fold ability to distinguish domains. Values near 0.5 imply weak separation by this
+        classifier.
+    weights : pandas.Series
+        Nonnegative observation weights. Larger values give an observation more influence.
+    probabilities : pandas.DataFrame
+        Estimated probability of membership in the destination domain.
+    shifts : pandas.DataFrame
+        Predictor-level drift measures comparing source and destination.
+    effective_n : float
+        Equivalent number of equally weighted source observations.
+    used : bool
+        True when the diagnostic gates accepted the adjusted weights.
+    reason : str
+        Explanation of the weighting decision.
     """
     auc: float
     weights: pd.Series
@@ -110,7 +191,39 @@ class DomainReport:
 def adversarial_validation(source, target, *, columns, folds=4, group_col=None, estimator=None,
                            clip=(.2, 5.), shrink=.5, min_ess=.5, auc_range=(.55, .93),
                            random_state=DEFAULT_RANDOM_STATE):
-    """Out-of-fold P(target|X) with source prior correction and overlap gates."""
+    """Out-of-fold P(target|X) with source prior correction and overlap gates.
+
+    Parameters
+    ----------
+    source : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    target : pandas.DataFrame
+        Destination population compared with the development sample.
+    columns : sequence of str
+        Names of the variables to use, in design order.
+    folds : int, default=4
+        Number of validation splits used to estimate performance outside the fitting sample.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    estimator : estimator, optional
+        Estimator implementing the fitting and prediction interface required by the study.
+    clip : pair, default=(0.2, 5.0)
+        Lower and upper limits on density-ratio weights before normalization.
+    shrink : float, default=0.5
+        Mixing coefficient controlling the strength of the adjustment.
+    min_ess : float, default=0.5
+        Minimum effective sample size relative to the original source size.
+    auc_range : pair, default=(0.55, 0.93)
+        Lower and upper discrimination limits for accepting domain adaptation.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    DomainReport
+        Domain AUC, estimated membership probabilities, source weights, effective sample size and
+        the decision to use or reject weighting.
+    """
     a, b = as_frame(source), as_frame(target)
     cols = list(columns)
     n, m = len(a), len(b)
@@ -163,6 +276,29 @@ def concept_drift(reference, current, *, observed, predicted, bins=5, min_size=1
 
     Welch tests for signed and absolute residuals per reference score band.
     A signal is diagnostic, not proof that the full conditional law has changed.
+
+    Parameters
+    ----------
+    reference : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    current : pandas.DataFrame
+        Destination population compared with the development sample.
+    observed : str
+        Outcome and prediction column names respectively, shared across both samples.
+    predicted : str
+        Outcome and prediction column names respectively, shared across both samples.
+    bins : int, default=5
+        Requested number of intervals for a numeric variable.
+    min_size : int, default=15
+        Minimum number of observations supporting a conditional comparison.
+    alpha : float, default=0.05
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Conditional outcome differences within fixed score bands. Review changes in sample size and
+        uncertainty alongside the observed gaps.
     """
     a, b = as_frame(reference), as_frame(current)
     if observed == predicted or min_size < 2 or not 0 < alpha < 1:

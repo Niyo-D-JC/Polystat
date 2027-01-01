@@ -21,7 +21,17 @@ def _quadrature():
 
 
 def _fourier(k,t,p):
-    """Undiscounted call divided by forward, using Lewis inversion and a compensated jump CF."""
+    """Undiscounted call divided by forward, using Lewis inversion and a compensated jump CF.
+
+    Parameters
+    ----------
+    k : float or array-like
+        Log strike relative to the forward, zero at the money.
+    t : float or array-like
+        Time from the reference date in years.
+    p : array-like
+        Candidate parameters in the current pricing model’s calibration order.
+    """
     kappa,theta,xi,rho,v0 = p[:5]
     x,g = _quadrature()
     # A quadratic mapping resolves the rapid change of the Lewis kernel at the origin.
@@ -42,7 +52,17 @@ def _fourier(k,t,p):
 
 
 def _sabr(k,t,p):
-    """Hagan lognormal volatility for beta fixed to one, including the removable ATM limit."""
+    """Hagan lognormal volatility for beta fixed to one, including the removable ATM limit.
+
+    Parameters
+    ----------
+    k : float or array-like
+        Log strike relative to the forward, zero at the money.
+    t : float or array-like
+        Time from the reference date in years.
+    p : array-like
+        Candidate parameters in the current pricing model’s calibration order.
+    """
     alpha,rho,nu = p
     z = -nu*k/alpha
     x = np.log((np.sqrt(1-2*rho*z+z*z)+z-rho)/(1-rho))
@@ -51,12 +71,38 @@ def _sabr(k,t,p):
 
 
 def _int_var(t,a,sigma):
-    """Variance of the integrated zero-mean OU factor starting at zero."""
+    """Variance of the integrated zero-mean OU factor starting at zero.
+
+    Parameters
+    ----------
+    t : float or array-like
+        Time from the reference date in years.
+    a : float
+        Mean reversion speed per year in the short-rate process.
+    sigma : float
+        Annualized volatility of the short-rate factor.
+    """
     return sigma**2/a**2*(t+2*np.expm1(-a*t)/a-np.expm1(-2*a*t)/(2*a))
 
 
 def _bonds(carry,t,end,strike,a,sigma):
-    """Hull–White European zero-coupon bond call under the curve-consistent initial shift."""
+    """Hull–White European zero-coupon bond call under the curve-consistent initial shift.
+
+    Parameters
+    ----------
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    t : float or array-like
+        Time from the reference date in years.
+    end : float or array-like
+        Underlying bond maturity in years from valuation.
+    strike : float or array-like
+        Bond option strike per unit of face value.
+    a : float
+        Mean reversion speed per year in the short-rate process.
+    sigma : float
+        Annualized volatility of the short-rate factor.
+    """
     pt,pu = np.exp(-carry(t)[0]),np.exp(-carry(end)[0])
     sd = sigma*(-np.expm1(-a*(end-t)))/a*np.sqrt(-np.expm1(-2*a*t)/(2*a))
     h = np.log(pu/(strike*pt))/sd+.5*sd
@@ -64,7 +110,19 @@ def _bonds(carry,t,end,strike,a,sigma):
 
 
 def _rates(bonds,carry,note,bump):
-    """Fit mean reversion and volatility from same-day bond-option premiums on unit face."""
+    """Fit mean reversion and volatility from same-day bond-option premiums on unit face.
+
+    Parameters
+    ----------
+    bonds : pandas.DataFrame
+        Same-date bond options for the interest-rate calibration.
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    note : Autocall
+        Validated payment schedule and protection terms.
+    bump : float
+        Calibration quote perturbation for the parameter stability check.
+    """
     if bonds is None:
         raise ValueError("Cotations d’options sur zéro-coupon absentes.")
     checked(bonds,"as_of expiry end strike premium","expiry end strike premium",note.as_of)
@@ -73,7 +131,13 @@ def _rates(bonds,carry,note,bump):
         raise ValueError("Options de taux insuffisantes ou invalides.")
     target = y*(1+10*bump)
     def errors(p):
-        """Scale errors for numerical conditioning."""
+        """Scale errors for numerical conditioning.
+
+        Parameters
+        ----------
+        p : array-like
+            Candidate parameters in the current pricing model’s calibration order.
+        """
         return 10000*(_bonds(carry,t,end,k,*p)-target)
     fit = least_squares(errors,[.15,.01],bounds=([.01,.0001],[2.,.20]))
     if not fit.success or np.linalg.matrix_rank(fit.jac)<2:
@@ -82,9 +146,29 @@ def _rates(bonds,carry,note,bump):
 
 
 class _Surface:
-    """Differentiate total variance at constant log-forward moneyness, with flat edge extrapolation."""
+    """Differentiate total variance at constant log-forward moneyness, with flat edge extrapolation.
+
+    Parameters
+    ----------
+    t : float or array-like
+        Time from the reference date in years.
+    k : float or array-like
+        Log strike relative to the forward, zero at the money.
+    iv : array-like
+        Observed annual implied volatilities in decimal form.
+    """
     def __init__(self,t,k,iv):
-        """Regrid quotes to their common log-moneyness support and check the local variance."""
+        """Regrid quotes to their common log-moneyness support and check the local variance.
+
+        Parameters
+        ----------
+        t : float or array-like
+            Time from the reference date in years.
+        k : float or array-like
+            Log strike relative to the forward, zero at the money.
+        iv : array-like
+            Observed annual implied volatilities in decimal form.
+        """
         times = np.unique(t)
         if len(times)<3 or any(sum(t==d)<4 for d in times):
             raise ValueError("Dupire exige au moins trois échéances et quatre strikes chacune.")
@@ -103,7 +187,15 @@ class _Surface:
             self.local(d,grid)
 
     def local(self,t,k):
-        """Evaluate Dupire's density denominator, rejecting non-positive or unstable results."""
+        """Evaluate Dupire's density denominator, rejecting non-positive or unstable results.
+
+        Parameters
+        ----------
+        t : float or array-like
+            Time from the reference date in years.
+        k : float or array-like
+            Log strike relative to the forward, zero at the money.
+        """
         k = np.clip(k,self.left,self.right)
         t = np.full_like(k,max(t,1e-5),dtype=float)
         w = self.spline.ev(t,k)
@@ -117,7 +209,24 @@ class _Surface:
 
 
 def _fit(model,note,carry,quotes,bonds,bump=0.):
-    """Calibrate at one snapshot. Return parameters, fit error, surface and solver diagnostics."""
+    """Calibrate at one snapshot. Return parameters, fit error, surface and solver diagnostics.
+
+    Parameters
+    ----------
+    model : str
+        Name of the independent pricing specification.
+    note : Autocall
+        Validated payment schedule and protection terms.
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    quotes : pandas.DataFrame
+        Dated index option quotes with strike, maturity and annual implied volatility. Keep units
+        consistent with the spot and forward curves.
+    bonds : pandas.DataFrame
+        Same-date bond options for the interest-rate calibration.
+    bump : float, default=0.0
+        Calibration quote perturbation for the parameter stability check.
+    """
     t,K,iv = quotes[["t","strike","iv"]].to_numpy(float).T
     iv = iv+bump
     r,q = carry(t)
@@ -160,7 +269,13 @@ def _fit(model,note,carry,quotes,bonds,bump=0.):
             if len(t)<=len(names):
                 raise ValueError("Cotations insuffisantes pour une calibration surdéterminée.")
             def errors(p):
-                """Match quoted calls using vega-scaled premiums."""
+                """Match quoted calls using vega-scaled premiums.
+
+                Parameters
+                ----------
+                p : array-like
+                    Candidate parameters in the current pricing model’s calibration order.
+                """
                 return (note.spot*np.exp(-q)*_fourier(k,t,p)-ref)/vega
             fit = least_squares(errors,initial,bounds=(lower,upper),max_nfev=180)
             params = dict(zip(names,fit.x))
@@ -172,7 +287,32 @@ def _fit(model,note,carry,quotes,bonds,bump=0.):
             bool(fit is not None and np.any(fit.active_mask)))
 
 def _simulate(model,note,carry,quotes,p,local,paths,steps,seed,pilot=None):
-    """Simulate discounted cash flows on an event-aligned grid. Use a separate LSV leverage pilot."""
+    """Simulate discounted cash flows on an event-aligned grid. Use a separate LSV leverage pilot.
+
+    Parameters
+    ----------
+    model : str
+        Name of the independent pricing specification.
+    note : Autocall
+        Validated payment schedule and protection terms.
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    quotes : pandas.DataFrame
+        Dated index option quotes with strike, maturity and annual implied volatility. Keep units
+        consistent with the spot and forward curves.
+    p : array-like
+        Candidate parameters in the current pricing model’s calibration order.
+    local : object
+        Calibrated local-volatility surface evaluated on the simulation grid.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    steps : int
+        Time subdivisions for simulation before alignment to observation dates.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    pilot : object, optional
+        Auxiliary sample or settings for estimating the leverage function separately.
+    """
     rng = np.random.default_rng(seed)
     qtimes = quotes.t.to_numpy(float)
     strikes = quotes.strike.to_numpy(float)
@@ -254,7 +394,34 @@ def _simulate(model,note,carry,quotes,p,local,paths,steps,seed,pilot=None):
 
 
 def challenge_model(model,note,carry,quotes,bonds,paths,steps,seed):
-    """Fit, bump and reprice with independent coarse and refined Monte Carlo runs."""
+    """Fit, bump and reprice with independent coarse and refined Monte Carlo runs.
+
+    Parameters
+    ----------
+    model : str
+        Name of the independent pricing specification.
+    note : Autocall
+        Validated payment schedule and protection terms.
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    quotes : pandas.DataFrame
+        Dated index option quotes with strike, maturity and annual implied volatility. Keep units
+        consistent with the spot and forward curves.
+    bonds : pandas.DataFrame
+        Same-date bond options for the interest-rate calibration.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    steps : int
+        Time subdivisions for simulation before alignment to observation dates.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    tuple
+        Calibration and valuation record, event probabilities and numerical checks for this model
+        only.
+    """
     if model not in MODELS:
         raise ValueError("Modèle hors périmètre.")
     checked(quotes,"as_of t strike iv","t strike iv",note.as_of)
@@ -273,7 +440,17 @@ def challenge_model(model,note,carry,quotes,bonds,paths,steps,seed):
     except (ValueError,FloatingPointError) as exc:
         message = "Recalibration perturbée indisponible : "+str(exc)
     def run(n,m,key):
-        """Freeze an independent LSV pilot before pricing to preserve conditional sampling errors."""
+        """Freeze an independent LSV pilot before pricing to preserve conditional sampling errors.
+
+        Parameters
+        ----------
+        n : int
+            Number of observations.
+        m : int
+            Resolution of the simulation grid.
+        key : int
+            Random seed identifying this simulation stream.
+        """
         pilot = None
         if model=="LSV":
             pilot = _simulate(model,note,carry,quotes,p,local,max(n,2400),m,key+2)[4]
@@ -301,7 +478,34 @@ def challenge_model(model,note,carry,quotes,bonds,paths,steps,seed):
 
 
 def challenge_models(models,note,carry,quotes,bonds,paths,steps,seed):
-    """Keep calibration failures visible without substituting a simpler model."""
+    """Keep calibration failures visible without substituting a simpler model.
+
+    Parameters
+    ----------
+    models : sequence
+        Names of independent pricing models to run.
+    note : Autocall
+        Validated payment schedule and protection terms.
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    quotes : pandas.DataFrame
+        Dated index option quotes with strike, maturity and annual implied volatility. Keep units
+        consistent with the spot and forward curves.
+    bonds : pandas.DataFrame
+        Same-date bond options for the interest-rate calibration.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    steps : int
+        Time subdivisions for simulation before alignment to observation dates.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    tuple
+        Model-level pricing results, barrier or call probabilities and supporting numerical
+        diagnostics. Interpret dispersion as model sensitivity.
+    """
     records,probabilities,checks = [],[],[]
     for name in track(models,"Valorisations indépendantes"):
         try:

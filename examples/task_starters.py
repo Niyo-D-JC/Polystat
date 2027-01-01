@@ -7,11 +7,22 @@ import polystat as ps
 
 
 def examples():
-    """Yield task, source table and options for each supported specialized workflow."""
+    """Build small artificial datasets covering the specialized task catalog.
+
+    Yields
+    ------
+    tuple
+        Task identifier, source DataFrame and task settings suitable for run_task or
+        starter_notebook.
+    """
     rng = np.random.default_rng(42)
     n = 180
     x = rng.normal(size=(n, 3))
     base = pd.DataFrame(x, columns=["a", "b", "c"])
+    # Variantes sur les mêmes mesures, sans créer de notebook.
+    # groupes = ps.run_task(base, "clustering", k=3)
+    # atypiques = ps.run_task(base, "anomaly", contamination=.03)
+    # print(groupes.metrics, atypiques.metrics)
     base["id"] = np.arange(n)
     y = x[:, 0]+x[:, 1]+rng.normal(size=n)
     for task in ("clustering", "reduction", "anomaly", "density"):
@@ -43,5 +54,11 @@ def examples():
 
 if __name__ == "__main__":
     for task, data, options in examples():
+        # Pour ne produire que les études de séries temporelles et de comptage.
+        # if task not in {"time_series", "count"}:
+        #     continue
+        # Pour inspecter le résultat de la tâche avant la génération du carnet.
+        # calcul = ps.run_task(data, task, lazy=True, **options)
+        # print(calcul.collect().metrics)
         print(ps.starter_notebook(data, Path("artifacts")/"starters"/(task+".ipynb"),
                                   task=task, overwrite=True, **options))

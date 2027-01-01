@@ -11,7 +11,17 @@ from .splits import pair_test
 
 @dataclass
 class BinValidation:
-    """Hold omnibus between-class, adjacent-pair and within-class diagnostics, including adjusted p-values."""
+    """Hold omnibus between-class, adjacent-pair and within-class diagnostics, including adjusted p-values.
+
+    Attributes
+    ----------
+    between : pandas.DataFrame
+        Omnibus tests comparing the outcome across the fitted groups.
+    adjacent : pandas.DataFrame
+        Tests comparing successive ordered groups for separation.
+    within : pandas.DataFrame
+        Tests for residual heterogeneity among observations assigned to the same group.
+    """
     between: pd.DataFrame
     adjacent: pd.DataFrame
     within: pd.DataFrame
@@ -19,13 +29,32 @@ class BinValidation:
 
 @dataclass
 class BinStability:
-    """Store PSI totals and class-level population contributions, frequencies and outcome changes by period."""
+    """Store PSI totals and class-level population contributions, frequencies and outcome changes by period.
+
+    Attributes
+    ----------
+    summary : pandas.DataFrame
+        Aggregate results across observations.
+    detail : pandas.DataFrame
+        Row-level contributions underlying the aggregate results.
+    """
     summary: pd.DataFrame
     detail: pd.DataFrame
 
 
 def table(spec):
-    """Rebuild a labeled table from training aggregates, using smoothing only on supported classes."""
+    """Rebuild a labeled table from training aggregates, using smoothing only on supported classes.
+
+    Parameters
+    ----------
+    spec : mapping
+        Frozen boundaries, group labels and training statistics for one variable.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Group boundaries, support and fitted target summaries, indexed by group code.
+    """
     edges = [-np.inf, *spec["cuts"], np.inf]
     rows = []
     for i, label in enumerate(spec["labels"]):
@@ -57,7 +86,15 @@ def table(spec):
 
 
 def _omnibus(samples, binary):
-    """Test group independence by Pearson chi-square or Kruskal–Wallis and flag small expected cells."""
+    """Test group independence by Pearson chi-square or Kruskal–Wallis and flag small expected cells.
+
+    Parameters
+    ----------
+    samples : sequence
+        Outcome vectors grouped by fitted class.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    """
     name = "chi2" if binary else "kruskal"
     samples = [v for v in samples if len(v)]
     if len(samples) < 2:
@@ -72,7 +109,30 @@ def _omnibus(samples, binary):
 
 
 def validate(specs, frame, bins, y, binary, subgroup, alpha):
-    """Compare regular groups, consecutive pairs and subgroups inside each supported bin."""
+    """Compare regular groups, consecutive pairs and subgroups inside each supported bin.
+
+    Parameters
+    ----------
+    specs : mapping
+        Fitted bin definitions keyed by predictor.
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    bins : pandas.DataFrame
+        Bin labels assigned to each observation by the fitted transformer.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    subgroup : array-like
+        Aligned comparison labels for testing residual heterogeneity inside each bin.
+    alpha : float
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+
+    Returns
+    -------
+    BinValidation
+        Test tables with multiplicity adjustments for separation and residual subgroup differences.
+    """
     between, adjacent, within = [], [], []
     for name,spec in specs.items():
         labels = bins[name].to_numpy()
@@ -103,7 +163,15 @@ def validate(specs, frame, bins, y, binary, subgroup, alpha):
             test,stat,p,note = _omnibus([y[ix][idx] for idx in indices.values()],binary)
             within.append([name,label,int(ix.sum()),len(indices),test,stat,p,note])
     def adjusted(rows, fields):
-        """Correct separately across each diagnostic family, retaining untestable rows as missing."""
+        """Correct separately across each diagnostic family, retaining untestable rows as missing.
+
+        Parameters
+        ----------
+        rows : list
+            Individual test records to adjust together.
+        fields : sequence of str
+            Test-result fields to include in multiplicity correction.
+        """
         result = pd.DataFrame(rows,columns=fields+["test","statistic","p_value","note"])
         result["q_value"] = bh(result.p_value)
         result["reject"] = (result.q_value <= alpha).astype("boolean").where(result.q_value.notna())
@@ -114,7 +182,26 @@ def validate(specs, frame, bins, y, binary, subgroup, alpha):
 
 
 def stability(tables, bins, y, period, epsilon):
-    """Compute PSI on the complete fixed support with additive smoothing of proportions."""
+    """Compute PSI on the complete fixed support with additive smoothing of proportions.
+
+    Parameters
+    ----------
+    tables : dict
+        Named result tables, keyed by diagnostic or report section.
+    bins : pandas.DataFrame
+        Bin labels assigned to each observation by the fitted transformer.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    period : array-like
+        Reporting period for each row, used to track population and response changes.
+    epsilon : float
+        Positive floor used to stabilize logarithms for cells with zero frequency.
+
+    Returns
+    -------
+    BinStability
+        Aggregate indices and group-level contributions by period.
+    """
     keys = pd.Series(period)
     rows, totals = [], []
     for date, ix in keys.groupby(keys,observed=True,sort=True).indices.items():
@@ -133,7 +220,22 @@ def stability(tables, bins, y, period, epsilon):
 
 
 def plot(tables, name, monitoring):
-    """Overlay bin population and target levels or draw both paths across monitoring periods."""
+    """Overlay bin population and target levels or draw both paths across monitoring periods.
+
+    Parameters
+    ----------
+    tables : dict
+        Named result tables, keyed by diagnostic or report section.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+    monitoring : BinStability
+        Out-of-sample class proportions and response means returned by stability.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     from plotly.subplots import make_subplots
     fig = make_subplots(specs=[[{"secondary_y":True}]])
     t = tables[name]

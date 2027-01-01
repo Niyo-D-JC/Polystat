@@ -14,11 +14,36 @@ def theme():
     with mpl.rc_context({"font.family":"DejaVu Sans","font.size":10,"axes.titlesize":15,"axes.titleweight":"bold","axes.labelsize":10,"axes.labelcolor":COLORS["ink"],"axes.edgecolor":COLORS["grid"],"axes.spines.top":False,"axes.spines.right":False,"axes.spines.left":False,"axes.facecolor":"white","figure.facecolor":"white","text.color":COLORS["ink"],"xtick.color":COLORS["muted"],"ytick.color":COLORS["muted"],"grid.color":COLORS["grid"],"grid.linewidth":.8,"legend.frameon":False,"figure.dpi":125,"savefig.dpi":160,"axes.prop_cycle":mpl.cycler(color=PALETTE)}):
         yield
 def _ax(title,xlabel="",ylabel="",figsize=(8,4.4)):
-    """Create a Matplotlib figure and axis with the requested dimensions, title and axis labels."""
+    """Create a Matplotlib figure and axis with the requested dimensions, title and axis labels.
+
+    Parameters
+    ----------
+    title : str
+        Heading shown above the result.
+    xlabel : str, default=''
+        Labels for the horizontal and vertical axes respectively.
+    ylabel : str, default=''
+        Labels for the horizontal and vertical axes respectively.
+    figsize : pair, default=(8, 4.4)
+        Figure width and height in inches.
+    """
     fig,ax=plt.subplots(figsize=figsize,constrained_layout=True)
     ax.set(title=title,xlabel=xlabel,ylabel=ylabel); ax.set_axisbelow(True); ax.grid(axis="x" if ylabel=="" else "y"); return fig,ax
 def missingness(profile_table,top=20):
-    """Plot the highest missing-value shares from a profile table using Matplotlib."""
+    """Plot the highest missing-value shares from a profile table using Matplotlib.
+
+    Parameters
+    ----------
+    profile_table : pandas.DataFrame
+        Per-variable counts and missing fractions produced by profile.
+    top : int, default=20
+        Maximum number of ranked entries to display.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     z=profile_table.sort_values("missing_fraction",ascending=False).head(top).sort_values("missing_fraction")
     with theme():
         fig,ax=_ax("Data quality · missing or invalid values","Share of observations",figsize=(8,max(3,top*.23)))
@@ -26,7 +51,20 @@ def missingness(profile_table,top=20):
         ax.xaxis.set_major_formatter(mpl.ticker.PercentFormatter(1)); ax.set_xlim(0,max(.05,z.missing_fraction.max()*1.25)); ax.bar_label(ax.containers[0],labels=[f"{v:.1%}" for v in z.missing_fraction],padding=4,color=COLORS["ink"],fontsize=9)
         return fig
 def importance_plot(table,top=15):
-    """Render the leading importance estimates as a static Matplotlib chart."""
+    """Render the leading importance estimates as a static Matplotlib chart.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    top : int, default=15
+        Maximum number of ranked entries to display.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     z=table.head(top).sort_values("mean_drop")
     with theme():
         fig,ax=_ax("Permutation importance","Held-out metric decrease",figsize=(8,max(3,len(z)*.4+1)))
@@ -34,7 +72,22 @@ def importance_plot(table,top=15):
         ax.errorbar(x,np.arange(len(z)),xerr=z["std"],fmt="none",ecolor=COLORS["muted"],capsize=3,lw=1)
         ax.axvline(0,color=COLORS["ink"],lw=.8); return fig
 def coefficient_plot(table,top=18,odds=False):
-    """Display coefficient estimates and confidence limits, optionally exponentiated to odds ratios."""
+    """Display coefficient estimates and confidence limits, optionally exponentiated to odds ratios.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    top : int, default=18
+        Maximum number of ranked entries to display.
+    odds : bool, default=False
+        Show exponentiated coefficients and confidence limits on the odds-ratio scale.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     key="odds_ratio" if odds else "estimate"; lo="OR_lower" if odds else "CI_lower"; hi="OR_upper" if odds else "CI_upper"
     z=table.loc[table.estimate.abs().nlargest(top).index].sort_values("estimate")
     with theme():
@@ -45,7 +98,20 @@ def coefficient_plot(table,top=18,odds=False):
         if odds: ax.set_xscale("log")
         return fig
 def roc_pr_plot(y,p):
-    """Draw ROC and precision–recall curves from paired binary outcomes and event probabilities."""
+    """Draw ROC and precision–recall curves from paired binary outcomes and event probabilities.
+
+    Parameters
+    ----------
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     with theme():
         fig,axes=plt.subplots(1,2,figsize=(10,4.2),constrained_layout=True)
         for ax in axes: ax.grid(); ax.set_axisbelow(True); ax.set_aspect("equal",adjustable="box"); ax.set_xlim(0,1); ax.set_ylim(0,1.02)
@@ -55,7 +121,22 @@ def roc_pr_plot(y,p):
         for ax in axes: ax.legend(loc="lower right")
         return fig
 def bin_plot(table,bin_col,title="Risk grade profile"):
-    """Plot observed volumes and event rates by the selected risk bin."""
+    """Plot observed volumes and event rates by the selected risk bin.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    bin_col : str
+        Name of the group or grade field on the categorical axis.
+    title : str, default='Risk grade profile'
+        Heading shown above the result.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     z=table.copy()
     with theme():
         fig,axes=plt.subplots(2,1,figsize=(8,5.6),sharex=True,gridspec_kw={"height_ratios":[1,1.2]},constrained_layout=True)
@@ -68,21 +149,56 @@ def bin_plot(table,bin_col,title="Risk grade profile"):
         for ax in axes: ax.grid(axis="y"); ax.set_axisbelow(True)
         return fig
 def stability_plot(table,bin_col):
-    """Trace period-by-period risk-bin changes on static axes."""
+    """Trace period-by-period risk-bin changes on static axes.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    bin_col : str
+        Name of the group or grade field on the categorical axis.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     with theme():
         fig,ax=_ax("Observed default rate by period","Period","Observed rate",figsize=(9,4.7))
         for i,(label,z) in enumerate(table.groupby(bin_col,sort=True)):
             z=z.sort_values("period"); ax.plot(z.period,z.event_rate,marker="o",lw=1.8,color=PALETTE[i%len(PALETTE)],label=str(label))
         ax.yaxis.set_major_formatter(mpl.ticker.PercentFormatter(1)); ax.tick_params(axis="x",rotation=40); ax.legend(ncol=min(4,table[bin_col].nunique()),loc="upper center",bbox_to_anchor=(.5,-.35)); return fig
 def survival_bootstrap_plot(table):
-    """Display concordance estimates with their bootstrap uncertainty in a static figure."""
+    """Display concordance estimates with their bootstrap uncertainty in a static figure.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     z=table.sort_values("score")
     with theme():
         fig,ax=_ax("Survival discrimination · conditional bootstrap","C-index",figsize=(8,max(3,len(z)*.42+1.5)))
         y=np.arange(len(z)); ax.hlines(y,z.CI_lower,z.CI_upper,color="#88b8bb",linewidth=2.8); ax.scatter(z.score,y,color=COLORS["teal"],s=52,zorder=3); ax.set_yticks(y,z.index); ax.axvline(.5,ls="--",color=COLORS["muted"])
         return fig
 def stress_heatmap(table):
-    """Render the model-by-scenario performance table as a labeled Matplotlib heat map."""
+    """Render the model-by-scenario performance table as a labeled Matplotlib heat map.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     z=table.copy(); vals=z.to_numpy(float)
     with theme():
         fig,ax=plt.subplots(figsize=(max(6,z.shape[1]*1.3+2),max(3,z.shape[0]*.43+1.3)),constrained_layout=True)
@@ -93,12 +209,41 @@ def stress_heatmap(table):
                 v=vals[i,j]; ax.text(j,i,f"{v:.3f}" if np.isfinite(v) else "NA",ha="center",va="center",color="white" if v>.67 else COLORS["ink"],fontsize=9)
         fig.colorbar(img,ax=ax,label="Mean held-out C-index",shrink=.82); return fig
 def ale_plot(table,feature):
-    """Plot the accumulated local effect of the named predictor against its observed scale."""
+    """Plot the accumulated local effect of the named predictor against its observed scale.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    feature : str
+        Original predictor whose marginal influence is summarized.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     with theme():
         fig,ax=_ax(f"Accumulated local effects · {feature}",feature,"Centered effect")
         ax.plot(table.value,table.ALE,color=COLORS["teal"],lw=2.5,marker="o"); ax.axhline(0,color=COLORS["muted"],ls="--"); return fig
 def km_by_risk(y,risk,groups=4):
-    """Estimate and draw Kaplan–Meier curves by quantile groups of the supplied risk score."""
+    """Estimate and draw Kaplan–Meier curves by quantile groups of the supplied risk score.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    risk : array-like
+        Predicted risk in outcome order. Higher values indicate earlier events.
+    groups : int, default=4
+        Number of risk strata used to display the survival curves.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Static figure ready for display or export with savefig.
+    """
     from .common import survival_target
     t,e=survival_target(y); z=pd.qcut(np.asarray(risk),groups,duplicates="drop")
     with theme():

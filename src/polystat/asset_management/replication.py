@@ -11,7 +11,15 @@ from .portfolio import PERIODS, Portfolio, _frame, _prices, _returns, _solve, _a
 
 
 def _joint(assets, benchmark):
-    """Align component observations and benchmark by date for tracking-error calculations."""
+    """Align component observations and benchmark by date for tracking-error calculations.
+
+    Parameters
+    ----------
+    assets : pandas.DataFrame
+        Component observations by date, one column per tradable asset.
+    benchmark : pandas.Series
+        Dated index levels aligned with the component prices.
+    """
     x, y = _frame(assets,"assets"), _frame(benchmark,"benchmark")
     if y.shape[1] != 1 or not x.index.equals(y.index):
         raise ValueError("Provide one benchmark on exactly the same dates as the assets.")
@@ -19,7 +27,23 @@ def _joint(assets, benchmark):
 
 
 def tracking_error(portfolio_returns, benchmark_returns, periods_per_year=252):
-    """Annualized sample standard deviation of synchronized active simple returns."""
+    """Annualized sample standard deviation of synchronized active simple returns.
+
+    Parameters
+    ----------
+    portfolio_returns : array-like
+        Periodic simple portfolio returns aligned with the benchmark.
+    benchmark_returns : pandas.Series
+        Simple index returns for the same dates as the components.
+    periods_per_year : int, default=252
+        Number of return observations per year used for annualization.
+
+    Returns
+    -------
+    float
+        Annualized sample standard deviation of portfolio minus benchmark returns. A constant return
+        gap has zero tracking error.
+    """
     x,y = _joint(portfolio_returns,benchmark_returns)
     if x.shape[1] != 1 or not np.isfinite(periods_per_year) or periods_per_year <= 0:
         raise ValueError("Expected one portfolio and a positive annualization factor.")
@@ -31,7 +55,26 @@ def tracking_error(portfolio_returns, benchmark_returns, periods_per_year=252):
 
 def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, objective="tracking_error",
                     penalty=0.):
-    """Long-only tracking. With a cap, select the largest fitted weights and refit."""
+    """Long-only tracking. With a cap, select the largest fitted weights and refit.
+
+    Parameters
+    ----------
+    asset_returns : pandas.DataFrame
+        Component observations by date, one column per tradable asset.
+    benchmark_returns : pandas.Series
+        Simple index returns for the same dates as the components.
+    max_assets : int, optional
+        Cap on active components after selection and refitting.
+    objective : str, default='tracking_error'
+        Minimize centered tracking error (tracking_error) or mean squared active return (mse).
+    penalty : float, default=0.0
+        Nonnegative weight on the allocation penalty.
+
+    Returns
+    -------
+    pandas.Series
+        Component fractions summing to one, including zeros for constituents not retained.
+    """
     x,y = _joint(asset_returns, benchmark_returns)
     _returns(x)
     _returns(y)
@@ -48,6 +91,11 @@ def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, object
     def fit(matrix):
         """Fit tracking weights for the current subset of component returns against the aligned
         benchmark.
+
+        Parameters
+        ----------
+        matrix : 2D array-like
+            Quadratic objective matrix for the current subset of assets.
         """
         n = len(matrix)
         if n == 1:
@@ -67,6 +115,21 @@ def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, object
 class BacktestResult:
     """Store a rolling portfolio simulation with dated allocations, realized returns, turnover and
     performance diagnostics.
+
+    Attributes
+    ----------
+    returns : pandas.DataFrame
+        Realized period returns for portfolio and comparison series.
+    growth : pandas.DataFrame
+        Cumulative wealth relative to the starting investment.
+    weights : pandas.DataFrame
+        Capital allocations by asset and rebalance date.
+    trades : pandas.DataFrame
+        Rebalancing activity including turnover and transaction costs.
+    summary : pandas.Series
+        Aggregate results across observations.
+    disclaimer : str, default=DISCLAIMER
+        Scope and limitations to retain when displaying or exporting results.
     """
     returns: pd.DataFrame
     growth: pd.DataFrame
@@ -83,6 +146,42 @@ def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="w
 
     The first trade occurs at the closing price preceding the first test return.
     Costs are per unit traded, including the initial purchase.
+
+    Parameters
+    ----------
+    prices : pandas.DataFrame
+        Price history with dates in rows and one column per asset.
+    benchmark : pandas.Series, optional
+        Dated index levels aligned with the component prices.
+    method : str, default='min_variance'
+        Portfolio optimizer name, equal for equal weights or replication to track the benchmark.
+    freq : str, default='week'
+        Use day, week or month. The default annualization uses 252, 52 or 12 observations
+        respectively.
+    lookback : int, optional
+        Number of past return observations available at each estimation date.
+    rebalance : str, default='month'
+        Trading schedule, one of period, month, quarter or year.
+    cost_bps : float, default=0.0
+        Trading charge in basis points of turnover. Ten basis points equal 0.1%.
+    periods_per_year : int, optional
+        Number of return observations per year used for annualization.
+    covariance : str, default='sample'
+        Use sample for empirical covariance or ledoit_wolf for a shrinkage estimate.
+    **options : dict
+        Additional arguments for the allocation or replication procedure.
+
+    Returns
+    -------
+    BacktestResult
+        Dated net returns, wealth, weight history, trades and summary statistics under the specified
+        rebalance rule.
+
+    Notes
+    -----
+    Fit weights using only information preceding each rebalance. Between trades relative asset
+    returns change the realized weights. For a cost sensitivity, keep the same history, objective
+    and rebalance schedule and change only cost_bps.
     """
     if rebalance not in ("period","month","quarter","year"):
         raise ValueError("Choose period, month, quarter or year rebalancing.")
@@ -157,16 +256,66 @@ def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="w
 def backtest_replication(prices, benchmark, **kwargs):
     """Run benchmark replication on aligned prices using the rolling backtest options supplied in
     kwargs.
+
+    Parameters
+    ----------
+    prices : pandas.DataFrame
+        Price history with dates in rows and one column per asset.
+    benchmark : pandas.Series
+        Dated index levels aligned with the component prices.
+    **kwargs : dict
+        Additional arguments for the allocation or replication procedure.
+
+    Returns
+    -------
+    BacktestResult
+        Dated net returns, wealth, weight history, trades and summary statistics under the specified
+        rebalance rule.
     """
     return backtest_portfolio(prices, benchmark, method="replication", **kwargs)
 
 
 class IndexReplication:
-    """Compatibility interface with an offline constructor and explicit downloads."""
+    """Compatibility interface with an offline constructor and explicit downloads.
+
+    Parameters
+    ----------
+    index_ticker : str, optional
+        Symbol identifying the index to replicate.
+    component_tickers : sequence, optional
+        Symbols available as index constituents.
+    start_date : date-like, optional
+        First eligible date in the price history.
+    end_date : date-like, optional
+        End of the requested observation window.
+    monthly : bool, default=False
+        Use monthly sampling for the replication study.
+    prices : pandas.DataFrame, optional
+        Price history with dates in rows and one column per asset.
+    benchmark : pandas.Series, optional
+        Dated index levels aligned with the component prices.
+    """
     def __init__(self, index_ticker=None, component_tickers=None, start_date=None, end_date=None,
                  monthly=False, *, prices=None, benchmark=None):
         """Configure index and component identifiers or provide local price histories, with optional
         monthly sampling.
+
+        Parameters
+        ----------
+        index_ticker : str, optional
+            Symbol identifying the index to replicate.
+        component_tickers : sequence, optional
+            Symbols available as index constituents.
+        start_date : date-like, optional
+            First eligible date in the price history.
+        end_date : date-like, optional
+            End of the requested observation window.
+        monthly : bool, default=False
+            Use monthly sampling for the replication study.
+        prices : pandas.DataFrame, optional
+            Price history with dates in rows and one column per asset.
+        benchmark : pandas.Series, optional
+            Dated index levels aligned with the component prices.
         """
         self.index_ticker, self.component_tickers = index_ticker, component_tickers
         self.start_date, self.end_date, self.monthly = start_date, end_date, monthly
@@ -177,6 +326,13 @@ class IndexReplication:
     def _set_data(self, prices, benchmark):
         """Align price series and refresh the component and benchmark histories used by the
         replication methods.
+
+        Parameters
+        ----------
+        prices : pandas.DataFrame
+            Price history with dates in rows and one column per asset.
+        benchmark : pandas.Series
+            Dated index levels aligned with the component prices.
         """
         x,b = _joint(prices, benchmark)
         self.portfolio_data = _prices(x,"week")
@@ -185,14 +341,33 @@ class IndexReplication:
         return self.data
 
     def get_data(self):
-        """Fetch the configured benchmark and component prices over the selected date range."""
+        """Fetch the configured benchmark and component prices over the selected date range.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Synchronized component and benchmark histories retained on the instance.
+        """
         names = _tickers(self.component_tickers)
         ticker = self.index_ticker.upper()
         data = download_prices(names+[ticker],self.start_date,self.end_date).dropna()
         return self._set_data(data[names],data[ticker])
 
     def get_sub_data(self, start_date, end_date):
-        """Restrict the stored histories to a dated estimation or evaluation window."""
+        """Restrict the stored histories to a dated estimation or evaluation window.
+
+        Parameters
+        ----------
+        start_date : date-like
+            First eligible date in the price history.
+        end_date : date-like
+            End of the requested observation window.
+
+        Returns
+        -------
+        tuple
+            Component and index histories restricted to the requested dates.
+        """
         if self.data is None:
             self.get_data()
         self.portfolio_data = self.data["portfolio_data"].loc[start_date:end_date]
@@ -203,6 +378,26 @@ class IndexReplication:
     def calculate_tracking_error(weights, benchmark_returns, portfolio_returns, rho_b_p=None, period=52):
         """Compute annualized tracking risk from benchmark and component returns, weights and
         optional correlation.
+
+        Parameters
+        ----------
+        weights : array-like
+            Holdings used to combine component returns into the portfolio series.
+        benchmark_returns : pandas.Series
+            Simple index returns for the same dates as the components.
+        portfolio_returns : 2D array-like
+            Component return observations in weight order.
+        rho_b_p : None, optional
+            Reserved compatibility argument. Omit because dependence is estimated from paired
+            observations.
+        period : int, default=52
+            Annualization factor in observations per year.
+
+        Returns
+        -------
+        float
+            Annualized sample standard deviation of portfolio minus benchmark returns. A constant
+            return gap has zero tracking error.
         """
         if rho_b_p is not None:
             raise ValueError("Tracking error uses realized paired returns. Omit rho_b_p.")
@@ -212,6 +407,24 @@ class IndexReplication:
     def optimize_tracking_error(self, train_benchmark, train_portfolio, tol=1e-6, max_assets=40):
         """Minimize tracking error on the supplied estimation window with at most max_assets active
         components.
+
+        Parameters
+        ----------
+        train_benchmark : pandas.Series
+            Benchmark index levels on the same dates as the component prices.
+        train_portfolio : pandas.DataFrame
+            Component prices by date. Period returns are computed from these levels before fitting
+            weights.
+        tol : float, default=1e-06
+            Compatibility parameter retained in the signature. The delegated replicate_index
+            calculation does not use this value.
+        max_assets : int, default=40
+            Cap on active components after selection and refitting.
+
+        Returns
+        -------
+        dict
+            Replication weights keyed by constituent identifier.
         """
         x,b = _joint(train_portfolio,train_benchmark)
         rx = _prices(x).pct_change(fill_method=None).iloc[1:]
@@ -221,6 +434,21 @@ class IndexReplication:
     def run_backtest(self, max_assets=40, *, lookback=52, cost_bps=0.):
         """Simulate rolling index replication using only the preceding lookback periods and charging
         cost_bps on trading.
+
+        Parameters
+        ----------
+        max_assets : int, default=40
+            Cap on active components after selection and refitting.
+        lookback : int, default=52
+            Number of past return observations available at each estimation date.
+        cost_bps : float, default=0.0
+            Trading charge in basis points of turnover. Ten basis points equal 0.1%.
+
+        Returns
+        -------
+        tuple
+            Summary table and cumulative performance of the portfolio and benchmark over the
+            held-out periods.
         """
         if self.data is None:
             self.get_data()

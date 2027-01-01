@@ -7,7 +7,21 @@ from .portfolio import _align
 
 
 def stress_portfolio(weights, stress):
-    """Instantaneous equity stress. Issuer contributions sum to the portfolio return."""
+    """Instantaneous equity stress. Issuer contributions sum to the portfolio return.
+
+    Parameters
+    ----------
+    weights : array-like
+        Capital fractions in asset order, matched by label when supplied as a Series.
+    stress : ClimateStress
+        Issuer-level shocks and scenario metadata, aligned by issuer identifier.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Weight, stressed return and signed contribution for each issuer. Sum contribution to obtain
+        the portfolio return.
+    """
     if not isinstance(weights, pd.Series) or weights.empty:
         raise ValueError("Provide a nonempty Series of weights by issuer.")
     w = _align(weights, weights.index)
@@ -21,12 +35,46 @@ def optimize_esg(portfolio, intensity, *, carbon_budget, scores=None, min_esg=No
 
     All issuer inputs must be fully covered labelled Series. Carbon budget is a
     weighted intensity ceiling, not a financed-emissions target. Return Allocation.
+
+    Parameters
+    ----------
+    portfolio : Portfolio
+        Estimated investment universe supplying expected returns and covariance.
+    intensity : array-like
+        Carbon intensity per asset in the same units as the budget.
+    carbon_budget : float
+        Maximum weighted portfolio carbon intensity.
+    scores : array-like, optional
+        Model outputs in the order of the corresponding observations.
+    min_esg : float, optional
+        Lower bound on the weighted portfolio score.
+    excluded : sequence, optional
+        Asset labels whose weights must be zero.
+    max_weight : float, default=1.0
+        Largest capital fraction allowed for one asset.
+    target_return : float, optional
+        Minimum annual expected return expressed as a decimal.
+    benchmark : array-like, optional
+        Reference asset weights used to minimize active rather than absolute variance.
+
+    Returns
+    -------
+    Allocation
+        Feasible weights and annual risk statistics for the constrained universe.
     """
     names = portfolio.mu.index
     n = len(names)
 
     def vector(v, high=None):
-        """Align an asset-level constraint vector to portfolio labels before optimization."""
+        """Align an asset-level constraint vector to portfolio labels before optimization.
+
+        Parameters
+        ----------
+        v : array-like
+            Values to reorder to match the investment universe.
+        high : float, optional
+            Upper admissible component value.
+        """
         if (not isinstance(v, pd.Series) or not v.index.is_unique or set(v.index) != set(names)
                 or v.isna().any()):
             raise ValueError("Require complete ESG data with matching issuer labels.")

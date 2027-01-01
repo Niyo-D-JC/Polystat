@@ -11,7 +11,14 @@ import polystat as ps
 
 
 def build():
-    """Create a cointegrated pair with gaps, then contrast imputers on synthetic credit predictors."""
+    """Generate a paired time-series study and a credit missing-data comparison.
+
+    Yields
+    ------
+    str or Path
+        Generated notebook path in execution order. Iteration rewrites the synthetic series CSV and
+        the two demonstration notebooks.
+    """
     data, books = ROOT / "data", ROOT / "notebooks"
     rng = np.random.default_rng(42)
     n = 200
@@ -23,6 +30,19 @@ def build():
     frame = pd.DataFrame(dict(date=pd.date_range("2020-01-01", periods=n), facteur=factor, mesure=y))
     frame.loc[[38, 39, 93, 154], "facteur"] = np.nan
     frame.loc[[53, 166], "mesure"] = np.nan
+    # Variante pour remplacer la simulation par une série locale, sans écraser le CSV de démonstration.
+    # frame = pd.read_excel(data / "series.xlsx", sheet_name="Historique", parse_dates=["date"])
+    # frame = frame.sort_values("date").rename(columns={"valeur": "mesure", "indice": "facteur"})
+    # etude = ps.time_series_study(frame, target="mesure", time_col="date", features=["facteur"],
+    #                              models=["arima", "arimax"], horizons=[1, 5], origins=5,
+    #                              imputation="ffill", target_fill="ffill")
+    # print(etude.metrics)
+    # return
+    # Variante de volatilité sur les rendements logarithmiques de clôture des séances fournies.
+    # cours = pd.read_csv(data / "starter_market.csv", parse_dates=["date"]).sort_values("date")
+    # rendements = np.log(cours["close"]).diff().dropna()
+    # garch = ps.VolatilityModel("garch", p=1, q=1, distribution="t").fit(rendements)
+    # print(garch.forecast(steps=5))
     source = data / "starter_dynamics.csv"
     frame.to_csv(source, index=False, lineterminator="\n")
     yield ps.starter_notebook(source, books / "23_series_temporelles.ipynb", task="time_series",

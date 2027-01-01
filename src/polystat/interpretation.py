@@ -33,7 +33,41 @@ _HYPOTHESES = {
 
 def interpret_test(test, p_value, *, q_value=None, alpha=.05, effect=None, materiality=None,
                    interval=None, null_value=0., n=None, min_expected=None, hypothesis=None):
-    """Distinguish statistical, practical and inconclusive evidence. Use adjusted p if supplied."""
+    """Distinguish statistical, practical and inconclusive evidence. Use adjusted p if supplied.
+
+    Parameters
+    ----------
+    test : str
+        Name of the statistical test whose null hypothesis and effect are being assessed.
+    p_value : float
+        Raw and multiplicity-adjusted significance probabilities respectively. Use the adjusted
+        value when available.
+    q_value : float, optional
+        Raw and multiplicity-adjusted significance probabilities respectively. Use the adjusted
+        value when available.
+    alpha : float, default=0.05
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+    effect : float, optional
+        Signed effect on the scale of the estimand.
+    materiality : float, optional
+        Minimum effect magnitude considered relevant in the application.
+    interval : pair, optional
+        Lower and upper confidence limits for the effect.
+    null_value : float, default=0.0
+        Effect specified by the null hypothesis, often zero for a difference or one for a ratio.
+    n : int, optional
+        Number of observations.
+    min_expected : float, optional
+        Smallest expected contingency-cell count used to assess the asymptotic approximation.
+    hypothesis : str, optional
+        Statement of the null hypothesis being assessed.
+
+    Returns
+    -------
+    str
+        Local narrative covering the statistical decision, effect magnitude when supplied and limits
+        on interpretation.
+    """
     if not 0 < alpha < 1 or materiality is not None and (not np.isfinite(materiality) or materiality < 0):
         raise ValueError("Invalid threshold.")
     key = str(test).strip().lower().replace("-", "_")
@@ -78,7 +112,32 @@ def interpret_test(test, p_value, *, q_value=None, alpha=.05, effect=None, mater
 
 def interpret_tests(table, *, test=None, p_col="p_value", effect_col=None, q_col=None,
                     alpha=.05, materiality=None, hypothesis=None):
-    """Interpret a family of tests with supplied q-values or BH adjustment."""
+    """Interpret a family of tests with supplied q-values or BH adjustment.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    test : str, optional
+        Name of the statistical test whose null hypothesis and effect are being assessed.
+    p_col : str, default='p_value'
+        Field containing the raw p-value, effect estimate or adjusted p-value respectively.
+    effect_col : str, optional
+        Field containing the raw p-value, effect estimate or adjusted p-value respectively.
+    q_col : str, optional
+        Field containing the raw p-value, effect estimate or adjusted p-value respectively.
+    alpha : float, default=0.05
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+    materiality : float, optional
+        Minimum effect magnitude considered relevant in the application.
+    hypothesis : str, optional
+        Statement of the null hypothesis being assessed.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Original test results with a separate interpretation for each row.
+    """
     out = as_frame(table)
     p = pd.to_numeric(out[p_col], errors="raise").to_numpy(float)
     if np.isinf(p).any() or ((p < 0) | (p > 1)).any():
@@ -94,12 +153,47 @@ def interpret_tests(table, *, test=None, p_col="p_value", effect_col=None, q_col
 
 def recommend_methods(data, *, target, features, time_col=None, group_col=None, domain_col=None,
                       parameter=None):
-    """Transparent rules on the development sample, with measured triggers."""
+    """Transparent rules on the development sample, with measured triggers.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    target : str
+        Name of the response column to be explained or predicted.
+    features : sequence of str
+        Names of the variables to use, in design order.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    domain_col : str, optional
+        Population label identifying the source, site or deployment domain.
+    parameter : str, optional
+        Risk measure under review, such as pd for default probability or lgd for loss severity.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Diagnostic triggers, modeling options and checks to perform before implementation.
+    """
     frame = as_frame(data)
     predictors = frame[list(features)]
     items = []
     def add(trigger, value, method, check):
-        """Append one data-driven recommendation with its observed trigger and required verification."""
+        """Append one data-driven recommendation with its observed trigger and required verification.
+
+        Parameters
+        ----------
+        trigger : str
+            Diagnostic condition motivating the recommendation.
+        value : object
+            Observed diagnostic supporting the recommendation.
+        method : str
+            Candidate analysis suggested by the evidence.
+        check : str
+            Follow-up condition to verify before adopting the method.
+        """
         items.append(dict(trigger=trigger, value=value, recommendation=method, verification=check))
 
     if isinstance(target, (tuple, list)):
@@ -164,6 +258,29 @@ def local_explanation(predict, observation, reference, *, groups=None, permutati
 
     The callable returns one score per row. Only use row-local prediction functions.
     Groups must cover all predictors to keep the additive reconciliation exact.
+
+    Parameters
+    ----------
+    predict : callable
+        Function mapping a predictor table to one prediction per row.
+    observation : pandas.DataFrame
+        Single case being explained and single baseline case respectively, with matching fields.
+    reference : pandas.DataFrame
+        Single case being explained and single baseline case respectively, with matching fields.
+    groups : mapping, optional
+        Feature families mapped to columns that must be perturbed together.
+    permutations : int, default=128
+        Number of random permutations used to approximate the statistic.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    batch_size : int, default=2048
+        Maximum number of observations processed together in one batch.
+
+    Returns
+    -------
+    object
+        Signed contributions reconciling the prediction difference between this case and the
+        selected reference.
     """
     a, b = as_frame(reference), as_frame(observation)
     if (len(a) != 1 or len(b) != 1 or set(a) != set(b) or a.empty

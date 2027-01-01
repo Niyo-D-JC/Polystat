@@ -56,12 +56,24 @@ refreshMarket();
 
 
 def _origin(snapshot):
-    """Identify the market feed associated with a snapshot for presentation."""
+    """Identify the market feed associated with a snapshot for presentation.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    """
     return str(snapshot.analysis.indicators.index[-1].date())
 
 
 def _page(snapshot):
-    """Render the local monitoring page with the initial snapshot and its refresh controls."""
+    """Render the local monitoring page with the initial snapshot and its refresh controls.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    """
     studio = Dashboard("Polystat | Marchés", DISCLAIMER)
     html = add_market_section(studio, snapshot).to_html()
     banner = (f'<div id="stream" data-origin="{_origin(snapshot)}" style="padding:10px 4%;'
@@ -76,6 +88,17 @@ def _page(snapshot):
 def _state(snapshot, error, since, limit):
     """Serialize recent price updates, source status and any provider error for a bounded client
     refresh.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    error : str
+        Most recent provider error to surface in the local display.
+    since : object
+        Timestamp of the latest change to the live state.
+    limit : int
+        Maximum number of chart observations to include.
     """
     t = snapshot.received.isoformat()
     result = dict(origin=_origin(snapshot), received=t, status=snapshot.status, error=error, limit=limit)
@@ -87,7 +110,15 @@ def _state(snapshot, error, since, limit):
 
 
 def _handler(state, limit):
-    """Build an HTTP request handler closing over the live state and its response size limit."""
+    """Build an HTTP request handler closing over the live state and its response size limit.
+
+    Parameters
+    ----------
+    state : object
+        Shared stream state read by the local HTTP handler.
+    limit : int
+        Maximum number of chart observations to include.
+    """
     from urllib.parse import parse_qs, urlsplit
 
     class Handler(BaseHTTPRequestHandler):
@@ -120,14 +151,35 @@ def _handler(state, limit):
             self.wfile.write(data)
 
         def log_message(self, *args):
-            """Control request logging for the embedded market server."""
+            """Control request logging for the embedded market server.
+
+            Parameters
+            ----------
+            *args : sequence
+                Standard HTTP access-log arguments, deliberately ignored by the local handler.
+            """
             pass
 
     return Handler
 
 
 def serve_market(symbol="BTC/USD", *, provider="kraken", interval=15, port=8765, refresh=60):
-    """Serve on loopback until interrupted. Recover the full history on reconnect."""
+    """Serve on loopback until interrupted. Recover the full history on reconnect.
+
+    Parameters
+    ----------
+    symbol : str, default='BTC/USD'
+        Instrument identifier used for the series and display labels.
+    provider : str, default='kraken'
+        External quote source, kraken or twelve. Fetching requires network access.
+    interval : int, default=15
+        Chart interval in minutes, one of 1, 5, 15, 30, 60, 240 or 1440. Estimation uses daily
+        closes.
+    port : int, default=8765
+        Local loopback port for the dashboard.
+    refresh : float, default=60
+        Seconds between provider polls, at least 15 for watch_market.
+    """
     options = dict(provider=provider, interval=interval, refresh=refresh)
     stream = watch_market(symbol, **options)
     state = [(next(stream), "")]

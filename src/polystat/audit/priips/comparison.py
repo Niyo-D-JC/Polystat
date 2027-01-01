@@ -17,14 +17,26 @@ REQUIRED = ("category",*SCENARIOS,*(s+"_return" for s in SCENARIOS),"mrm","sri",
 
 
 def _unit(metric):
-    """Distinguish dimensionless classes, percentages in decimal form and monetary units."""
+    """Distinguish dimensionless classes, percentages in decimal form and monetary units.
+
+    Parameters
+    ----------
+    metric : str
+        Identifier of the statistic to measure or reconcile.
+    """
     if metric in {"category","sri","mrm"}:
         return "class"
     return "ratio" if metric.endswith("_return") or metric in ("vev","riy") else "amount"
 
 
 def _alternative(metric):
-    """Return a targeted additional audit procedure per risk family."""
+    """Return a targeted additional audit procedure per risk family.
+
+    Parameters
+    ----------
+    metric : str
+        Identifier of the statistic to measure or reconcile.
+    """
     if metric=="category":
         return "Reprendre l’arbre de classement depuis les conditions définitives et la liste des exceptions."
     if metric in ("sri","mrm","vev"):
@@ -35,7 +47,25 @@ def _alternative(metric):
 
 
 def _diagnosis(metric,producer,terms,policy,seed,paths,stats):
-    """List observed differences only. A difference is not proof of causation."""
+    """List observed differences only. A difference is not proof of causation.
+
+    Parameters
+    ----------
+    metric : str
+        Identifier of the statistic to measure or reconcile.
+    producer : dict
+        Producer assumptions used to investigate reconciliation differences.
+    terms : dict
+        Dated contractual terms and product facts supplied in the dossier.
+    policy : dict
+        Explicit calculation conventions and thresholds supplied for the reference date.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    stats : dict
+        Intermediate diagnostics from the scenario recalculation.
+    """
     if not producer:
         return "Justification du producteur absente. Cause indéterminée."
     keys = {"as_of":terms.get("as_of"),"payoff":terms.get("payoff")}
@@ -61,7 +91,37 @@ def _diagnosis(metric,producer,terms,policy,seed,paths,stats):
 
 
 def compare_dic(data,values,terms,policy,producer,seed,paths,stats,tolerances,issues):
-    """Perform a full outer reconciliation including missing or unsupported line items."""
+    """Perform a full outer reconciliation including missing or unsupported line items.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Transcribed DIC amounts and metrics, preserving reported precision and source references.
+    values : mapping
+        Recomputed metrics keyed by the same identifiers as the DIC.
+    terms : dict
+        Dated contractual terms and product facts supplied in the dossier.
+    policy : dict
+        Explicit calculation conventions and thresholds supplied for the reference date.
+    producer : dict
+        Producer assumptions used to investigate reconciliation differences.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    stats : dict
+        Intermediate diagnostics from the scenario recalculation.
+    tolerances : dict
+        Absolute tolerance per published metric, in that metric’s reporting units.
+    issues : list
+        Missing inputs, unsupported cases or numerical failures to retain in the review.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Reconciliation by metric. Gap equals recalculated minus stated value in the indicated unit.
+        Missing evidence remains unresolved.
+    """
     if "metric" not in data:
         if len(data):
             issues.append("dic.csv sans colonne metric")
@@ -127,7 +187,20 @@ def compare_dic(data,values,terms,policy,producer,seed,paths,stats,tolerances,is
 
 
 def locate_control(root,row):
-    """Resolve explicit line/cell or a unique DIC:<id> marker in a local Python file or notebook."""
+    """Resolve explicit line/cell or a unique DIC:<id> marker in a local Python file or notebook.
+
+    Parameters
+    ----------
+    root : str or Path
+        Local dossier containing the submitted evidence.
+    row : mapping
+        One declared exercise or control with its identifiers and supporting details.
+
+    Returns
+    -------
+    dict
+        File fingerprint and source coordinates of the control, including its code excerpt.
+    """
     filename = row.get("evidence")
     if not isinstance(filename,str) or not filename or Path(filename).name!=filename or ":" in filename:
         raise ValueError("Nom de pièce locale absent ou invalide.")
@@ -159,8 +232,29 @@ def locate_control(root,row):
     return dict(file=filename,cell=cell,line=number,excerpt=text,sha256=digest(path))
 
 
-def challenge_controls(root,controls,comparison,issues,as_of):
-    """Assess controls individually. A code excerpt alone cannot demonstrate actual execution."""
+def challenge_controls(root,controls,comparison,issues,as_of,*,journal):
+    """Assess controls individually. A code excerpt alone cannot demonstrate actual execution.
+
+    Parameters
+    ----------
+    root : str or Path
+        Local dossier containing the submitted evidence.
+    controls : table-like
+        Documented controls and associated test evidence.
+    comparison : pandas.DataFrame
+        Published and independently recomputed values, gaps and assessment status.
+    issues : list
+        Missing inputs, unsupported cases or numerical failures to retain in the review.
+    as_of : date-like
+        Information cutoff. Exclude data that became available after this date.
+    journal : list
+        Log of source checks, exceptions and review decisions.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Test objectives, supporting evidence, limitations, alternatives and conclusions by control.
+    """
     records = []
     if not len(controls):
         issues.append("Registre des contrôles absent ou vide.")
@@ -187,15 +281,14 @@ def challenge_controls(root,controls,comparison,issues,as_of):
         if not gaps:
             # Evidence of performance must itself be a bound, dated artifact.
             try:
-                log = root/"executions.csv"
-                if not log.is_file() or log.is_symlink() or log.resolve().parent!=root:
+                logs,record,_ = journal
+                if record["status"]!="lu":
                     raise ValueError("Journal d’exécution absent")
-                logs = pd.read_csv(log,dtype=str)
                 runs = logs[(logs.id==str(row["id"]))&(logs.sha256==proof["sha256"])&
                             (logs.as_of==as_of)]
                 if len(runs)!=1 or runs.iloc[0].result!="pass":
                     raise ValueError("Exécution datée non rapprochée")
-                proof.update(run_ref=f"executions.csv enregistrement {runs.index[0]+1}",run_sha256=digest(log))
+                proof.update(run_ref=f"executions.csv enregistrement {runs.index[0]+1}",run_sha256=record["sha256"])
                 conclusion = "satisfaisant"
             except (ValueError,KeyError,AttributeError,OSError) as exc:
                 gaps.append(str(exc))
@@ -206,10 +299,43 @@ def challenge_controls(root,controls,comparison,issues,as_of):
     return pd.DataFrame(records)
 
 def draft_findings(comparison,controls,models,issues):
-    """Separate measured discrepancies, missing evidence and model sensitivity reservations."""
+    """Separate measured discrepancies, missing evidence and model sensitivity reservations.
+
+    Parameters
+    ----------
+    comparison : pandas.DataFrame
+        Published and independently recomputed values, gaps and assessment status.
+    controls : table-like
+        Documented controls and associated test evidence.
+    models : pandas.DataFrame
+        Independent valuations used only to assess pricing sensitivity.
+    issues : list
+        Missing inputs, unsupported cases or numerical failures to retain in the review.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Draft findings, causes, impacts, recommendations, severity and proof for analyst review.
+    """
     rows = []
     def add(fact,cause,impact,recommendation,severity,proof):
-        """Keep a deterministic six-column draft for subsequent human review."""
+        """Keep a deterministic six-column draft for subsequent human review.
+
+        Parameters
+        ----------
+        fact : str
+            Observed deficiency or discrepancy.
+        cause : str
+            Supported explanation or remaining uncertainty about the cause.
+        impact : str
+            Potential consequence of the finding.
+        recommendation : str
+            Proposed corrective action.
+        severity : str
+            Criticality assigned for human review.
+        proof : str
+            Reference to evidence supporting this draft finding.
+        """
         rows.append(dict(finding=fact,cause=cause,impact=impact,recommendation=recommendation,
                          severity=severity,proof_refs=proof))
     for row in comparison.itertuples():

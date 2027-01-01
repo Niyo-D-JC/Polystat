@@ -14,6 +14,13 @@ OHLC = ["open", "high", "low", "close"]
 def _bars(frame, *, daily):
     """Normalize and validate dated OHLC bars, enforcing unique ascending dates, price consistency
     and optional volume support.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Chronological bars with open, high, low and close prices, plus volume when available.
+    daily : bool
+        Apply daily spacing and timestamp checks.
     """
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError("Un tableau OHLC non vide est nécessaire.")
@@ -47,6 +54,13 @@ def _wilder(series, n=14):
     # Seed with an arithmetic mean, then apply Wilder smoothing.
     """Compute Wilder smoothing from an initial arithmetic mean and recursive updates over observed
     values.
+
+    Parameters
+    ----------
+    series : pandas.Series
+        Ordered observations for one variable.
+    n : int, default=14
+        Number of observations.
     """
     valid = series.dropna()
     if len(valid) < n:
@@ -57,7 +71,19 @@ def _wilder(series, n=14):
 
 
 def market_indicators(frame):
-    """Past-only indicators, also suitable for intraday candles."""
+    """Past-only indicators, also suitable for intraday candles.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Chronological bars with open, high, low and close prices, plus volume when available.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Closed bars with technical and candle indicators. Initial gaps indicate insufficient
+        lookback history.
+    """
     z = _bars(frame, daily=False)
     c, o = z.close, z.open
     z["return"] = c.pct_change()
@@ -103,6 +129,13 @@ def market_indicators(frame):
 def _pattern_stats(z, week):
     """Summarize subsequent returns for historical candle patterns using only completed forward
     windows.
+
+    Parameters
+    ----------
+    z : pandas.DataFrame
+        Validated bars and the indicators computed from them.
+    week : int
+        Number of observations corresponding to the weekly horizon.
     """
     future = z.close.shift(-week)/z.close-1
     rows = []
@@ -114,7 +147,15 @@ def _pattern_stats(z, week):
 
 
 def _insights(z, scores):
-    """Generate local French observations from recent indicators and historical model errors."""
+    """Generate local French observations from recent indicators and historical model errors.
+
+    Parameters
+    ----------
+    z : pandas.DataFrame
+        Validated bars and the indicators computed from them.
+    scores : array-like
+        Model outputs in the order of the corresponding observations.
+    """
     row, prev = z.iloc[-1], z.iloc[-2]
     spread = row.sma20/row.sma50-1
     position = ("au-dessus de la résistance" if row.close > row.resistance else
@@ -148,6 +189,28 @@ def _insights(z, scores):
 class MarketAnalysis:
     """Collect symbol, calendar, indicators, forecasts, performance and pattern summaries. When
     requested, errors stores the actual outcomes and predictions by historical origin.
+
+    Attributes
+    ----------
+    symbol : str
+        Instrument identifier used for the series and display labels.
+    calendar : str
+        Sessions use 1, 5 and 21 observations for the three horizons. The 24/7 calendar uses 1, 7
+        and 30 daily observations.
+    indicators : pandas.DataFrame
+        Technical indicators by observation date, including initial warm-up gaps.
+    forecasts : pandas.DataFrame
+        Projected prices or returns by model and forecast horizon.
+    backtest : pandas.DataFrame
+        Historical forecast errors scored on later realized prices.
+    patterns : pandas.DataFrame
+        Detected candle configurations and subsequent return diagnostics.
+    observations : tuple[str, ...]
+        Statistical observations for review, without investment recommendations.
+    disclaimer : str, default=DISCLAIMER
+        Scope and limitations to retain when displaying or exporting results.
+    errors : pandas.DataFrame | None, optional
+        Prediction errors retained for historical checks.
     """
     symbol: str
     calendar: str
@@ -168,7 +231,33 @@ class MarketAnalysis:
 
 
 def analyze_market(frame, symbol="Série", *, calendar="sessions", include_history=False):
-    """Analyze daily closed OHLC[V] bars, oldest first. No data fetching."""
+    """Analyze daily closed OHLC[V] bars, oldest first. No data fetching.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Chronological bars with open, high, low and close prices, plus volume when available.
+    symbol : str, default='Série'
+        Instrument identifier used for the series and display labels.
+    calendar : str, default='sessions'
+        Sessions use 1, 5 and 21 observations for the three horizons. The 24/7 calendar uses 1, 7
+        and 30 daily observations.
+    include_history : bool, default=False
+        Retain individual backtest observations as well as summary scores.
+
+    Returns
+    -------
+    MarketAnalysis
+        Forecasts, historical errors, patterns and statistical observations for one series. Inspect
+        backtest performance before interpreting any directional signal.
+
+    Notes
+    -----
+    Only use bars that have closed by the valuation time. The forecast horizons count observations.
+    Sessions use one, five and twenty-one bars. A continuously traded series uses one, seven and
+    thirty daily bars. Patterns and projections describe behavior in the supplied history and are
+    not investment recommendations.
+    """
     if calendar not in HORIZONS:
         raise ValueError("Calendrier attendu : sessions ou 24/7.")
     bars = _bars(frame, daily=True)

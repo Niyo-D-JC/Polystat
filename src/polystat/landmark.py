@@ -12,6 +12,15 @@ from .features import HistoryFeatures, longitudinal_features, _anchors, _columns
 def _require(frame, columns, name):
     """Check that a named source table contains every field required to construct the prediction
     snapshot.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    columns : sequence of str
+        Names of the variables to use, in design order.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
     """
     if not isinstance(frame, pd.DataFrame) or not frame.columns.is_unique:
         raise ValueError(f"{name} must be a DataFrame with unique columns.")
@@ -29,6 +38,36 @@ class LandmarkFeatures(BaseEstimator):
     can override the source table (table) and foreign key (id_col). All times
     and windows must share the same numeric unit. Baseline fields are assumed
     known at the cutoff. Only target() reads the two outcome columns.
+
+    Parameters
+    ----------
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    anchor : float or str, default=0.0
+        Prediction cutoff shared across entities or name of a per-entity cutoff column.
+    baseline : sequence of str, default=()
+        Baseline fields already known at prediction time, optionally renamed.
+    measurements : mapping, optional
+        Named specifications of repeated measurements and event histories respectively.
+    histories : mapping, optional
+        Named specifications of repeated measurements and event histories respectively.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    event_col : str, optional
+        Event indicator paired with the follow-up duration.
+    domain_col : str, optional
+        Population label identifying the source, site or deployment domain.
+    recipe : FeatureRecipe, optional
+        Additional operations applied to predictors assembled at the cutoff.
+
+    Attributes
+    ----------
+    histories_ : mapping
+        Fitted history encoders by source.
+    train_ids_ : object
+        Identifiers seen during construction, used for overlap checks.
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
     """
 
     def __init__(self, id_col, *, anchor=0., baseline=(), measurements=None,
@@ -36,6 +75,27 @@ class LandmarkFeatures(BaseEstimator):
                  recipe=None):
         """Configure entity identifiers, availability cutoffs, baseline fields, longitudinal sources,
         outcome roles and an optional feature recipe.
+
+        Parameters
+        ----------
+        id_col : str
+            Unique observation or entity key used to align records across tables.
+        anchor : float or str, default=0.0
+            Prediction cutoff shared across entities or name of a per-entity cutoff column.
+        baseline : sequence of str, default=()
+            Baseline fields already known at prediction time, optionally renamed.
+        measurements : mapping, optional
+            Named specifications of repeated measurements and event histories respectively.
+        histories : mapping, optional
+            Named specifications of repeated measurements and event histories respectively.
+        time_col : str, optional
+            Observation timestamp used for chronological ordering.
+        event_col : str, optional
+            Event indicator paired with the follow-up duration.
+        domain_col : str, optional
+            Population label identifying the source, site or deployment domain.
+        recipe : FeatureRecipe, optional
+            Additional operations applied to predictors assembled at the cutoff.
         """
         self.id_col = id_col
         self.anchor = anchor
@@ -48,7 +108,13 @@ class LandmarkFeatures(BaseEstimator):
         self.recipe = recipe
 
     def _cutoffs(self, base):
-        """Resolve one observation cutoff per entity from the configured anchor."""
+        """Resolve one observation cutoff per entity from the configured anchor.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+        """
         roles = [self.id_col, self.time_col, self.event_col, self.domain_col]
         required = [self.id_col]
         if isinstance(self.anchor, str):
@@ -63,14 +129,36 @@ class LandmarkFeatures(BaseEstimator):
         return _anchors(base, self.id_col, self.anchor)
 
     def domains(self, base):
-        """Return the domain labels indexed like the feature matrix."""
+        """Return the domain labels indexed like the feature matrix.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+
+        Returns
+        -------
+        pandas.Series
+            Population label indexed by entity at the prediction cutoff.
+        """
         if self.domain_col is None:
             raise ValueError("Specify domain_col to extract domains.")
         _require(base, [self.domain_col], "base")
         return base[self.domain_col].set_axis(self._cutoffs(base).index)
 
     def target(self, base):
-        """Return positive time from cutoff to outcome or censoring, and 0/1 event."""
+        """Return positive time from cutoff to outcome or censoring, and 0/1 event.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Follow-up duration and event flag for the eligible landmark population.
+        """
         if self.time_col is None or self.event_col is None:
             raise ValueError("Specify time_col and event_col to build a target.")
         cutoffs = self._cutoffs(base)
@@ -84,6 +172,19 @@ class LandmarkFeatures(BaseEstimator):
     def _table(self, tables, name, key, fields, ids):
         """Select and validate the requested source fields and restrict records to the current entity
         identifiers.
+
+        Parameters
+        ----------
+        tables : dict
+            Named result tables, keyed by diagnostic or report section.
+        name : str
+            Human-readable identifier used in tables and diagnostic messages.
+        key : str
+            Join key identifying the entity in the source history.
+        fields : sequence of str
+            Required measurement or event attributes.
+        ids : array-like
+            Row identifiers paired with predictions before any submission reordering.
         """
         if name not in tables:
             raise ValueError(f"Missing auxiliary table {name!r}.")
@@ -99,6 +200,17 @@ class LandmarkFeatures(BaseEstimator):
     def _assemble(self, base, tables, *, fitting, require_new_ids=False):
         """Assemble baseline, measurement and event aggregates as of each cutoff, fitting or reusing
         the historical vocabularies.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+        tables : dict
+            Named result tables, keyed by diagnostic or report section.
+        fitting : bool
+            True while learning the transformation, false when reusing the fitted rules.
+        require_new_ids : bool, default=False
+            Reject overlap with fitted entities when an independent cohort is required.
         """
         cutoffs = self._cutoffs(base)
         if require_new_ids and cutoffs.index.isin(self.train_ids_).any():
@@ -159,18 +271,58 @@ class LandmarkFeatures(BaseEstimator):
         return features
 
     def fit_transform(self, base, tables=None):
-        """Learn history levels on past training records and return the training matrix."""
+        """Learn history levels on past training records and return the training matrix.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+        tables : dict, optional
+            Named result tables, keyed by diagnostic or report section.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Predictor rows indexed by entity, assembled from information available at each cutoff.
+        """
         return self._assemble(base, tables, fitting=True)
 
     def fit(self, base, tables=None):
         """Learn the as-of schema and category levels on the reference entities and their historical
         tables. Return self for subsequent transformation.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+        tables : dict, optional
+            Named result tables, keyed by diagnostic or report section.
+
+        Returns
+        -------
+        LandmarkFeatures
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         self.fit_transform(base, tables)
         return self
 
     def transform(self, base, tables=None, *, require_new_ids=False):
-        """Reuse training columns. Optionally require an independent set of entities."""
+        """Reuse training columns. Optionally require an independent set of entities.
+
+        Parameters
+        ----------
+        base : pandas.DataFrame
+            Master records with one row per entity and any required cutoff fields.
+        tables : dict, optional
+            Named result tables, keyed by diagnostic or report section.
+        require_new_ids : bool, default=False
+            Reject overlap with fitted entities when an independent cohort is required.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Predictor rows indexed by entity, assembled from information available at each cutoff.
+        """
         check_is_fitted(self, "columns_")
         features = self._assemble(base, tables, fitting=False, require_new_ids=require_new_ids)
         if list(features.columns) != self.columns_:

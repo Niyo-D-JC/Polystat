@@ -14,12 +14,28 @@ from polystat import add_market_section, analyze_market
 from polystat.demo_data import market_demo
 
 def build(path):
+    """Assemble credit scoring, survival analysis and market diagnostics on simulated inputs.
+
+    Parameters
+    ----------
+    path : str or Path
+        Destination file. Use a new name to preserve an earlier report or submission.
+
+    Returns
+    -------
+    str or Path
+        Exported HTML dashboard. Selected static charts are also saved to its sibling preview
+        directory.
+    """
     X,y,dates=credit_demo(); Xtr,Xte,Xoot=X.iloc[:720],X.iloc[720:960],X.iloc[960:]
     ytr,yte,yoot=y.iloc[:720],y.iloc[720:960],y.iloc[960:]
     credit=Scorecard().fit(Xtr,ytr)
     cv=pd.DataFrame({"Train (apparent)":credit.evaluate(Xtr,ytr),"Test":credit.evaluate(Xte,yte),"OOT":credit.evaluate(Xoot,yoot)}).T
     importance=grouped_permutation(credit.predict,Xoot,yoot,roc_auc_score,repeats=8)
     grade=credit.grade_report(Xoot,yoot)
+    # Variante pour examiner le score et ses contributions sur quelques dossiers hors période.
+    # print(credit.explain(Xoot.head(5)))
+    # print(credit.stability(Xoot))
     score_frame=pd.DataFrame({"grade":credit.grade(Xoot),"event":yoot.to_numpy(),"date":dates[960:]})
     trends=bin_performance(score_frame,"grade","event","date")
     d=DataDiagnostics(Xtr.assign(default=ytr),target="default")
@@ -44,6 +60,10 @@ def build(path):
         charts={"Missing and invalid values":viz.missingness(d.profile(),top=8)},
         tables=d.summary().tables)
     add_market_section(studio, analyze_market(market_demo(), "Démo synthétique"))
+    # Variante à utiliser à la place de la série simulée, sur des séances clôturées uniquement.
+    # source = Path(__file__).resolve().parents[1] / "data" / "starter_market.csv"
+    # barres = pd.read_csv(source, parse_dates=["date"]).sort_values("date")
+    # add_market_section(studio, analyze_market(barres, "Série locale", calendar="sessions"))
     path=studio.export(path)
     # Separate PNG previews to enable visual QA.
     preview=Path(path).parent/"preview"; preview.mkdir(exist_ok=True)

@@ -13,6 +13,13 @@ def _stressed_pd(p, shift):
     # Preserve structural zero and one and avoid rounding on unchanged rows.
     """Adjust baseline default probabilities on the odds scale using the specified stress
     sensitivity.
+
+    Parameters
+    ----------
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+    shift : float or array-like
+        Additive shock to the log odds of default.
     """
     return np.where(shift == 0, p, expit(logit(p) + shift))
 
@@ -23,6 +30,33 @@ def stress_credit(data, stress, *, issuer_col=None, pd_col="pd", lgd_col="lgd", 
 
     Input by issuer index or explicit key. For conversion use all three line
     fields. Return canonical predictions plus the change in expected loss.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    stress : ClimateStress
+        Issuer-level shocks and scenario metadata, aligned by issuer identifier.
+    issuer_col : str, optional
+        Key matching each position to an issuer in the scenario.
+    pd_col : str, default='pd'
+        Default probability expressed as a fraction, with horizon matching the analysis.
+    lgd_col : str, default='lgd'
+        Loss given default per unit of exposure, expressed as a fraction.
+    ead_col : str, default='ead'
+        Exposure at default in monetary units.
+    ccf_col : str, optional
+        Conversion factor applied to the available undrawn amount.
+    drawn_col : str, optional
+        Drawn balance at the observation date, in facility currency.
+    limit_col : str, optional
+        Contractual credit limit in the same currency as the drawn balance.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Stressed parameters in input order for matched issuers. Use consistent units and the same
+        projection horizon for all channels.
     """
     conversion = [ccf_col, drawn_col, limit_col]
     use_ccf = any(k is not None for k in conversion)
@@ -58,6 +92,33 @@ def stress_credit_paths(paths, stress, *, issuer_col, stage_col, year_col=None,
 
     Annual conditional PD for stages 1/2. For stage 3 only positive net receipts
     change. Keep stages, effective interest rates and scenario weights external.
+
+    Parameters
+    ----------
+    paths : pandas.DataFrame
+        Baseline credit projections by facility, horizon and scenario.
+    stress : ClimateStress
+        Issuer-level shocks and scenario metadata, aligned by issuer identifier.
+    issuer_col : str
+        Key matching each position to an issuer in the scenario.
+    stage_col : str
+        Credit impairment stage coded 1, 2 or 3.
+    year_col : str, optional
+        Calendar year identifying the scenario horizon.
+    pd_col : str, default='pd'
+        Default probability expressed as a fraction, with horizon matching the analysis.
+    lgd_col : str, default='lgd'
+        Loss given default per unit of exposure, expressed as a fraction.
+    ead_col : str, default='ead'
+        Exposure at default in monetary units.
+    cashflow_col : str, default='cashflow'
+        Expected net collections for the period, in contract currency.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Stressed parameters in input order for matched issuers. Use consistent units and the same
+        projection horizon for all channels.
     """
     _fields(paths, [issuer_col, stage_col] + ([] if year_col is None else [year_col]))
     stage = _numeric(paths[stage_col])

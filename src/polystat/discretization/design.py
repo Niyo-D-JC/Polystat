@@ -10,7 +10,26 @@ from .encoder import Discretizer
 
 
 def configured(options, target, seed, encoding):
-    """Resolve a model's discretization policy while enforcing the outcome and contrast convention."""
+    """Resolve a model's discretization policy while enforcing the outcome and contrast convention.
+
+    Parameters
+    ----------
+    options : bool, str, mapping or Discretizer
+        Global discretization options or a configured transformer.
+    target : str
+        Response family, one of pd, binary, lgd, ccf, ead or continuous.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    encoding : str
+        Use bins for codes, onehot for nonreference indicators, woe for binary evidence or mean for
+        the fitted group mean.
+
+    Returns
+    -------
+    Discretizer
+        Binning specification with the target and output representation required by the downstream
+        estimator.
+    """
     if isinstance(options,Discretizer):
         obj = clone(options)
         if (obj.target in ("binary","pd")) != (target in ("binary","pd")):
@@ -26,15 +45,68 @@ def configured(options, target, seed, encoding):
 
 
 class BinnedDesign(TransformerMixin,BaseEstimator):
-    """Combine reference contrasts for binned variables and ordinary preprocessing for remaining fields."""
+    """Combine reference contrasts for binned variables and ordinary preprocessing for remaining fields.
+
+    Parameters
+    ----------
+    target : str
+        Response family, one of pd, binary, lgd, ccf, ead or continuous.
+    options : bool, str, mapping or Discretizer, default=True
+        Global discretization options or a configured transformer.
+    encoding : str, default='onehot'
+        Use bins for codes, onehot for nonreference indicators, woe for binary evidence or mean for
+        the fitted group mean.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+    revision_ : int
+        Version of the fitted rules used to detect manual changes after fitting.
+    other_ : object
+        Transformer for retained fields outside the selected binning set.
+    remaining_ : sequence of str
+        Fields excluded from discretization but kept for modeling.
+    names_ : sequence of str
+        Names of encoded predictors presented to the model.
+    """
 
     def __init__(self, target, options=True, *, encoding="onehot", random_state=DEFAULT_RANDOM_STATE):
-        """Use reference indicators for regression or centered WoE contrasts for a scorecard."""
+        """Use reference indicators for regression or centered WoE contrasts for a scorecard.
+
+        Parameters
+        ----------
+        target : str
+            Response family, one of pd, binary, lgd, ccf, ead or continuous.
+        options : bool, str, mapping or Discretizer, default=True
+            Global discretization options or a configured transformer.
+        encoding : str, default='onehot'
+            Use bins for codes, onehot for nonreference indicators, woe for binary evidence or mean
+            for the fitted group mean.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        """
         self.target, self.options = target,options
         self.encoding, self.random_state = encoding,random_state
 
     def fit(self,X,y):
-        """Fit bins and a separate encoder for unselected variables, leaving contrasts unscaled."""
+        """Fit bins and a separate encoder for unselected variables, leaving contrasts unscaled.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Response in the same row order as X. Exclude it from the predictors.
+
+        Returns
+        -------
+        BinnedDesign
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         disc = configured(self.options,self.target,self.random_state,self.encoding).fit(X,y)
         self.discretizer_ = disc
         self.revision_ = disc.revision_
@@ -54,7 +126,19 @@ class BinnedDesign(TransformerMixin,BaseEstimator):
         return self
 
     def transform(self,X):
-        """Return treatment contrasts or reference-centered WoE together with remaining numeric inputs."""
+        """Return treatment contrasts or reference-centered WoE together with remaining numeric inputs.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+
+        Returns
+        -------
+        object
+            Encoded groups and remaining transformed fields in the fitted design order.
+        """
         self.check_revision()
         disc = self.discretizer_
         design = disc.transform(X).drop(columns=self.other_)
@@ -76,13 +160,41 @@ class BinnedDesign(TransformerMixin,BaseEstimator):
             raise ValueError("Classes ou référence modifiées. Réajuster le modèle avec la partition révisée.")
 
     def get_feature_names_out(self,input_features=None):
-        """Expose the exact order of columns consumed by the fitted estimator."""
+        """Expose the exact order of columns consumed by the fitted estimator.
+
+        Parameters
+        ----------
+        input_features : sequence of str, optional
+            Accepted for estimator compatibility. Output names are taken from the fitted state,
+            regardless of this argument.
+
+        Returns
+        -------
+        array-like
+            Output labels aligned with the design columns.
+        """
         check_is_fitted(self,"names_")
         return self.names_.copy()
 
 
 def contrast_table(design, model, log_link):
-    """Translate model coefficients to conditional differences relative to each omitted category."""
+    """Translate model coefficients to conditional differences relative to each omitted category.
+
+    Parameters
+    ----------
+    design : BinnedDesign
+        Fitted predictor expansion retaining each variable’s reference category.
+    model : estimator
+        Model used to compute predictions for the requested sample.
+    log_link : bool
+        Exponentiate coefficient differences for interpreting contrasts on a multiplicative scale.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Group effects relative to the reference, indexed by predictor and bin. The omitted group
+        defines zero difference.
+    """
     if design is None or not hasattr(design,"discretizer_") or not hasattr(model,"coef_"):
         raise ValueError("Les contrastes nécessitent un modèle linéaire ajusté avec discrétisation.")
     design.check_revision()

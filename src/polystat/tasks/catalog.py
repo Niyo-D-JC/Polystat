@@ -11,6 +11,23 @@ class Spec:
     'target', 'time_col' and 'group_col' are standard plan fields. Other role
     names map to source columns. Row tasks accept an independent score table.
     Time series can receive a separate scenario table for future regressors.
+
+    Attributes
+    ----------
+    title : str
+        Heading shown above the result.
+    roles : str
+        Fields with required semantic roles such as response, group or treatment.
+    options : str
+        Supported algorithm settings and their defaults.
+    method : str
+        Primary modeling or inference approach.
+    alternative : str
+        Alternative formulation and its assumptions.
+    row : bool, default=True
+        True when the output preserves one prediction per input observation.
+    predictors : bool, default=True
+        Whether the procedure requires a predictor matrix.
     """
     title: str
     roles: str
@@ -100,12 +117,29 @@ ALTERNATIVES = {
 
 
 def task_catalog():
-    """Return canonical task names, roles, settings and interpretation cautions as a table."""
+    """Return canonical task names, roles, settings and interpretation cautions as a table.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Task identifiers, data roles, supported options and associated methods.
+    """
     return pd.DataFrame([dict(task=name, **vars(spec)) for name, spec in TASKS.items()]).set_index("task")
 
 
 def transpositions(task=None):
-    """List alternative formulations and their statistical costs, optionally for one task."""
+    """List alternative formulations and their statistical costs, optionally for one task.
+
+    Parameters
+    ----------
+    task : str, optional
+        Statistical problem determining the response format, fitting procedure and metrics.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Alternative formulations and assumptions for the requested task or the complete catalog.
+    """
     items = {**ALTERNATIVES, **{k: v.alternative for k, v in TASKS.items()}}
     frame = pd.Series(items, name="transposition").rename_axis("task").to_frame()
     return frame if task is None else frame.loc[[ALIASES.get(task, task)]]

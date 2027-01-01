@@ -12,7 +12,21 @@ from .progress import track
 
 
 def design(train, test=None):
-    """Fit numeric scaling and grouped dummies on training rows. Retain one block per source field."""
+    """Fit numeric scaling and grouped dummies on training rows. Retain one block per source field.
+
+    Parameters
+    ----------
+    train : pandas.DataFrame
+        Development rows used to estimate parameters and transformations.
+    test : pandas.DataFrame, optional
+        Separate observations reserved for evaluation or scoring.
+
+    Returns
+    -------
+    tuple
+        Training and scoring matrices, original-variable groups and fitted scales, in the same
+        encoded column order.
+    """
     a, b, groups, scales = [], [], {}, {}
     start = 0
     for name, x in train.items():
@@ -42,6 +56,29 @@ def sparse_fit(X, y, binary, strength, ratio, blocks=None, iterations=180):
 
     Minimize loss + strength * (ratio * L1 + (1-ratio)/2 * squared L2).
     With blocks replace L1 by a sum of sqrt(group size) times the group L2 norm.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    strength : float
+        Penalty multiplier applied to the selected regularizer.
+    ratio : float
+        Share of the elastic-net penalty assigned to the L1 term.
+    blocks : mapping, optional
+        Encoded column positions grouped by original predictor.
+    iterations : int, default=180
+        Maximum number of proximal or coordinate updates.
+
+    Returns
+    -------
+    array-like
+        Penalized slopes excluding the free intercept. A zero coefficient removes that encoded term.
     """
     m = np.column_stack([np.ones(len(X)), X])
     l2 = strength*(1-ratio)
@@ -69,7 +106,23 @@ def sparse_fit(X, y, binary, strength, ratio, blocks=None, iterations=180):
 
 
 def regular(X, y, binary):
-    """Fit ridge or logistic regression, returning a prediction function and standardized slopes."""
+    """Fit ridge or logistic regression, returning a prediction function and standardized slopes.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+
+    Returns
+    -------
+    tuple
+        Prediction function and slopes used as the smooth reference for effect stability.
+    """
     if binary and len(np.unique(y)) != 2:
         raise ValueError("Both classes are needed in each training fold.")
     if not X.shape[1]:
@@ -79,7 +132,28 @@ def regular(X, y, binary):
 
 
 def draws(x, y, binary, strength, sampler, count):
-    """Refit encodings, Elastic Net selections and smooth slopes on each resample."""
+    """Refit encodings, Elastic Net selections and smooth slopes on each resample.
+
+    Parameters
+    ----------
+    x : pandas.DataFrame
+        Raw predictors to re-encode inside each resample.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    strength : float
+        Penalty multiplier applied to the selected regularizer.
+    sampler : callable
+        Function drawing training row positions with replacement.
+    count : int
+        Number of resampled fits.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per draw and feature, including selection status and estimated slope.
+    """
     rows = []
     for i in track(range(count), "Stabilité des variables"):
         ix = sampler()
@@ -104,6 +178,29 @@ def boruta(X, y, blocks, binary, rounds, rng, splits):
     Refit preprocessing and forests inside each split. A common permutation across
     fields preserves comparability of real and shadow losses. Binomial tests are
     screening rules because the development folds overlap.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    blocks : mapping
+        Encoded column positions grouped by original predictor.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    rounds : int
+        Number of comparisons with freshly permuted shadow variables.
+    rng : numpy.random.Generator
+        Random stream advanced by this operation.
+    splits : sequence
+        Pairs of training and held-out row positions.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Shadow comparisons by feature. Hits count rounds beating the strongest shuffled alternative.
     """
     active, hits, trials = list(blocks), dict.fromkeys(blocks,0), dict.fromkeys(blocks,0)
     status = dict.fromkeys(blocks,"tentative" if rounds else "disabled")
@@ -115,7 +212,13 @@ def boruta(X, y, blocks, binary, rounds, rng, splits):
         ids = list(parts.values())
         shadow_ids = [ids[j%len(ids)] for j in range(max(5,len(ids)))]
         def append_shadows(matrix):
-            """Permute complete source blocks separately in training and validation."""
+            """Permute complete source blocks separately in training and validation.
+
+            Parameters
+            ----------
+            matrix : 2D array-like
+                Predictor array to augment with independently shuffled feature blocks.
+            """
             return np.column_stack([matrix]+[matrix[rng.permutation(len(matrix))][:,j] for j in shadow_ids])
         a,b = append_shadows(train),append_shadows(test)
         ends = np.cumsum([0]+[len(j) for j in ids+shadow_ids])
@@ -123,7 +226,13 @@ def boruta(X, y, blocks, binary, rounds, rng, splits):
             n_estimators=48, min_samples_leaf=3, random_state=int(rng.integers(2**30)))
         forest.fit(a,y[fold.train])
         def loss(z):
-            """Score probability or response error on the fixed held-out observations."""
+            """Score probability or response error on the fixed held-out observations.
+
+            Parameters
+            ----------
+            z : 2D array-like
+                Perturbed holdout predictors in the fitted design order.
+            """
             scores = forest.predict_proba(z)[:,1] if binary else forest.predict(z)
             return np.mean((scores-y[fold.test])**2)
         order = rng.permutation(len(b))
@@ -150,14 +259,45 @@ def boruta(X, y, blocks, binary, rounds, rng, splits):
 
 
 def buckets(x):
-    """Use up to ten quantiles for continuous predictors, and pool infrequent nominal levels."""
+    """Use up to ten quantiles for continuous predictors, and pool infrequent nominal levels.
+
+    Parameters
+    ----------
+    x : array-like
+        Observed values of the predictor to group.
+
+    Returns
+    -------
+    array-like
+        Group or category codes in the original row order.
+    """
     if pd.api.types.is_numeric_dtype(x) and x.nunique()>10:
         return pd.qcut(x,10,labels=False,duplicates="drop").fillna(-1).to_numpy(int)
     return pd.factorize(x.where(x.isin(x.value_counts().head(30).index)))[0]
 
 
 def associations(d,y,binary,discrimination,collinearity):
-    """Describe marginal information, pair redundancy and conditional numeric variance inflation."""
+    """Describe marginal information, pair redundancy and conditional numeric variance inflation.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Raw features before scaling and categorical expansion.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    discrimination : bool
+        Include the named family of screening statistics.
+    collinearity : bool
+        Include the named family of screening statistics.
+
+    Returns
+    -------
+    tuple
+        Per-feature diagnostics and pairwise association table, including the names of both
+        predictors.
+    """
     bins = {c:buckets(s) for c,s in d.items()}
     ybins = y.astype(int) if binary else buckets(pd.Series(y))
     numeric = d.select_dtypes(include=["number","bool"]).astype(float)

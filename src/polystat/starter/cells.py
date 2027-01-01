@@ -18,6 +18,13 @@ class Cells:
     def add(self, kind, text):
         """Normalize indentation, validate code and append an unexecuted notebook cell with stable
         identity.
+
+        Parameters
+        ----------
+        kind : str
+            Notebook cell type, either markdown or code.
+        text : str
+            Cell content to insert without executing it.
         """
         source = dedent(text).strip()+"\n"
         item = dict(cell_type=kind, id=f"step-{len(self.items):02}", metadata={},
@@ -28,18 +35,40 @@ class Cells:
         self.items.append(item)
 
     def md(self, text):
-        """Append Markdown and automatically number second-level section headings."""
+        """Append Markdown and automatically number second-level section headings.
+
+        Parameters
+        ----------
+        text : str
+            Cell content to insert without executing it.
+        """
         if text.startswith("## "):
             self.number += 1
             text = f"## {self.number:02d}   /   "+text[3:]
         self.add("markdown", text)
 
     def code(self, text):
-        """Compile and append an editable Python code cell with empty execution state."""
+        """Compile and append an editable Python code cell with empty execution state.
+
+        Parameters
+        ----------
+        text : str
+            Cell content to insert without executing it.
+        """
         self.add("code", text)
 
     def section(self, title, explanation, code):
-        """Append a titled methodology note followed by the corresponding executable Python cell."""
+        """Append a titled methodology note followed by the corresponding executable Python cell.
+
+        Parameters
+        ----------
+        title : str
+            Heading shown above the result.
+        explanation : str
+            Instructions shown before the corresponding code cell.
+        code : str
+            Python source included in the generated notebook.
+        """
         self.md(f"## {title}\n\n{explanation}")
         self.code(code)
 
@@ -47,6 +76,26 @@ class Cells:
 def introduction(cells, plan, sources, output_dir, nb_name, shape, submission, progress):
     """Create editable path, role, progress and export settings and provide the schema review for
     every notebook.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    sources : mapping
+        Local input locations and reader settings by partition.
+    output_dir : str or Path
+        Directory used for outputs when the notebook is run.
+    nb_name : str
+        Filename used to locate the notebook from the working directory.
+    shape : pair
+        Numbers of source rows and fields respectively.
+    submission : mapping
+        Expected identifiers, prediction fields and optional template.
+    progress : bool
+        Show progress for supported loops when the optional progress backend is available.
     """
     labels = {"binary":"Probabilité binaire", "multiclass":"Classification multiclasse",
               "regression":"Régression", "exploration":"Exploration et cadrage",
@@ -91,6 +140,19 @@ print("Polystat", ps.__version__, "· Graine", PLAN.random_state)
             return ps.read_starter_data(ROOT / spec["path"], id_col=spec["id_col"], sep=spec["sep"])
 
         raw = load_source("train")
+        # Autres sources pour raw. Choisir un bloc et remplacer la ligne précédente.
+        # Conserver les colonnes du plan et adapter aussi le jeu de test le cas échéant.
+        # CSV français avec identifiant texte et décimales à virgule.
+        # raw = pd.read_csv(ROOT / "donnees.csv", sep=";", decimal=",", encoding="utf-8-sig",
+        #                   dtype={PLAN.id_col: "string"} if PLAN.id_col else None)
+        # Excel avec feuille nommée. Utiliser xlrd pour un ancien fichier .xls.
+        # raw = pd.read_excel(ROOT / "donnees.xlsx", sheet_name="Donnees", engine="openpyxl",
+        #                     dtype={PLAN.id_col: "string"} if PLAN.id_col else None)
+        # Parquet local ou JSON Pandas au format table.
+        # raw = ps.scan(ROOT / "donnees.parquet").collect()
+        # raw = ps.read_starter_data(ROOT / "donnees.json", id_col=PLAN.id_col)
+        # Chargement différé depuis le chemin configuré, sans changer les options de lecture.
+        # raw = ps.defer(load_source, "train").collect()
         display(PLAN.schema(raw))
         display(ps.transpositions(PLAN.task))
         print("Doublons de lignes à examiner", int(raw.duplicated().sum()))
@@ -100,10 +162,21 @@ print("Polystat", ps.__version__, "· Graine", PLAN.random_state)
 def exploratory(cells, plan):
     """Emit quality, association and problem-definition cells for an undetermined supervised
     objective.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
     """
     cells.section("Qualité et disponibilité", "Identifier les colonnes constantes et les champs rarement renseignés.",
         """
         quality = ps.profile(raw)
+        # Variante de repérage des anomalies sur les prédicteurs uniquement.
+        # atypiques = ps.run_task(raw, "anomaly", features=PLAN.features)
+        # display(atypiques.plot())
         display(ps.task_catalog()[["title", "roles", "method"]])
         display(quality.sort_values("missing_fraction", ascending=False))
         display(ps.missingness(quality))
@@ -142,6 +215,16 @@ def exploratory(cells, plan):
 def tabular(cells, plan, has_test):
     """Build development, calibration, independent evaluation and submission sections for a
     supervised study.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    has_test : bool
+        Include a separate scoring path for the external test table.
     """
     cohort = (" Pour la LGD, vérifier la clôture des dossiers. Pour l’EAD et le CCF, examiner "
               "les défauts éligibles, les limites et le disponible. Les taux atypiques restent observables."
@@ -273,6 +356,8 @@ def tabular(cells, plan, has_test):
                 repeats=2 if PLAN.rigorous else 1, random_state=PLAN.random_state,
             ).fit(dev)
         display(study.fold_info_)
+        # Variante pour comparer la moyenne et la dispersion entre plis, par scénario.
+        # display(study.scores_.groupby(["model", "scenario"]).score.agg(["mean", "std", "count"]))
         display(study.feature_plan_)
         display(study.diagnostics_.to_frame())
         display(study.leakage_)
@@ -432,6 +517,14 @@ display(submission.describe(include="all").T)
 def _validation(cells, plan):
     """Add frozen-score uncertainty, calibration and optional credit-grade diagnostics to a
     supervised notebook.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
     """
     cells.section("Validation indépendante et incertitude",
         "Comparer le biais, la discrimination et les intervalles sur des données non utilisées pour la sélection. "
@@ -470,6 +563,9 @@ def _validation(cells, plan):
                             n_resamples=PLAN.n_resamples if PLAN.rigorous and enough_units else 0)
         display(result.summary())
         display(result.findings())
+        # Variante d’archivage des résultats de validation dans un classeur local.
+        # OUTPUT.mkdir(parents=True, exist_ok=True)
+        # result.export(OUTPUT / "validation.xlsx")
         display(result.recommendations())
         if "Incertitude" in result.tables:
             display(result.tables["Incertitude"])
@@ -506,6 +602,11 @@ def _validation(cells, plan):
 def market(cells):
     """Build chronological market inspection, rolling backtests, error comparisons and projection
     cells.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
     """
     cells.section("Fréquence, cotations et qualité",
         "Utiliser un actif par étude et des séances terminées. Vérifier les jours fériés, les opérations sur titres, "
@@ -527,6 +628,9 @@ def market(cells):
         with ps.progress(PROGRESS):
             study = ps.review_market(bars, PLAN)
         display(study.indicators.tail())
+        # Variante pour examiner les seules bougies des 90 dernières séances.
+        # if {"open", "high", "low", "close"} <= set(bars):
+        #     display(ps.market_plot(bars.tail(90)))
         display(study.stability)
         if not study.patterns.empty:
             display(study.patterns)
@@ -573,7 +677,13 @@ def market(cells):
 
 
 def temporal_review(cells):
-    """Display uncertainty, dependence, residual checks and variance forecasts in the time-series notebook."""
+    """Display uncertainty, dependence, residual checks and variance forecasts in the time-series notebook.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    """
     cells.section("Prévisions et incertitude",
         "Survoler les points pour lire les valeurs et utiliser la légende pour isoler un modèle. "
         "La sélection économétrique utilise les erreurs arrivées à maturité au début de la validation. "
@@ -629,7 +739,18 @@ def temporal_review(cells):
 
 
 def specialized(cells, plan, rename):
-    """Write editable inputs, task-specific diagnostics, native exports and optional row submission."""
+    """Write editable inputs, task-specific diagnostics, native exports and optional row submission.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    rename : mapping
+        Output field names required by the submission layout.
+    """
     spec = TASKS[plan.task]
     cells.section("Prétraitement et unité d’analyse",
         spec.method+" Les champs de rôle sont exclus des prédicteurs. Vérifier les unités et les doublons. "
@@ -653,6 +774,10 @@ def specialized(cells, plan, rename):
     cells.section(spec.title, note.get(plan.task, spec.alternative),
         """
         study = ps.run_task(raw, PLAN, test=external, progress=PROGRESS)
+        # Variante différée à utiliser à la place de l’appel précédent.
+        # calcul = ps.run_task(raw, PLAN, test=external, progress=PROGRESS, lazy=True)
+        # print(calcul.explain())
+        # study = calcul.collect()
         display(pd.Series(study.metrics, name="mesure").to_frame())
         display(study.plot())
         """)
@@ -688,7 +813,16 @@ for name, table in study.tables.items():
 
 
 def export(cells, plan):
-    """Emit the final local export cell with task-specific audits and validated submission output."""
+    """Emit the final local export cell with task-specific audits and validated submission output.
+
+    Parameters
+    ----------
+    cells : Cells
+        Notebook builder receiving the generated cells in order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    """
     if plan.task == "market":
         extra = '''study.backtest.to_csv(OUTPUT / "backtest.csv", index=False)
 study.comparison.to_csv(OUTPUT / "comparison.csv", index=False)

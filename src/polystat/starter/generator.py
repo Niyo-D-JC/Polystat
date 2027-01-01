@@ -1,4 +1,5 @@
 """Generate a portable, unexecuted notebook and optional local input snapshots."""
+from ..execution import lazy_option
 from dataclasses import asdict
 import json
 import os
@@ -20,6 +21,13 @@ from .workflow import prepare_starter, starter_split, submission_frame
 def _write_text(path, text):
     """Publish UTF-8 content by replacing the destination with a completed temporary file in the same
     directory.
+
+    Parameters
+    ----------
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    text : str
+        UTF-8 content to write to the destination.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
@@ -31,6 +39,7 @@ def _write_text(path, text):
         temp.unlink(missing_ok=True)
 
 
+@lazy_option
 def starter_notebook(data, path="starter.ipynb", *, test=None, sample_submission=None,
                      submission_id=None, prediction_col=None, class_columns=None,
                      overwrite=False, sep=None, progress=False, **options):
@@ -55,9 +64,62 @@ def starter_notebook(data, path="starter.ipynb", *, test=None, sample_submission
     tqdm displays. Exploration does not write predictions. An incompatible
     schema or split raises ValueError, an existing destination FileExistsError.
 
+    Parameters
+    ----------
+    data : object
+        Local source path, in-memory table or supported backend inspected to build the plan.
+    path : str or Path, default='starter.ipynb'
+        Local file location, resolved from the working directory when relative.
+    test : object, optional
+        Independent scoring table or local path. For a forecast supply the dated exogenous scenario
+        when required.
+    sample_submission : object, optional
+        Template file or table defining required row keys and column order.
+    submission_id : str, optional
+        Key name expected in the submission when different from the source identifier.
+    prediction_col : str, optional
+        Destination field for one prediction or risk score.
+    class_columns : mapping, optional
+        Mapping between fitted class labels and required output fields.
+    overwrite : bool, default=False
+        Permit replacement of an existing notebook and its input snapshots.
+    sep : str, optional
+        Delimiter for text input. Override when the separator differs from the file convention.
+    progress : bool, default=False
+        Request tqdm displays when available, or inherit the enclosing setting when None is
+        accepted.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+    **options : dict
+        Additional inspect_dataset arguments including the target, task and structural keys.
+
+    Returns
+    -------
+    str or Path
+        Local path of the unexecuted notebook. Non-file inputs also produce clear-text snapshots
+        beside it.
+
+    Raises
+    ------
+    FileExistsError
+        If the notebook or a required snapshot exists and overwrite=False.
+    ValueError
+        If the destination, field roles, scoring schema or requested split is incompatible with the
+        supplied inputs.
+
     Examples
     --------
-    >>> path = starter_notebook(frame, "groups.ipynb", task="clustering", k=3)  # doctest: +SKIP
+    >>> import pandas as pd
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> from polystat.starter.generator import starter_notebook
+    >>> frame = pd.DataFrame({"spend": range(100), "visits": [2, 4, 7, 3] * 25})
+    >>> with TemporaryDirectory() as folder:
+    ...     path = starter_notebook(frame, Path(folder) / "groups.ipynb", task="clustering",
+    ...                             features=["spend", "visits"], k=3)
+    ...     print(path.is_file())
+    True
     """
     path = Path(path).absolute()
     if path.suffix.lower() != ".ipynb" or not path.stem.strip():
@@ -71,6 +133,17 @@ def starter_notebook(data, path="starter.ipynb", *, test=None, sample_submission
     def register(role, source, key, delimiter):
         """Validate one source and register its relative file path or a deferred local snapshot
         without serializing connections.
+
+        Parameters
+        ----------
+        role : str
+            Name of the partition to access.
+        source : object
+            Local input file or supported data backend providing observations.
+        key : str
+            Identifier field to preserve when reading this partition.
+        delimiter : str
+            Delimiter for text input. Override when the separator differs from the file convention.
         """
         frame = read_starter_data(source, id_col=key, sep=delimiter)
         if isinstance(source, (str, Path)):

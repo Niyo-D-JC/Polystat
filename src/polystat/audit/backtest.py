@@ -1,4 +1,5 @@
 """Reproducible backtesting by exercise and segment against a declared threshold policy."""
+from ..execution import lazy_option
 from dataclasses import dataclass
 import numpy as np
 import pandas as pd
@@ -17,6 +18,24 @@ class BacktestRule:
     min requires higher values, max lower values, abs smaller magnitudes and
     range nested [low, high] pairs. Boundaries are inclusive. min_events is
     the minimum number of positive outcomes in a binary cohort.
+
+    Attributes
+    ----------
+    metric : str
+        Identifier of the statistic to measure or reconcile.
+    direction : str
+        min requires a lower bound, max an upper bound, abs an absolute cap and range a closed
+        interval.
+    target : object
+        Policy objective on the original metric scale. A range uses a pair of endpoints.
+    limit : object, optional
+        Outer bound on the same scale as target. For range supply both outer endpoints.
+    min_n : int, default=1
+        Minimum usable sample count for an assessable exercise.
+    min_events : int, default=0
+        Minimum number of observed events required for a group.
+    source : str, default='interne'
+        Document or record identifying the origin of the policy or evidence.
     """
     metric: str
     direction: str
@@ -50,7 +69,19 @@ class BacktestRule:
             object.__setattr__(self,"limit",float(bounds[1]))
 
     def evaluate(self,value):
-        """Return pass, watch, fail or unavailable without rounding the observation."""
+        """Return pass, watch, fail or unavailable without rounding the observation.
+
+        Parameters
+        ----------
+        value : scalar
+            Observed value to classify without rounding.
+
+        Returns
+        -------
+        str
+            Pass meets the objective, watch misses it within tolerance, fail exceeds the limit,
+            unavailable indicates insufficient evidence.
+        """
         if value is None or pd.isna(value) or not np.isfinite(value):
             return "unavailable"
         for bound,status in ((self.target,"pass"),(self.limit,"watch")):
@@ -66,7 +97,18 @@ class BacktestRule:
 
 
 def policies(value):
-    """Normalize rules from a file, table or sequence, rejecting ambiguous duplicates."""
+    """Normalize rules from a file, table or sequence, rejecting ambiguous duplicates.
+
+    Parameters
+    ----------
+    value : str or mapping
+        File, table or sequence of rules defining thresholds by metric.
+
+    Returns
+    -------
+    object
+        Validated thresholds for each metric, ready to apply without fitting to realized results.
+    """
     if isinstance(value,BacktestRule):
         value = [value]
     if isinstance(value,dict):
@@ -93,7 +135,17 @@ def policies(value):
 
 
 def _policy_gap(rule,row,tolerance):
-    """Check declared targets and limits against the independent policy on their original scale."""
+    """Check declared targets and limits against the independent policy on their original scale.
+
+    Parameters
+    ----------
+    rule : BacktestRule
+        Independent policy against which the submitted thresholds are checked.
+    row : mapping
+        One declared exercise or control with its identifiers and supporting details.
+    tolerance : float
+        Largest absolute discrepancy accepted on the original measurement scale.
+    """
     if rule is None or row is None:
         return "non fourni"
     compared = 0
@@ -116,7 +168,13 @@ def _policy_gap(rule,row,tolerance):
 
 
 def _label(v):
-    """Use a stable text key for numbers and timestamps from separate tables."""
+    """Use a stable text key for numbers and timestamps from separate tables.
+
+    Parameters
+    ----------
+    v : scalar
+        Period or group identifier to normalize for matching.
+    """
     if isinstance(v,(pd.Timestamp,np.datetime64)):
         stamp = pd.Timestamp(v)
         if stamp.tz is None and stamp==stamp.normalize():
@@ -128,7 +186,17 @@ def _label(v):
 
 
 def _exercises(submitted,period,segment):
-    """Index declared results by explicit, unique exercise, population and metric labels."""
+    """Index declared results by explicit, unique exercise, population and metric labels.
+
+    Parameters
+    ----------
+    submitted : table-like
+        Reported backtest values keyed by period, segment and metric.
+    period : str
+        Observation period used to define reporting cohorts.
+    segment : str
+        Population segment used for separate estimates and comparisons.
+    """
     if submitted is None:
         return {}
     frame = read_table(submitted)
@@ -153,9 +221,27 @@ def _exercises(submitted,period,segment):
 
 
 def _groups(d,period,segment,expected):
-    """Emit the pooled population and every expected period/segment cell including empty cells."""
+    """Emit the pooled population and every expected period/segment cell including empty cells.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    period : str
+        Observation period used to define reporting cohorts.
+    segment : str
+        Population segment used for separate estimates and comparisons.
+    expected : sequence
+        Required reporting periods including periods with no observations.
+    """
     def categories(key):
-        """Map levels to presentation labels, reserving ALL for the pooled population."""
+        """Map levels to presentation labels, reserving ALL for the pooled population.
+
+        Parameters
+        ----------
+        key : str
+            Identifier used to retrieve or register the evidence item.
+        """
         if key is None:
             return []
         values = d[key]
@@ -179,7 +265,26 @@ def _groups(d,period,segment,expected):
 
 
 def valid_rows(d,observed,predicted,exposure,parameter):
-    """Check finite outcomes, score support and nonnegative exposure without dropping evidence."""
+    """Check finite outcomes, score support and nonnegative exposure without dropping evidence.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    observed : str
+        Realized outcome field used to check the submitted predictions.
+    predicted : str
+        Frozen model score field, in the same units as the outcome.
+    exposure : str
+        Exposure or sample weight field for weighted diagnostics.
+    parameter : str
+        Use pd or binary for event risk. Use lgd, ccf, ead or regression for numerical responses.
+
+    Returns
+    -------
+    tuple
+        Outcomes, predictions, weights and a Boolean support mask in original order.
+    """
     values = [pd.to_numeric(d[c],errors="coerce").to_numpy(float,na_value=np.nan)
               for c in (observed,predicted)]
     y,p = values
@@ -198,10 +303,54 @@ class BacktestEngine:
 
     For score-only evidence without observations, pass submitted results as a long table.
     Reported figures remain unverified until matched to a calculable population.
+
+    Parameters
+    ----------
+    rules : str or mapping
+        BacktestRule policies or a table of objectives, limits and minimum sample sizes.
+    parameter : str
+        Use pd or binary for event risk. Use lgd, ccf, ead or regression for numerical responses.
+    observed : str
+        Realized outcome field used to check the submitted predictions.
+    predicted : str
+        Frozen model score field, in the same units as the outcome.
+    period : str, optional
+        Observation period used to define reporting cohorts.
+    segment : str, optional
+        Population segment used for separate estimates and comparisons.
+    exposure : str, optional
+        Exposure or sample weight field for weighted diagnostics.
+    tolerance : float, default=1e-08
+        Largest absolute discrepancy accepted on the original measurement scale.
+    expected_periods : sequence, optional
+        Required reporting periods including periods with no observations.
     """
     def __init__(self,rules,*,parameter,observed,predicted,period=None,segment=None,
                  exposure=None,tolerance=1e-8,expected_periods=None):
-        """Configure a frozen set of objectives and absolute reconciliation tolerance."""
+        """Configure a frozen set of objectives and absolute reconciliation tolerance.
+
+        Parameters
+        ----------
+        rules : str or mapping
+            BacktestRule policies or a table of objectives, limits and minimum sample sizes.
+        parameter : str
+            Use pd or binary for event risk. Use lgd, ccf, ead or regression for numerical
+            responses.
+        observed : str
+            Realized outcome field used to check the submitted predictions.
+        predicted : str
+            Frozen model score field, in the same units as the outcome.
+        period : str, optional
+            Observation period used to define reporting cohorts.
+        segment : str, optional
+            Population segment used for separate estimates and comparisons.
+        exposure : str, optional
+            Exposure or sample weight field for weighted diagnostics.
+        tolerance : float, default=1e-08
+            Largest absolute discrepancy accepted on the original measurement scale.
+        expected_periods : sequence, optional
+            Required reporting periods including periods with no observations.
+        """
         self.rules = policies(rules)
         self.parameter,self.observed,self.predicted = parameter,observed,predicted
         self.period,self.segment,self.exposure = period,segment,exposure
@@ -212,18 +361,53 @@ class BacktestEngine:
                 not self.binary and any(r.min_events for r in self.rules)):
             raise ValueError("Check backtest fields, parameter, support and tolerance.")
 
+    @lazy_option
     def run(self,data=None,*,reference=None,submitted=None):
         """Return one row per rule and exercise including declared, measured and threshold outcomes.
 
         Invalid inputs invalidate the corresponding cohort. Minimum support applies to
         positive-weight rows. For PSI the comparison uses unweighted score distributions.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame, optional
+            Input observations. Column roles refer to names in this table.
+        reference : pandas.DataFrame, optional
+            Baseline sample used for comparison.
+        submitted : table-like, optional
+            Reported backtest values keyed by period, segment and metric.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per metric and exercise. Keep the recalculated outcome separate from the
+            reported value and the policy decision.
         """
         reported = _exercises(submitted,self.period,self.segment)
         ref = read_table(reference) if reference is not None else None
         policy = {r.metric:r for r in self.rules}
         results = []
         def record(key,row,metrics,n,events,reason):
-            """Keep the original report distinct from the independent recalculation."""
+            """Keep the original report distinct from the independent recalculation.
+
+            Parameters
+            ----------
+            key : str
+                Identifier used to retrieve or register the evidence item.
+            row : mapping
+                One declared exercise or control with its identifiers and supporting details.
+            metrics : dict
+                Named performance measures and their estimated values.
+            n : int
+                Number of observations.
+            events : int
+                Observed event count in the evaluated sample.
+            reason : str
+                Reason the exercise could not be assessed.
+            """
             date,group,metric = key
             rule = policy.get(metric)
             stated = float(row["result"]) if row and pd.notna(row["result"]) else np.nan
@@ -280,7 +464,22 @@ class BacktestEngine:
 
 
 def backtest_plot(results,metric,*,segment="ALL"):
-    """Plot measured and reported exercise results against target and limit lines."""
+    """Plot measured and reported exercise results against target and limit lines.
+
+    Parameters
+    ----------
+    results : pandas.DataFrame
+        Recalculated and reported results from BacktestEngine.run.
+    metric : str
+        Identifier of the statistic to measure or reconcile.
+    segment : scalar, default='ALL'
+        Segment label selecting a backtest series.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     d = results.loc[(results.metric==metric)&(results.segment==str(segment))]
     if d.empty:
         raise ValueError("Unknown metric or segment.")

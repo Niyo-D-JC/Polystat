@@ -10,7 +10,25 @@ METHODS = UNSUPERVISED | {"tree", "ctree", "mdlp", "chimerge", "merge", "optimal
 
 
 def pair_test(left, right, binary, test):
-    """Test two nonempty samples without a continuity correction for binary Pearson tests."""
+    """Test two nonempty samples without a continuity correction for binary Pearson tests.
+
+    Parameters
+    ----------
+    left : array-like
+        Outcomes in the left and right neighboring partitions respectively.
+    right : array-like
+        Outcomes in the left and right neighboring partitions respectively.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    test : str
+        Adjacent-group test for continuous outcomes, mannwhitney for rank separation or ks for
+        distributional differences.
+
+    Returns
+    -------
+    tuple
+        Test identifier, observed statistic and p-value for the neighboring outcomes.
+    """
     if binary:
         table = [[len(a)-a.sum(), a.sum()] for a in (left,right)]
         if min(np.sum(table, axis=0)) == 0:
@@ -25,7 +43,15 @@ def pair_test(left, right, binary, test):
 
 
 def _entropy(events, n):
-    """Compute binary entropy in bits, with zero entropy for pure nodes."""
+    """Compute binary entropy in bits, with zero entropy for pure nodes.
+
+    Parameters
+    ----------
+    events : int
+        Count of positive outcomes in the group.
+    n : int
+        Number of observations.
+    """
     p = events/n
     return -(xlogy(p,p)+xlogy(1-p,1-p))/np.log(2.)
 
@@ -36,6 +62,17 @@ def _recursive(x, y, cfg, rng):
     The conditional test compares the maximum absolute standardized cumulative
     contrast over admissible cuts to its within-node permutation distribution.
     MDLP uses information gain and the Fayyad–Irani description length penalty.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    rng : numpy.random.Generator
+        Random stream advanced by this operation.
     """
     cuts, work = [], [(0, len(x))]
     while work and len(cuts) < cfg["prebins"]-1:
@@ -85,7 +122,15 @@ def _recursive(x, y, cfg, rng):
 
 
 def _quantiles(x, n):
-    """Return unique lower-inclusive quantile cuts, omitting empty leading bins."""
+    """Return unique lower-inclusive quantile cuts, omitting empty leading bins.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    n : int
+        Number of observations.
+    """
     levels = np.unique(x)
     if len(levels) <= n:
         return levels[1:].tolist()
@@ -94,7 +139,19 @@ def _quantiles(x, n):
 
 
 def _optimal(x, y, cfg, locks):
-    """Call OptBinning on ordinary observations and require a successful solver status."""
+    """Call OptBinning on ordinary observations and require a successful solver status.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    locks : str or mapping
+        Mandatory thresholds protected from removal during supervised merging.
+    """
     try:
         from optbinning import OptimalBinning, ContinuousOptimalBinning
     except ImportError as exc:
@@ -120,11 +177,31 @@ def _optimal(x, y, cfg, locks):
 
 
 def _merge(x, y, cuts, cfg, locks):
-    """Iteratively combine adjacent intervals with the weakest evidence of separation."""
+    """Iteratively combine adjacent intervals with the weakest evidence of separation.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cuts : str or mapping
+        Ordered numerical boundaries for the expert or edited partition.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    locks : str or mapping
+        Mandatory thresholds protected from removal during supervised merging.
+    """
     cuts = sorted(cuts)
     groups = np.split(y, np.searchsorted(x, cuts))
     def compare(i):
-        """Return the weakest-pair priority or mark this boundary as protected."""
+        """Return the weakest-pair priority or mark this boundary as protected.
+
+        Parameters
+        ----------
+        i : int
+            Position of the boundary separating two adjacent groups.
+        """
         if cuts[i] in locks:
             return None
         _, stat, p = pair_test(groups[i],groups[i+1],cfg["binary"],cfg["test"])
@@ -147,7 +224,19 @@ def _merge(x, y, cuts, cfg, locks):
 
 
 def _candidates(x, y, cfg, rng):
-    """Fit the selected generator in a single interval between protected boundaries."""
+    """Fit the selected generator in a single interval between protected boundaries.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    rng : numpy.random.Generator
+        Random stream advanced by this operation.
+    """
     method = cfg["method"]
     n = min(len(np.unique(x)),cfg["max_bins"])
     if n < 2:
@@ -182,6 +271,19 @@ def _partition(x, y, cuts, locks, cfg):
     variation for supervised methods and balance counts for unsupervised
     methods. Each state keeps its last interval, which determines all feasible
     successors under the signed or absolute minimum gap constraint.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cuts : str or mapping
+        Ordered numerical boundaries for the expert or edited partition.
+    locks : str or mapping
+        Mandatory thresholds protected from removal during supervised merging.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
     """
     positions = np.r_[0,np.searchsorted(x,cuts),len(x)]
     sums = np.r_[0.,y.cumsum()]
@@ -225,7 +327,26 @@ def _partition(x, y, cuts, locks, cfg):
 
 
 def boundaries(x, y, cfg, locks, categorical=False):
-    """Build cuts on regular training observations and return final cuts, direction and solver status."""
+    """Build cuts on regular training observations and return final cuts, direction and solver status.
+
+    Parameters
+    ----------
+    x : array-like
+        Numeric predictor values for the current candidate partition.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    locks : str or mapping
+        Mandatory thresholds protected from removal during supervised merging.
+    categorical : bool, default=False
+        Interpret ordered codes as category groups rather than numeric measurements.
+
+    Returns
+    -------
+    tuple
+        Retained split points, fitted monotonic direction and constraint status.
+    """
     idx = np.argsort(x,kind="stable")
     x, y = x[idx], y[idx]
     if len(locks) >= cfg["max_bins"] or any(v <= x[0] or v > x[-1] for v in locks):

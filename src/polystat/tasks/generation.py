@@ -12,7 +12,19 @@ from .core import TaskResult, positive
 
 
 def _text(series, n, length, rng):
-    """Sample whitespace tokens from a first-order chain with sentence restarts and a length cap."""
+    """Sample whitespace tokens from a first-order chain with sentence restarts and a length cap.
+
+    Parameters
+    ----------
+    series : pandas.Series
+        Ordered observations for one variable.
+    n : int
+        Number of observations.
+    length : int
+        Requested size of the generated text sequence.
+    rng : numpy.random.Generator
+        Random stream advanced by this operation.
+    """
     starts, transitions = [], defaultdict(list)
     for row in series.dropna():
         words = str(row).split()
@@ -36,7 +48,21 @@ def _text(series, n, length, rng):
 
 
 def _images(frame, shape, n, components, rng):
-    """Sample Gaussian PCA factors from flattened grayscale images and clip to the observed range."""
+    """Sample Gaussian PCA factors from flattened grayscale images and clip to the observed range.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    shape : sequence
+        Image dimensions associated with each flattened input.
+    n : int
+        Number of observations.
+    components : int
+        Number of latent dimensions retained for reconstruction.
+    rng : numpy.random.Generator
+        Random stream advanced by this operation.
+    """
     if len(shape) != 2 or np.prod([positive(v, "image_shape") for v in shape]) != frame.shape[1]:
         raise ValueError("Dimensions incompatibles avec les pixels aplatis.")
     pixels = frame.to_numpy(float)
@@ -56,6 +82,17 @@ def generation(s):
     Copula sampling preserves empirical marginals approximately, including
     integer support and category labels. Missingness is reused by row.
     These small generators can reproduce source values and confer no privacy guarantee.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Generated examples and their observed exact-match share. A low match rate alone cannot
+        establish privacy.
     """
     o, rng = s.options, np.random.default_rng(s.seed)
     n = positive(o.get("samples", 100), "samples")

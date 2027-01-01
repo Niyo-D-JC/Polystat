@@ -16,6 +16,49 @@ def scenario_paths(baseline, scenarios, *, id_col="id", month_col="month", scena
     A row contains either annual PD, LGD and EAD, or stage 3 receipts. Macro effects
     use a fitted logit model or a Gaussian factor with a scalar or per-row correlation.
     Missing months are rejected. Only positive receipts are scaled by recovery shocks.
+
+    Parameters
+    ----------
+    baseline : pandas.DataFrame
+        Unstressed monthly facility paths with risk parameters and optional cash flows.
+    scenarios : pandas.DataFrame
+        Macro conditions and risk adjustments by scenario and horizon.
+    id_col : str, default='id'
+        Unique observation or entity key used to align records across tables.
+    month_col : str, default='month'
+        Month number along the projected contract path, starting at 1.
+    scenario_col : str, default='scenario'
+        Scenario identifier linking paths and assumptions.
+    macro_month_col : str, optional
+        Time key in the scenario table when different from the facility path key.
+    pd_col : str, default='pd'
+        Default probability expressed as a fraction, with horizon matching the analysis.
+    lgd_col : str, default='lgd'
+        Loss given default per unit of exposure, expressed as a fraction.
+    ead_col : str, default='ead'
+        Exposure at default in monetary units.
+    cashflow_col : str, default='cashflow'
+        Expected net collections for the period, in contract currency.
+    macro_model : MacroPDModel, optional
+        Fitted macroeconomic model used to shift conditional default probabilities.
+    reference : mapping, optional
+        Macro levels at the baseline against which to measure scenario changes.
+    factor_col : str, optional
+        Standardized economic factor for the single-factor PD transformation.
+    correlation : float or array-like, optional
+        Asset correlation in [0, 1), controlling sensitivity to the common factor.
+    lgd_shift_col : str, optional
+        Additive LGD shock in decimal units.
+    ead_multiplier_col : str, optional
+        Factor applied to baseline exposure. One leaves it unchanged.
+    recovery_multiplier_col : str, optional
+        Factor applied to expected collections. One leaves them unchanged.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Facility paths expanded by scenario and month, ready to pair with explicit scenario
+        probabilities in ifrs9_ecl.
     """
     if (factor_col is None) != (correlation is None) or (factor_col is not None and macro_model is not None):
         raise ValueError("Use either a factor with correlation or a fitted macro model.")

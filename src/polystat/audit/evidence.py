@@ -8,7 +8,18 @@ import pandas as pd
 
 
 def digest(value):
-    """Fingerprint a local file, byte payload or canonical JSON-compatible run descriptor."""
+    """Fingerprint a local file, byte payload or canonical JSON-compatible run descriptor.
+
+    Parameters
+    ----------
+    value : object
+        Local file, bytes or serializable descriptor to fingerprint.
+
+    Returns
+    -------
+    str
+        SHA-256 digest in hexadecimal for identifying the reviewed content.
+    """
     if isinstance(value,Path):
         with value.open("rb") as stream:
             h = hashlib.sha256()
@@ -21,7 +32,18 @@ def digest(value):
 
 
 def implementation(fn):
-    """Locate a trusted library function, never load a submitted module."""
+    """Locate a trusted library function, never load a submitted module.
+
+    Parameters
+    ----------
+    fn : callable
+        Function to invoke with the supplied arguments.
+
+    Returns
+    -------
+    dict
+        Trusted implementation name, file, line and excerpt for reproducing a check.
+    """
     path = Path(inspect.getsourcefile(fn))
     text,line = inspect.getsourcelines(fn)
     excerpt = "\n".join(f"{line+i}  {v.rstrip()}" for i,v in enumerate(text) if v.strip())
@@ -29,10 +51,31 @@ def implementation(fn):
 
 
 def bind_evidence(result,review,inputs):
-    """Index the exact supplied sources and result tables behind each technical recommendation."""
+    """Index the exact supplied sources and result tables behind each technical recommendation.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    review : SourceReview
+        Inventory, declarations and locations extracted from submitted evidence.
+    inputs : sequence
+        Local evidence files or named in-memory contents, inspected without executing submitted
+        code.
+    """
     locations,domains = [],{}
     def add(check,kind,**item):
-        """Add one evidence record and a stable reference scoped to the current audit."""
+        """Add one evidence record and a stable reference scoped to the current audit.
+
+        Parameters
+        ----------
+        check : str
+            Control identifier to link to the new evidence.
+        kind : str
+            Category identifying the object or evidence type.
+        **item : mapping
+            Evidence metadata and source locator.
+        """
         key = f"E{len(locations)+1:04d}"
         locations.append(dict(ref=key,control=check,kind=kind,**item))
         domains.setdefault(check,[]).append(key)

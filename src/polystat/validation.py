@@ -1,4 +1,5 @@
 """Independent, prediction-based validation of external and Polystat models."""
+from .execution import lazy_option
 from .progress import track
 from dataclasses import dataclass, field
 
@@ -22,6 +23,17 @@ from .uncertainty import bootstrap_interval, bayesian_rate
 class ValidationResult:
     """Store aggregate metrics, detailed validation tables, threshold findings and assumptions for
     one frozen predictor.
+
+    Attributes
+    ----------
+    metrics : pandas.Series
+        Named performance measures and their estimated values.
+    tables : dict
+        Named result tables, keyed by diagnostic or report section.
+    issues : pandas.DataFrame
+        Technical reservations and controls requiring attention.
+    notes : list
+        Interpretation notes and limitations to show with the estimates.
     """
     metrics: pd.Series
     tables: dict
@@ -31,29 +43,71 @@ class ValidationResult:
     def summary(self):
         """Return a copy of the aggregated validation metrics without exposing the stored Series to
         mutation.
+
+        Returns
+        -------
+        pandas.Series
+            Copy of the model metrics on the evaluated population.
         """
         return self.metrics.copy()
 
     def findings(self):
-        """Return all recorded control values, thresholds, statuses and suggested responses."""
+        """Return all recorded control values, thresholds, statuses and suggested responses.
+
+        Returns
+        -------
+        pandas.DataFrame
+            All checks and their recorded outcomes.
+        """
         return self.issues.copy()
 
     def recommendations(self):
         """Select the controls needing review or further evidence and their corresponding recommended
         actions.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Follow-up actions for controls whose status differs from ok.
         """
         return self.issues.loc[self.issues.status != "ok", ["control", "action"]].copy()
 
+    @lazy_option
     def export(self, path, **kwargs):
         """Build and export a RiskReport in the requested file format using the supplied report
         settings.
+
+        Parameters
+        ----------
+        path : str or Path
+            Local file location, resolved from the working directory when relative.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+        **kwargs : dict
+            Named arguments forwarded to the underlying operation.
+
+        Returns
+        -------
+        str or Path
+            Local destination of the exported validation report.
         """
         from .reporting import RiskReport
         return RiskReport.from_validation(self, **kwargs).export(path)
 
 
 def _binary_diagnostics(y,p,w):
-    """Weighted AUC, Gini, two-sided KS and joint recalibration on log odds, without refitting scores."""
+    """Weighted AUC, Gini, two-sided KS and joint recalibration on log odds, without refitting scores.
+
+    Parameters
+    ----------
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+    w : array-like
+        Nonnegative observation weights. Larger values give an observation more influence.
+    """
     out = dict(auc=np.nan,gini=np.nan,ks=np.nan,calibration_intercept=np.nan,
                calibration_slope=np.nan,brier=np.average((p-y)**2,weights=w))
     use = w>0
@@ -70,7 +124,13 @@ def _binary_diagnostics(y,p,w):
     m = np.column_stack([np.ones(len(x)),x])
     w = w/w.sum()
     def objective(b):
-        """Return weighted negative Bernoulli log likelihood and its gradient."""
+        """Return weighted negative Bernoulli log likelihood and its gradient.
+
+        Parameters
+        ----------
+        b : array-like
+            Trial calibration intercept and slope.
+        """
         z = m@b
         return w@(np.logaddexp(0,z)-y*z), m.T@(w*(expit(z)-y))
     fit = minimize(objective,[0.,1.],jac=True,method="BFGS",tol=1e-8)
@@ -82,6 +142,17 @@ def _binary_diagnostics(y,p,w):
 def _performance(y, p, w, binary):
     """Compute weighted credit error and discrimination measures, economic bias and optional binary
     probability metrics.
+
+    Parameters
+    ----------
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+    w : array-like
+        Nonnegative observation weights. Larger values give an observation more influence.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
     """
     result = credit_metrics(y, p, weights=w)
     result["effective_n"] = w.sum()**2 / (w@w)
@@ -95,12 +166,64 @@ def _performance(y, p, w, binary):
 
 
 class ModelValidation:
-    """Frozen-prediction review. All policy thresholds are explicit and replaceable."""
+    """Frozen-prediction review. All policy thresholds are explicit and replaceable.
+
+    Parameters
+    ----------
+    parameter : str
+        Use pd or binary for event risk. Use lgd, ccf, ead or regression for numerical responses.
+    observed : str
+        Realized outcome and frozen estimate field names respectively.
+    predicted : str
+        Realized outcome and frozen estimate field names respectively.
+    exposure : str, optional
+        Optional nonnegative exposure weight field.
+    period : str, optional
+        Observation period used to define reporting cohorts.
+    segment : str, optional
+        Population segment used for separate estimates and comparisons.
+    cluster : str, optional
+        Entity key for whole-group bootstrap draws.
+    features : sequence of str, default=()
+        Names of the variables to use, in design order.
+    thresholds : mapping, optional
+        Diagnostic limits in the original metric units, keyed by control.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    """
     def __init__(self, *, parameter, observed, predicted, exposure=None, period=None, segment=None,
                  cluster=None, features=(), thresholds=None, confidence=.95,
                  random_state=DEFAULT_RANDOM_STATE):
         """Specify outcome, score, optional exposure and segmentation roles, decision thresholds,
         confidence level and bootstrap seed.
+
+        Parameters
+        ----------
+        parameter : str
+            Use pd or binary for event risk. Use lgd, ccf, ead or regression for numerical
+            responses.
+        observed : str
+            Realized outcome and frozen estimate field names respectively.
+        predicted : str
+            Realized outcome and frozen estimate field names respectively.
+        exposure : str, optional
+            Optional nonnegative exposure weight field.
+        period : str, optional
+            Observation period used to define reporting cohorts.
+        segment : str, optional
+            Population segment used for separate estimates and comparisons.
+        cluster : str, optional
+            Entity key for whole-group bootstrap draws.
+        features : sequence of str, default=()
+            Names of the variables to use, in design order.
+        thresholds : mapping, optional
+            Diagnostic limits in the original metric units, keyed by control.
+        confidence : float, default=0.95
+            Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
         """
         self.parameter, self.observed, self.predicted = parameter, observed, predicted
         self.exposure, self.period, self.segment, self.cluster = exposure, period, segment, cluster
@@ -119,10 +242,33 @@ class ModelValidation:
             raise ValueError("Invalid parameter, field or threshold.")
         self.random_state = random_state
 
+    @lazy_option
     def run(self, data, *, reference=None, scale=None, n_resamples=300, block_size=None):
         """Validate frozen predictions against mature realizations. Optional reference data enable
         stability checks, and scale supplies independently fitted classes. Return a
         ValidationResult with paired resampling uncertainty when n_resamples is positive.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        reference : pandas.DataFrame, optional
+            Baseline sample used for comparison.
+        scale : HomogeneousClasses, optional
+            Previously fitted risk pools applied unchanged to the validation sample.
+        n_resamples : int, default=300
+            Number of bootstrap samples drawn with replacement.
+        block_size : int, optional
+            Length of contiguous blocks sampled together to preserve local time dependence.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        ValidationResult
+            Summary estimates, diagnostic tables, findings and explanatory notes for the supplied
+            frozen predictions.
         """
         d = as_frame(data)
         binary = self.parameter in ("pd", "binary")
@@ -138,6 +284,19 @@ class ModelValidation:
         def check(name, value, limit, action, *, minimum=False):
             """Record a minimum or maximum control with a separate unavailable status when the
             estimate is undefined.
+
+            Parameters
+            ----------
+            name : str
+                Human-readable identifier used in tables and diagnostic messages.
+            value : float
+                Measured diagnostic compared against the technical threshold.
+            limit : float
+                Threshold on the same scale as the diagnostic.
+            action : str
+                Proposed remediation for a failed or inconclusive check.
+            minimum : bool, default=False
+                Interpret the bound as a required minimum instead of a maximum.
             """
             if limit is None:
                 return
@@ -172,6 +331,15 @@ class ModelValidation:
             def sample(a, b, weight):
                 """Recompute bias, RMSE and directional discrimination on one weighted bootstrap
                 sample.
+
+                Parameters
+                ----------
+                a : array-like
+                    Resampled outcomes, predictions and observation weights in corresponding order.
+                b : array-like
+                    Resampled outcomes, predictions and observation weights in corresponding order.
+                weight : array-like
+                    Resampled outcomes, predictions and observation weights in corresponding order.
                 """
                 keys = ["bias","rmse","somers_d"]
                 if binary:

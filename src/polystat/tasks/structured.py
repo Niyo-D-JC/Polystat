@@ -14,7 +14,18 @@ from .core import TaskResult, partition, positive
 
 
 def multilabel(s):
-    """Fit one logistic classifier per binary label, retaining training constants without fitting."""
+    """Fit one logistic classifier per binary label, retaining training constants without fitting.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Label predictions by observation and joint exact-match diagnostics.
+    """
     names = s.plan.outcomes
     threshold = s.options.get("threshold", .5)
     if not 0 < threshold < 1 or not s.d[names].isin([0, 1]).all().all():
@@ -42,7 +53,25 @@ def multilabel(s):
 
 
 def _decode(frame, groups, time, emissions, start, transition, weight):
-    """Maximize a weighted sum of log classifier scores and log transitions over each full sequence."""
+    """Maximize a weighted sum of log classifier scores and log transitions over each full sequence.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    groups : array-like
+        Group identifier for each row, keeping dependent observations together.
+    time : array-like
+        Observation order within each sequence.
+    emissions : 2D array-like
+        Local class probabilities by observation and candidate label.
+    start : array-like
+        Initial label probabilities at sequence boundaries.
+    transition : 2D array-like
+        Conditional probabilities of moving from each label to the next.
+    weight : float
+        Relative strength of transition information during decoding.
+    """
     output = np.empty(len(frame), int)
     for indices in frame.groupby(groups, observed=True).indices.values():
         idx = indices[np.argsort(frame[time].to_numpy()[indices])]
@@ -59,7 +88,18 @@ def _decode(frame, groups, time, emissions, start, transition, weight):
 
 
 def sequence(s):
-    """Learn smoothed first-order transitions and decode whole unseen sequences in timestamp order."""
+    """Learn smoothed first-order transitions and decode whole unseen sequences in timestamp order.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Decoded label at each sequence position with held-out accuracy.
+    """
     g, t = s.plan.group_col, s.plan.time_col
     a, b = partition(s.d, s.plan)
     target = b if s.test is None else s.test
@@ -81,7 +121,15 @@ def sequence(s):
     s.tables["transitions"] = pd.DataFrame(trans, index=levels, columns=levels)
     s.fitted.update(model=model, initial=first/first.sum())
     def decode(frame, matrix):
-        """Return decoded labels restored to the caller's row order."""
+        """Return decoded labels restored to the caller's row order.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        matrix : 2D array-like
+            Encoded predictors, one row per case.
+        """
         indices = _decode(frame, g, t, model.predict_log_proba(matrix), np.log(first/first.sum()), np.log(trans), weight)
         return levels.to_numpy()[indices]
     truth = b[s.y].to_numpy()
@@ -94,6 +142,16 @@ def segmentation(s):
 
     Input is long form with unique image, x, y triples. Return one region
     per pixel. Region numbers are local to the image and have no semantic label.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Region label per input location. Label identifiers are local to the segmentation.
     """
     g, cx, cy = s.plan.group_col, s.options["x_col"], s.options["y_col"]
     k = positive(s.options.get("k", 3), "k")
@@ -120,6 +178,16 @@ def graph(s):
 
     Duplicate undirected edges are collapsed. Self-loops are rejected. Scores
     are structural similarities without a probabilistic calibration.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Node-level community assignments and supporting network or link diagnostics.
     """
     source, dest = s.options["source_col"], s.options["destination_col"]
     top = positive(s.options.get("top_k", 20), "top_k")

@@ -3,6 +3,44 @@
 Librairie Python de statistique, scoring, survie, finance et analyse des risques climatiques et ESG.
 Toutes les fonctions publiques principales se trouvent dans `polystat`. La graine par défaut est 102.
 
+[Guide des exemples commentés](examples/README.md) · [Charger un CSV, un classeur Excel ou une autre source locale](examples/chargement_donnees.py)
+
+## Consulter l’aide hors ligne
+
+L’aide Python décrit les entrées, les unités et le sens des résultats. Dans Jupyter, sélectionner une fonction et utiliser `Maj + Tab`, ou exécuter `ps.somers_d?` dans une cellule.
+
+```python
+import polystat as ps
+
+help(ps.somers_d)                 # Rang, pondération et traitement des ex æquo
+help(ps.Discretizer)              # Paramètres, classes de référence et attributs appris
+help(ps.Discretizer.set_cutpoints)  # Révision des seuils sur les données initiales
+help(ps.ifrs9_ecl)                # Horizons, flux actualisés et pondération des scénarios
+```
+
+| Rubrique de la docstring | Comment la lire |
+| --- | --- |
+| `Parameters` | Rôle des arguments et valeurs par défaut. Un nom de colonne désigne un champ de la table, un vecteur contient une valeur par observation. |
+| `Attributes` | Données portées par le résultat ou apprises par le modèle. Les noms terminés par `_` correspondent généralement à des valeurs disponibles après ajustement. |
+| `Returns` ou `Yields` | Type, ordre, unité et interprétation du résultat ou de chaque élément produit par un itérateur. |
+| `Raises`, `Notes` et `Examples` | Selon la méthode, erreurs attendues, hypothèses de calcul et exemples reproductibles. |
+
+## Calcul différé
+
+[Guide du mode lazy](docs/LAZY.md) · [Notebook exécuté](notebooks/29_calcul_differe.ipynb)
+
+Les appels existants restent immédiats par défaut. `ps.lazy` diffère les fonctions et la construction des modèles. `ps.scan` prépare les traitements tabulaires. `ps.collect` exécute les sorties demandées en partageant les étapes communes.
+
+```python
+import polystat as ps
+
+plan = ps.PRIIPSAudit().run("examples/priips_autocall", lazy=True)
+print(plan.comparison.explain())
+ecarts, prix = ps.collect(plan.comparison, plan.model("Black-Scholes"))
+```
+
+Cette collecte calcule les écarts du DIC et une seule valorisation indépendante. Le rapport complet se prépare avec `plan.export("revue.html")` et se génère à l’appel de `.collect()`.
+
 ## Audit des DIC PRIIPs
 
 [Guide et limites](docs/PRIIPS.md) · [Dossier type fictif](examples/priips_autocall/) · [Notebook exécuté](notebooks/28_audit_dic_autocall.ipynb) · [Rapport hors ligne](reports/Polystat_DIC.html) · [Classeur](reports/Polystat_DIC.xlsx)

@@ -26,6 +26,32 @@ def time_series_study(data, *, target=None, time_col=None, features=None, future
     to an ARIMA family candidate to propagate innovation variance to the
     forecast error at each horizon. Missing targets need causal target_fill.
     Scores always use observed outcomes only. Confidence bands are empirical.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    target : str, optional
+        Name of the response column to be explained or predicted.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    features : sequence of str, optional
+        Names of the variables to use, in design order.
+    future : pandas.DataFrame, optional
+        Future dates and assumed exogenous inputs through the maximum requested horizon.
+    models : sequence, optional
+        Candidate mean equations to compare at the same rolling origins.
+    volatility : object, optional
+        Variance model or list of challengers, such as arch, garch and egarch. Use matching
+        innovation definitions for comparisons.
+    **options : dict
+        Additional role definitions and task-specific settings.
+
+    Returns
+    -------
+    TaskResult
+        Future paths and tables of rolling forecast errors, residual checks and model diagnostics.
+        Compare models at matching horizons and origins.
     """
     from ..tasks import run_task
     if isinstance(data, pd.Series):
@@ -41,7 +67,15 @@ def time_series_study(data, *, target=None, time_col=None, features=None, future
 
 
 def _names(value, allowed):
-    """Normalize family labels and reject undeclared estimators before any fit."""
+    """Normalize family labels and reject undeclared estimators before any fit.
+
+    Parameters
+    ----------
+    value : object
+        Requested method name or collection of method names.
+    allowed : sequence
+        Recognized names for the current model family.
+    """
     if value is None:
         return []
     items = [value] if isinstance(value, str) else list(value)
@@ -52,7 +86,15 @@ def _names(value, allowed):
 
 
 def _innovation(y, kind):
-    """Convert observations to the series whose conditional second moment is estimated."""
+    """Convert observations to the series whose conditional second moment is estimated.
+
+    Parameters
+    ----------
+    y : array-like
+        Ordered response values in levels or in the transformation chosen before fitting.
+    kind : str
+        Transformation defining the innovations to model.
+    """
     if kind == "levels":
         return y
     if kind == "log_return":
@@ -65,21 +107,55 @@ def _innovation(y, kind):
 
 
 def _settings(o, model):
-    """Select the global or per-family specification for a mean equation."""
+    """Select the global or per-family specification for a mean equation.
+
+    Parameters
+    ----------
+    o : mapping
+        Validated time-series settings shared by the rolling fits.
+    model : str
+        Mean-equation family, for example arima, sarimax, ecm, var or vecm.
+    """
     keys = ("order","seasonal_order","order_grid","season","lags","driver_lags","rank","trend")
     return {key:(value[model] if isinstance(value, dict) else value)
             for key, value in o.items() if key in keys and (not isinstance(value, dict) or model in value)}
 
 
 def _variance_model(o, model, seed):
-    """Resolve shared innovation distribution and family-specific volatility order overrides."""
+    """Resolve shared innovation distribution and family-specific volatility order overrides.
+
+    Parameters
+    ----------
+    o : mapping
+        Validated time-series settings shared by the rolling fits.
+    model : str
+        Mean-equation family, for example arima, sarimax, ecm, var or vecm.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    """
     config = dict(distribution=o.get("distribution","normal"), decay=o.get("decay",.94), random_state=seed)
     config.update(o.get("volatility_options",{}).get(model, {}))
     return VolatilityModel(model, **config)
 
 
 def _drivers(s, train, origin, size, last, data):
-    """Fit driver imputation on this origin only, then construct the declared future scenario."""
+    """Fit driver imputation on this origin only, then construct the declared future scenario.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+    train : pandas.DataFrame
+        Development rows used to estimate parameters and transformations.
+    origin : int
+        Index of the last available observation before forecasting.
+    size : int
+        Number of future driver rows needed to cover the forecast.
+    last : object
+        Most recent driver observation available at this origin.
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    """
     if not s.cols:
         return None, None
     t = s.plan.time_col
@@ -110,6 +186,19 @@ def _score(history, horizons, forecasts, total, coverage):
     Choose by early MAE only when enough selection outcomes have matured
     before the validation block. Otherwise retain persistence and show the
     limitation. Forecast errors on later origins never enter model choice.
+
+    Parameters
+    ----------
+    history : pandas.DataFrame
+        Earlier forecasts with subsequently observed outcomes.
+    horizons : sequence
+        Forecast lead times measured in observation steps.
+    forecasts : pandas.DataFrame
+        Predicted values and intervals by model and forecast origin.
+    total : int
+        Expected number of forecast cases before exclusions.
+    coverage : float
+        Target fraction of future observations covered by the prediction sets.
     """
     comparisons, selected = [], []
     for h in horizons:
@@ -148,7 +237,19 @@ def _score(history, horizons, forecasts, total, coverage):
 
 
 def econometrics(s):
-    """Evaluate every candidate at the same origins and expose failed fits instead of masking them."""
+    """Evaluate every candidate at the same origins and expose failed fits instead of masking them.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Future paths and tables of rolling forecast errors, residual checks and model diagnostics.
+        Compare models at matching horizons and origins.
+    """
     from ..tasks.core import TaskResult, positive
     from ..tasks.ordered import temporal_history
     o = s.options
@@ -214,7 +315,17 @@ def econometrics(s):
     tables.update(series_diagnostics(series, season=season))
     rows, risks, failed, fitted, current, sigma, diagnostics, audits = [], [], [], {}, {}, [], [], []
     def record(model, origin, exc):
-        """Trace numerical failures by origin without admitting an incomplete model to selection."""
+        """Trace numerical failures by origin without admitting an incomplete model to selection.
+
+        Parameters
+        ----------
+        model : str
+            Mean-equation family, for example arima, sarimax, ecm, var or vecm.
+        origin : int
+            Index of the last available observation before forecasting.
+        exc : Exception
+            Captured numerical or specification failure to disclose in the diagnostics.
+        """
         failed.append(dict(model=model, origin=d[t].iloc[origin], reason=str(exc)))
     for i in track([*origins,last], "Réestimations chronologiques"):
         start = max(0,i-window+1)

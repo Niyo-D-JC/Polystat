@@ -11,17 +11,39 @@ sys.path.insert(0,str(ROOT/"src"))
 
 
 def create(folder):
-    """Write all fictitious inputs. Never infer or fill a field in a real audit."""
+    """Write all fictitious inputs. Never infer or fill a field in a real audit.
+
+    Parameters
+    ----------
+    folder : str or Path
+        Local destination for artificial inputs. Existing files of the same name are overwritten.
+    """
     from polystat.audit.priips.contract import Carry
     from polystat.audit.priips.models import _bonds
     folder = Path(folder)
     folder.mkdir(exist_ok=True,parents=True)
     date = "2024-12-31"
     def save(name,data):
-        """Write a standalone local JSON fixture."""
+        """Write a standalone local JSON fixture.
+
+        Parameters
+        ----------
+        name : str
+            Output filename including its extension.
+        data : object
+            JSON-compatible synthetic terms, policy or declared control inputs.
+        """
         (folder/name).write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     def csv(name,frame):
-        """Persist a synthetic table with its original column names."""
+        """Persist a synthetic table with its original column names.
+
+        Parameters
+        ----------
+        name : str
+            Output filename including its extension.
+        frame : pandas.DataFrame
+            Artificial observations in the column order required by the demonstration.
+        """
         frame.to_csv(folder/name,index=False,lineterminator="\n",float_format="%.12g")
     terms = dict(index="INDEX-FICTIF",currency="EUR",as_of=date,spot=100.,nominal=10000.,issue_price=10000.,
         payoff="european_autocall_cumulative_v1",protection=.7,terms_source="Conditions fictives §2",

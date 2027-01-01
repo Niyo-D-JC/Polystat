@@ -12,6 +12,8 @@ Le second volet valorise les flux dans plusieurs modèles risque-neutres. Ces pr
 
 ## Démarrage
 
+Le [mode différé](LAZY.md) permet d’obtenir le classement, de rejouer les scénarios, de rapprocher les valeurs ou de calibrer un modèle indépendamment. Utiliser `ps.PRIIPSAudit().run(dossier, lazy=True)`, puis `plan.comparison.collect()` ou `plan.model("Heston").collect()`. Chaque projection possède une empreinte limitée aux entrées effectivement demandées. Le dossier complet conserve sa propre empreinte.
+
 Depuis la racine du dépôt avec Polystat accessible dans l’environnement Python, exécuter le cas fourni.
 
 ```python

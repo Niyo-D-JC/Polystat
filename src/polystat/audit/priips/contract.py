@@ -6,7 +6,15 @@ import pandas as pd
 
 
 def require(mapping, fields):
-    """List all absent scalar or vector inputs before entering numerical code."""
+    """List all absent scalar or vector inputs before entering numerical code.
+
+    Parameters
+    ----------
+    mapping : mapping
+        Input record to check for completeness.
+    fields : sequence of str
+        Required scalar or array keys.
+    """
     absent = [k for k in fields.split() if k not in mapping or mapping[k] is None
               or isinstance(mapping[k],str) and not mapping[k].strip()]
     if absent:
@@ -14,7 +22,19 @@ def require(mapping, fields):
 
 
 def checked(frame, columns, numeric="", date=None):
-    """Require complete, finite quotes with one common reference date."""
+    """Require complete, finite quotes with one common reference date.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    columns : sequence of str
+        Names of the variables to use, in design order.
+    numeric : sequence of str, default=''
+        Field names of numeric quote inputs to check for finite values.
+    date : date-like, optional
+        Reference date expected on every quote.
+    """
     require(frame,columns)
     if frame.empty or frame[columns.split()].isna().any().any():
         raise ValueError("Série vide ou valeurs manquantes : "+columns)
@@ -25,9 +45,26 @@ def checked(frame, columns, numeric="", date=None):
 
 
 def classify_priip(facts):
-    """Apply an explicit decision tree to documented screening facts, stopping on unknowns."""
+    """Apply an explicit decision tree to documented screening facts, stopping on unknowns.
+
+    Parameters
+    ----------
+    facts : dict
+        Explicit screening answers about loss, payoff structure, observability and history.
+
+    Returns
+    -------
+    tuple
+        Product category and reason for the decision based on the submitted screening answers.
+    """
     def flag(name):
-        """Forbid truthy strings or inferred false values for missing screening answers."""
+        """Forbid truthy strings or inferred false values for missing screening answers.
+
+        Parameters
+        ----------
+        name : str
+            Human-readable identifier used in tables and diagnostic messages.
+        """
         require(facts,name)
         if not isinstance(facts[name],bool):
             raise ValueError("Réponse booléenne exigée pour "+name)
@@ -47,7 +84,27 @@ def classify_priip(facts):
 
 @dataclass(frozen=True)
 class Autocall:
-    """Single currency, fixed cumulative redemption premia and European downside barrier."""
+    """Single currency, fixed cumulative redemption premia and European downside barrier.
+
+    Attributes
+    ----------
+    as_of : str
+        Information cutoff. Exclude data that became available after this date.
+    spot : float
+        Initial index level, denominator for all contractual observation ratios.
+    nominal : float
+        Invested face amount in the contract currency.
+    times : numpy.ndarray
+        Observation times expressed as year fractions from inception.
+    levels : numpy.ndarray
+        Ordered set of category labels in the analysis.
+    premia : numpy.ndarray
+        Cumulative call premiums as fractions of nominal, one per observation date.
+    protection : float
+        European downside barrier as a fraction of initial spot, assessed at maturity.
+    dates : tuple
+        Contractual observation dates in chronological order.
+    """
     as_of: str
     spot: float
     nominal: float
@@ -59,7 +116,18 @@ class Autocall:
 
     @classmethod
     def parse(cls,terms):
-        """Validate issuance at par and a one-year tenor, preserving contractual observation dates."""
+        """Validate issuance at par and a one-year tenor, preserving contractual observation dates.
+
+        Parameters
+        ----------
+        terms : dict
+            Dated contractual terms and product facts supplied in the dossier.
+
+        Returns
+        -------
+        Autocall
+            Validated note with observation dates converted to year fractions.
+        """
         require(terms,"as_of index currency spot nominal issue_price observations protection payoff terms_source")
         if terms["payoff"]!="european_autocall_cumulative_v1":
             raise ValueError("Payoff hors périmètre du contrat pris en charge.")
@@ -84,7 +152,20 @@ class Autocall:
                    tuple(str(v.date()) for v in dates))
 
     def redeem(self,ratios):
-        """Pay once at the first qualifying observation, otherwise apply the final protection test."""
+        """Pay once at the first qualifying observation, otherwise apply the final protection test.
+
+        Parameters
+        ----------
+        ratios : 2D array-like
+            Index level divided by initial spot, with paths in rows and observation dates in
+            columns.
+
+        Returns
+        -------
+        tuple
+            Cash amount per path, zero-based settlement observation index and final protection
+            breach flag. A noncalled path settles at the last observation.
+        """
         ratios = np.asarray(ratios,float)
         if (ratios.ndim!=2 or ratios.shape[1]!=len(self.times) or
                 not np.isfinite(ratios).all() or np.any(ratios<0)):
@@ -97,9 +178,25 @@ class Autocall:
 
 
 class Carry:
-    """Interpolate cumulative zero rates and dividend yields using linear log discount factors."""
+    """Interpolate cumulative zero rates and dividend yields using linear log discount factors.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    as_of : date-like
+        Information cutoff. Exclude data that became available after this date.
+    """
     def __init__(self,data,as_of):
-        """Require observed coverage of the full horizon and unique positive tenor nodes."""
+        """Require observed coverage of the full horizon and unique positive tenor nodes.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        as_of : date-like
+            Information cutoff. Exclude data that became available after this date.
+        """
         checked(data,"as_of t r q","t r q",as_of)
         nodes = data.sort_values("t")
         t = nodes.t.to_numpy(float)
@@ -110,7 +207,13 @@ class Carry:
         self.q = np.r_[0.,t*nodes.q.to_numpy(float)]
 
     def __call__(self,t):
-        """Return integrals of rates and dividend yields over [0,t]."""
+        """Return integrals of rates and dividend yields over [0,t].
+
+        Parameters
+        ----------
+        t : float or array-like
+            Time from the reference date in years.
+        """
         if np.any(np.asarray(t)>self.t[-1]+1e-10) or np.any(np.asarray(t)<0):
             raise ValueError("Extrapolation de courbe interdite.")
         return np.interp(t,self.t,self.r),np.interp(t,self.t,self.q)

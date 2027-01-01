@@ -18,7 +18,20 @@ def require_statsmodels():
 
 
 def series(values, minimum=12):
-    """Return a finite, nonconstant numeric series with unique ordered observation keys."""
+    """Return a finite, nonconstant numeric series with unique ordered observation keys.
+
+    Parameters
+    ----------
+    values : array-like
+        Numeric observations ordered from earliest to latest.
+    minimum : int, default=12
+        Minimum usable series length.
+
+    Returns
+    -------
+    array-like
+        Checked finite series in original observation order.
+    """
     y = pd.Series(values, dtype=float)
     if (len(y) < minimum or not np.isfinite(y).all() or y.nunique() < 2 or y.index.hasnans
             or not y.index.is_unique or not y.index.is_monotonic_increasing):
@@ -31,6 +44,21 @@ def residual_tests(residuals, *, lags=10, model_df=0):
 
     Ljung–Box uses the supplied fitted ARMA degrees of freedom. ARCH LM and
     Jarque–Bera are descriptive diagnostics. Rows retain the null hypothesis.
+
+    Parameters
+    ----------
+    residuals : array-like
+        Ordered forecast innovations from the fitted mean equation.
+    lags : int, default=10
+        Lag count in observation steps for the diagnostic or model.
+    model_df : int, default=0
+        Fitted degrees of freedom to subtract from the portmanteau test lag count.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Test statistic, null hypothesis, lag and significance results. Small p-values flag evidence
+        against the stated null.
     """
     require_statsmodels()
     from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
@@ -61,6 +89,23 @@ def series_diagnostics(values, *, season=7, lags=20, trend="c"):
     rolling moments and robust STL when two seasons are available. Trend is
     'c' for an intercept or 'ct' for intercept and trend. Periods count rows.
     Inspect test warnings and check calendar regularity before interpretation.
+
+    Parameters
+    ----------
+    values : array-like
+        Numeric observations ordered from earliest to latest.
+    season : int, default=7
+        Number of observations in one complete seasonal cycle.
+    lags : int, default=20
+        Lag count in observation steps for the diagnostic or model.
+    trend : str, default='c'
+        Deterministic terms to include, such as a constant or time trend.
+
+    Returns
+    -------
+    dict
+        Stationarity tests and time-dependence diagnostics for levels and differences. Inspect
+        seasonal patterns before choosing a differencing order.
     """
     require_statsmodels()
     from statsmodels.tsa.stattools import adfuller, kpss, acf, pacf
@@ -115,6 +160,21 @@ def cointegration_tests(data, *, lags=1, confidence=.95):
     lags counts lagged differences. Johansen uses a constant deterministic
     specification. A common order of integration must be justified separately.
     Granger tests on differences describe incremental predictive information.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    lags : int, default=1
+        Lag count in observation steps for the diagnostic or model.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+
+    Returns
+    -------
+    dict
+        Single-equation and system diagnostics for long-run equilibrium relationships under the
+        supplied lag and trend assumptions.
     """
     require_statsmodels()
     from statsmodels.tsa.stattools import coint

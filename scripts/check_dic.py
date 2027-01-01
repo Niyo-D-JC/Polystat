@@ -9,10 +9,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build():
-    """Present evidence, recalculation and independent valuations on distinct notebook pages."""
+    """Present evidence, recalculation and independent valuations on distinct notebook pages.
+
+    Returns
+    -------
+    nbformat.NotebookNode
+        Unexecuted demonstration containing the authored Markdown and Python cells.
+    """
     book = nbformat.v4.new_notebook()
     def section(heading,text,code):
-        """Add a short instruction followed by a runnable check."""
+        """Add a short instruction followed by a runnable check.
+
+        Parameters
+        ----------
+        heading : str
+            Markdown heading labeling the next analysis step.
+        text : str
+            Explanation of the assumptions and expected interpretation.
+        code : str
+            Trusted example code to insert into the notebook, without executing it here.
+        """
         book.cells.extend([nbformat.v4.new_markdown_cell(heading+"\n\n"+text),
                            nbformat.v4.new_code_cell(code.strip())])
     section("# Contrôler le DIC d’un autocall sur indice",
@@ -28,6 +44,13 @@ root = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
 dossier = root / "examples" / "priips_autocall"
 audit = ps.PRIIPSAudit(paths=10000, mc_paths=12000, steps=96, seed=102)
 result = audit.run(dossier)
+# Pour un calcul partiel, s’arrêter à la définition de audit puis exécuter un seul bloc ci-dessous.
+# Variante pour limiter la revue au rapprochement du DIC, sans calibrer les modèles.
+# ecarts = audit.run(dossier, lazy=True).comparison.collect()
+# display(ecarts[["metric", "gap", "status"]])
+# Variante de valorisation indépendante avec un modèle unique.
+# prix = audit.run(dossier, lazy=True).model("Heston").collect()
+# display(prix[["fair_value", "ci_low", "ci_high", "feller"]])
 display(result.tables["Exécution"])
 display(result.tables["Inventaire"][["ref","file","status","sha256"]])
 display(result.tables["Journal de revue"])

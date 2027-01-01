@@ -75,7 +75,11 @@ class DataTests(unittest.TestCase):
                  .config("spark.ui.enabled", "false").config("spark.sql.shuffle.partitions", "2")
                  .getOrCreate())
         try:
-            self.verify(ps.to_backend(self.d, "spark", connection=spark))
+            frame = ps.to_backend(self.d, "spark", connection=spark)
+            self.verify(frame)
+            selected = ps.scan(frame,max_rows=1).filter(ps.col("obs")>1.).select("region","obs")
+            result = selected.aggregate("region",{"total":("obs","sum")}).collect()
+            self.assertEqual(result.set_index("region").total.to_dict(),{"n":7.,"s":3.})
         finally:
             spark.stop()
 

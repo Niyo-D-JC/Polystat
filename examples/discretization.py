@@ -10,8 +10,27 @@ import polystat as ps
 
 
 def build():
-    """Create a complete PD starter plus conditional LGD, CCF and EAD demonstrations on defaults."""
+    """Generate a PD notebook contrasting automatic, protected and analyst-edited groups.
+
+    Returns
+    -------
+    str or Path
+        Rebuilt local notebook 25, including conditional LGD, CCF and EAD demonstrations on
+        defaults. Existing demonstration output can be replaced.
+    """
     data = ROOT / "data"
+    # Variante autonome. Apprendre sur le développement et appliquer les mêmes classes hors période.
+    # train = ps.read_starter_data(data / "credit_train.csv", id_col="id")
+    # oot = ps.read_starter_data(data / "credit_oot.csv", id_col="id")
+    # champs = ["income", "debt_ratio"]
+    # regles = ps.Discretizer(method="quantile", max_bins=4, reference="highest", encoding="onehot")
+    # regles.fit(train[champs], train.default)
+    # print(regles.reference_table_)
+    # print(regles.transform(oot[champs]).head())
+    # Pour reprendre ces règles ultérieurement, conserver aussi la référence de chaque variable.
+    # regles.to_json(ROOT / "regles_credit.json")
+    # recharge = ps.Discretizer.from_json(ROOT / "regles_credit.json")
+    # print(recharge.transform(oot[champs]).head())
     path = ps.starter_notebook(data/"credit_train.csv", ROOT/"notebooks"/"25_discretisation_credit.ipynb",
         test=data/"starter_credit_test.csv",sample_submission=data/"starter_format.csv",
         target="default",parameter="pd",time_col="date",id_col="id",segment_col="sector",

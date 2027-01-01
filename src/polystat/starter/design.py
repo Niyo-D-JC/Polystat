@@ -1,4 +1,5 @@
 """Dataset inspection and explicit contracts for reusable analyst notebooks."""
+from ..execution import lazy_option
 from dataclasses import dataclass, field
 from pathlib import Path
 import csv
@@ -16,7 +17,13 @@ from ..imputation import imputation_grid, _roles, PAST
 
 
 def _name(value):
-    """Normalize case, accents and separators before matching a column to common role names."""
+    """Normalize case, accents and separators before matching a column to common role names.
+
+    Parameters
+    ----------
+    value : str
+        Candidate column name to normalize for matching.
+    """
     ascii_name = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode()
     return re.sub("[^a-z0-9]+", "_", ascii_name.lower()).strip("_")
 
@@ -38,18 +45,55 @@ _FUTURE = {"future", "realized", "realised", "postdefault", "recovery", "recover
 
 
 def _one(columns, options):
-    """Return a matching column only if the set of aliases resolves unambiguously."""
+    """Return a matching column only if the set of aliases resolves unambiguously.
+
+    Parameters
+    ----------
+    columns : sequence of str
+        Names of the variables to use, in design order.
+    options : sequence
+        Alternative names for the same column role.
+    """
     selected = [c for c in columns if _name(c) in options]
     return selected[0] if len(selected) == 1 else None
 
 
 def _id_value(s):
-    """Read a CSV identifier as text, preserving leading zeros and treating blank keys as missing."""
+    """Read a CSV identifier as text, preserving leading zeros and treating blank keys as missing.
+
+    Parameters
+    ----------
+    s : pandas.Series
+        Candidate identifier values to check for completeness and uniqueness.
+    """
     return s if s.strip() else None
 
 
+@lazy_option
 def read_starter_data(source, *, id_col=None, sep=None, max_rows=250000):
-    """Read a local CSV/TSV, Parquet, pandas table JSON, or a supported in-memory source."""
+    """Read a local CSV/TSV, Parquet, pandas table JSON, or a supported in-memory source.
+
+    Parameters
+    ----------
+    source : object
+        Local input file or supported data backend providing observations.
+    id_col : str, optional
+        Unique observation or entity key used to align records across tables.
+    sep : str, optional
+        Delimiter for text input. Override when the separator differs from the file convention.
+    max_rows : int, default=250000
+        Hard limit on the locally collected result. Exceeding it raises an error instead of
+        sampling.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Local observation table with a fresh positional index and the declared identifier preserved
+        for matching.
+    """
     if isinstance(source, (str, Path)):
         file = Path(source)
         suffix = file.suffix.lower()
@@ -94,6 +138,75 @@ def read_starter_data(source, *, id_col=None, sep=None, max_rows=250000):
 class StarterPlan:
     """Record an editable analysis design with task, field roles, exclusions, split rules,
     uncertainty settings and specialized options. Inspect schema before fitting.
+
+    Attributes
+    ----------
+    task : str
+        Statistical problem determining the response format, fitting procedure and metrics.
+    domain : str
+        Application context controlling additional checks, for example credit or market.
+    target : str | list | None
+        Response field or ordered duration and event pair. Omit for target-free tasks.
+    features : list
+        Names of the variables to use, in design order.
+    id_col : str | None, optional
+        Unique observation or entity key used to align records across tables.
+    time_col : str | None, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str | None, optional
+        Entity identifier linking repeated observations that belong together.
+    domain_col : str | None, optional
+        Population label identifying the source, site or deployment domain.
+    available_col : str | None, optional
+        Date when the outcome becomes observable. Later labels must stay outside the training
+        window.
+    exposure_col : str | None, optional
+        Exposure used to weight observations or scale rates.
+    segment_col : str | None, optional
+        Population segment used for separate estimates and comparisons.
+    default_col : str | None, optional
+        Realized default flag, 1 for default and 0 for no default.
+    closed_col : str | None, optional
+        Indicator identifying resolved workouts with a final observed loss.
+    parameter : str | None, optional
+        Risk measure under review, such as pd for default probability or lgd for loss severity.
+    bars : dict
+        Market data roles mapped to the source date, price and volume fields.
+    calendar : str, default='sessions'
+        Use sessions for traded days or 24/7 for continuous daily observations.
+    symbol : str, default='Série'
+        Instrument identifier used for the series and display labels.
+    rigorous : bool, default=True
+        Request the stricter validation workflow for the chosen problem.
+    stability : bool, default=True
+        Include population-shift and missingness diagnostics in the proposed analysis.
+    max_psi : float, default=0.2
+        Review threshold on the population stability index relative to development.
+    max_missing_change : float, default=0.1
+        Maximum absolute change in the missing fraction. A value of 0.05 allows five percentage
+        points.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    n_resamples : int, default=200
+        Number of bootstrap samples drawn with replacement.
+    folds : int, default=3
+        Number of validation splits used to estimate performance outside the fitting sample.
+    gap : int, default=0
+        Number of time levels left between training and validation.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    notes : list
+        Interpretation notes and limitations to show with the estimates.
+    excluded : dict
+        Source field names mapped to their reason for exclusion.
+    task_options : dict
+        Task-specific role and estimator settings, as listed in task_catalog.
+    imputation : str | dict | list | None, optional
+        Missing-value strategy or configuration fitted on training observations only.
+    history_col : str | None, optional
+        Entity key for retrieving earlier observations of the same unit.
+    discretization : str | dict | bool, default=False
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
     """
     task: str
     domain: str
@@ -130,7 +243,14 @@ class StarterPlan:
 
     @property
     def outcomes(self):
-        """Return target columns as a list, preserving duration/event or multilabel response order."""
+        """Return target columns as a list, preserving duration/event or multilabel response order.
+
+        Returns
+        -------
+        list
+            Response field names to withhold from predictors, empty for an analysis without a
+            target.
+        """
         if self.target is None:
             return []
         return [self.target] if isinstance(self.target, str) else list(self.target)
@@ -138,6 +258,16 @@ class StarterPlan:
     def schema(self, data):
         """Return the type, analytical role, missing fraction and distinct count of each input
         column.
+
+        Parameters
+        ----------
+        data : object
+            Local source path, in-memory table or supported backend inspected to build the plan.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Availability and role of each expected field in the supplied table.
         """
         rows = []
         roles = {getattr(self, attr): attr for attr in ("id_col", "time_col", "group_col", "domain_col", "history_col",
@@ -151,6 +281,7 @@ class StarterPlan:
         return pd.DataFrame(rows)
 
 
+@lazy_option
 def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=None,
                     features=None, exclude=(), id_col=None, time_col=None, group_col=None,
                     domain_col=None, available_col=None, segment_col=None, exposure_col=None, default_col=None,
@@ -177,6 +308,88 @@ def inspect_dataset(data, *, target=None, task="auto", domain="auto", parameter=
     require explicit selection from task_catalog(). Pass their roles and settings
     as named arguments or one task_options mapping. Credit parameters and daily
     market analyses retain mandatory statistical and stability diagnostics.
+
+    Parameters
+    ----------
+    data : object
+        Local source path, in-memory table or supported backend inspected to build the plan.
+    target : str or pair of str, optional
+        Response field or ordered duration and event pair. Omit for target-free tasks.
+    task : str, default='auto'
+        Statistical problem determining the response format, fitting procedure and metrics.
+    domain : str, default='auto'
+        Application context controlling additional checks, for example credit or market.
+    parameter : str, optional
+        Risk measure under review, such as pd for default probability or lgd for loss severity.
+    features : sequence of str, optional
+        Names of the variables to use, in design order.
+    exclude : sequence of str, default=()
+        Columns to keep out of the predictor set, including post-decision information.
+    id_col : str, optional
+        Unique observation or entity key used to align records across tables.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    domain_col : str, optional
+        Population label identifying the source, site or deployment domain.
+    available_col : str, optional
+        Date when the outcome becomes observable. Later labels must stay outside the training
+        window.
+    segment_col : str, optional
+        Population segment used for separate estimates and comparisons.
+    exposure_col : str, optional
+        Exposure used to weight observations or scale rates.
+    default_col : str, optional
+        Realized default flag, 1 for default and 0 for no default.
+    closed_col : str, optional
+        Indicator identifying resolved workouts with a final observed loss.
+    bars : mapping, optional
+        Market data roles mapped to the source date, price and volume fields.
+    symbol : str, default='Série'
+        Instrument identifier used for the series and display labels.
+    calendar : str, default='sessions'
+        Use sessions for traded days or 24/7 for continuous daily observations.
+    rigorous : bool, default=True
+        Request the stricter validation workflow for the chosen problem.
+    stability : bool, default=True
+        Include population-shift and missingness diagnostics in the proposed analysis.
+    max_psi : float, default=0.2
+        Review threshold on the population stability index relative to development.
+    max_missing_change : float, default=0.1
+        Maximum absolute change in the missing fraction. A value of 0.05 allows five percentage
+        points.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    n_resamples : int, default=200
+        Number of bootstrap samples drawn with replacement.
+    folds : int, default=3
+        Number of validation splits used to estimate performance outside the fitting sample.
+    gap : int, default=0
+        Number of time levels left between training and validation.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    sep : str, optional
+        Delimiter for text input. Override when the separator differs from the file convention.
+    task_options : dict, optional
+        Task-specific role and estimator settings, as listed in task_catalog.
+    imputation : str or mapping, optional
+        Missing-value strategy or configuration fitted on training observations only.
+    history_col : str, optional
+        Entity key for retrieving earlier observations of the same unit.
+    discretization : bool, str, mapping or Discretizer, optional
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+    **settings : dict
+        Task-specific role and estimator settings, as listed in task_catalog.
+
+    Returns
+    -------
+    StarterPlan
+        Proposed task, predictor list, reserved roles, validation settings and review notes. Check
+        these choices before training.
     """
     d = read_starter_data(data, id_col=id_col, sep=sep)
     task = ALIASES.get(task, task)

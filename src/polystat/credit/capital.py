@@ -7,7 +7,21 @@ from .exposure import _inputs, _nonnegative
 
 
 def standardized_rwa(ead, risk_weight):
-    """Apply externally determined standardised risk weights to net credit exposure."""
+    """Apply externally determined standardised risk weights to net credit exposure.
+
+    Parameters
+    ----------
+    ead : float or array-like
+        Exposure at default in currency units, on the same basis as related cash flows.
+    risk_weight : float or array-like
+        Applicable standardized risk weight as a multiplier, so 1.5 means 150%.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Exposure, risk weight and risk-weighted amount per position. RWA equals exposure times the
+        weight.
+    """
     index, (balance, rw) = _inputs(ead, risk_weight)
     _nonnegative(balance, rw)
     return pd.DataFrame({"ead": np.atleast_1d(balance), "risk_weight": np.atleast_1d(rw),
@@ -22,6 +36,45 @@ def irb_rwa(pd_value, lgd, ead, *, asset_class="corporate", maturity=2.5,
     Classes: corporate, bank, sovereign, mortgage, revolving (qualifying), retail
     (other). Turnover in EUR millions applies only to corporate firms. For defaulted
     exposures, provide ELBE as a fraction of EAD. K = max(LGD - ELBE, 0).
+
+    Parameters
+    ----------
+    pd_value : float or array-like
+        Probability of default as a fraction between 0 and 1.
+    lgd : float or array-like
+        Loss per unit of exposure conditional on default, in decimal form.
+    ead : float or array-like
+        Exposure at default in currency units, on the same basis as related cash flows.
+    asset_class : str or sequence, default='corporate'
+        Use corporate, bank, sovereign, mortgage, revolving or retail, either as a common class or
+        one class per exposure.
+    maturity : float or array-like, default=2.5
+        Effective wholesale maturity in years, positive and at most five.
+    sales_millions : float or array-like, optional
+        Annual sales in millions for the size adjustment. Omit for an unadjusted corporate.
+    financial_multiplier : bool or array-like, default=False
+        Apply the eligible financial-institution correlation multiplier.
+    pd_floor : float or array-like, default=0.0
+        Lower bound on the corresponding risk parameter, expressed as a fraction.
+    lgd_floor : float or array-like, default=0.0
+        Lower bound on the corresponding risk parameter, expressed as a fraction.
+    defaulted : bool or array-like, default=False
+        Indicator of existing default at the assessment date.
+    elbe : float or array-like, optional
+        Best estimate of expected loss per unit of exposure for defaulted positions.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Per-position effective inputs, risk parameters and risk-weighted assets. Use the calculation
+        assumptions and retain the exposure currency.
+
+    Notes
+    -----
+    The output uses k for the capital fraction, capital for k multiplied by EAD, and rwa for 12.5
+    times capital. For an already defaulted exposure the implementation uses the positive part of
+    LGD minus ELBE. The selected asset class, floors and eligibility flags are supplied assumptions
+    and require separate review.
     """
     classes = ("corporate", "bank", "sovereign", "mortgage", "revolving", "retail")
     codes = {label: code for code, label in enumerate(classes)}
@@ -82,7 +135,25 @@ def irb_rwa(pd_value, lgd, ead, *, asset_class="corporate", maturity=2.5,
 
 
 def capital_summary(model_rwa, standard_rwa, *, floor_ratio, capital_ratio=.08):
-    """Apply a user-specified output floor once to comparable aggregate RWA totals."""
+    """Apply a user-specified output floor once to comparable aggregate RWA totals.
+
+    Parameters
+    ----------
+    model_rwa : array-like
+        Position-level risk-weighted amounts from the named approach in a common currency.
+    standard_rwa : array-like
+        Position-level risk-weighted amounts from the named approach in a common currency.
+    floor_ratio : float
+        Fraction of standardized RWA setting the aggregate lower bound.
+    capital_ratio : float, default=0.08
+        Capital requirement per unit of final RWA, expressed as a decimal.
+
+    Returns
+    -------
+    pandas.Series
+        Aggregate model, standardized and floor-adjusted measures with capital implied by the
+        supplied capital ratio.
+    """
     model = np.asarray(model_rwa, float)
     standard = np.asarray(standard_rwa, float)
     for amounts in (model, standard):

@@ -20,6 +20,18 @@ from .discrimination import somers_d
 def _check_data(X, y=None, columns=None, *, fitting=False):
     """Validate a predictor DataFrame and its response alignment or compatibility with a previously
     fitted schema.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor matrix with one row per observation. At scoring time keep the fitted column names
+        and units.
+    y : array-like, optional
+        Response in the same row order as X. Exclude it from the predictors.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    fitting : bool, default=False
+        True while learning the transformation, false when reusing the fitted rules.
     """
     if not isinstance(X, pd.DataFrame) or X.empty or not X.columns.is_unique:
         raise ValueError("Provide a nonempty feature DataFrame with unique columns.")
@@ -36,7 +48,23 @@ def _check_data(X, y=None, columns=None, *, fitting=False):
 
 
 def credit_metrics(observed, predicted, *, weights=None):
-    """Weighted error, out-of-sample R² and D(predicted | observed)."""
+    """Weighted error, out-of-sample R² and D(predicted | observed).
+
+    Parameters
+    ----------
+    observed : array-like
+        Realized outcomes in the same order and units as the predictions.
+    predicted : array-like
+        Model estimates paired row by row with the observed outcomes.
+    weights : array-like, optional
+        Nonnegative observation weights. Larger values give an observation more influence.
+
+    Returns
+    -------
+    dict
+        Weighted observed and predicted levels, prediction errors and directional rank
+        discrimination.
+    """
     if np.shape(observed) != np.shape(predicted):
         raise ValueError("Provide one prediction per observation.")
     _, (y, p, w) = _inputs(observed, predicted, 1. if weights is None else weights)
@@ -59,10 +87,44 @@ class PDModel(BaseEstimator):
     discretization=True bins all columns. Pass a method, a Discretizer or
     a configuration with columns and per_column to control the partition.
     False retains continuous preprocessing for logit and forest.
+
+    Parameters
+    ----------
+    method : str, default='logit'
+        Default classifier. Use logit, forest or scorecard.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    discretization : bool, str, mapping or Discretizer, default=True
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    calibration_ : object
+        Recalibration learned on a separate sample, when supplied.
+    classes_ : array-like
+        Probability column order, nonevent followed by default.
     """
     def __init__(self, method="logit", *, random_state=DEFAULT_RANDOM_STATE, discretization=True):
         """Choose a default probability estimator and seed. Calibration is learned separately on an
         independent sample.
+
+        Parameters
+        ----------
+        method : str, default='logit'
+            Default classifier. Use logit, forest or scorecard.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        discretization : bool, str, mapping or Discretizer, default=True
+            Binning switch or configuration. Learn cut points and references only on the fitting
+            sample.
         """
         self.method = method
         self.random_state = random_state
@@ -71,6 +133,19 @@ class PDModel(BaseEstimator):
     def fit(self, X, y):
         """Learn preprocessing and a probability-of-default model on aligned predictors and binary
         outcomes containing both classes. Reset previous calibration and return self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Observed default flags coded 0 for performing and 1 for default.
+
+        Returns
+        -------
+        PDModel
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         _check_data(X, y, fitting=True)
         labels = binary(y)
@@ -101,7 +176,14 @@ class PDModel(BaseEstimator):
         return self
 
     def contrasts(self):
-        """Return log-odds and odds ratios versus each reference before external calibration."""
+        """Return log-odds and odds ratios versus each reference before external calibration.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Differences relative to each omitted category, using the link scale of the fitted
+            regression.
+        """
         check_is_fitted(self,"columns_")
         if self.method == "scorecard":
             return self.model_.contrasts()
@@ -110,6 +192,12 @@ class PDModel(BaseEstimator):
     def _raw(self, X):
         """Return the fitted model's uncalibrated probability of class one after checking predictor
         compatibility.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
         """
         check_is_fitted(self, "columns_")
         _check_data(X, columns=self.columns_)
@@ -118,11 +206,33 @@ class PDModel(BaseEstimator):
 
     @staticmethod
     def _log_odds(p):
-        """Clip probabilities away from zero and one before converting to log odds."""
+        """Clip probabilities away from zero and one before converting to log odds.
+
+        Parameters
+        ----------
+        p : array-like
+            Event probabilities in observation order. Larger values indicate higher risk.
+        """
         return logit(np.clip(p, 1e-10, 1 - 1e-10))
 
     def calibrate(self, X, y, method="intercept"):
-        """Use an independent calibration set, distinct from training and final evaluation."""
+        """Use an independent calibration set, distinct from training and final evaluation.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Observed default flags coded 0 for performing and 1 for default.
+        method : str, default='intercept'
+            Use intercept to shift log odds or isotonic for a monotone probability recalibration.
+
+        Returns
+        -------
+        PDModel
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         _check_data(X, y)
         labels = binary(y)
         raw = self._raw(X)
@@ -138,6 +248,17 @@ class PDModel(BaseEstimator):
     def predict(self, X):
         """Estimate probability of default per input row, applying the independent calibration when
         available.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+
+        Returns
+        -------
+        array-like
+            Probability of default in [0, 1] after any fitted recalibration.
         """
         raw = self._raw(X)
         if self.calibration_ is None:
@@ -149,22 +270,84 @@ class PDModel(BaseEstimator):
     predict_pd = predict
 
     def predict_proba(self, X):
-        """Return two probability columns ordered as nondefault and default, summing to one per row."""
+        """Return two probability columns ordered as nondefault and default, summing to one per row.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+
+        Returns
+        -------
+        2D array-like
+            Columns are probability of survival without default and probability of default, in that
+            order.
+        """
         p = self.predict(X)
         return np.column_stack((1 - p, p))
 
     def evaluate(self, X, y):
-        """Evaluate discrimination and probability accuracy on aligned held-out default indicators."""
+        """Evaluate discrimination and probability accuracy on aligned held-out default indicators.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Observed default flags coded 0 for performing and 1 for default.
+
+        Returns
+        -------
+        dict
+            Binary discrimination and calibration metrics on the supplied labeled rows.
+        """
         _check_data(X, y)
         return binary_metrics(y, self.predict(X))
 
 
 class _ConditionalModel(BaseEstimator):
-    """Fit on observed defaults only. Fractional logit accepts targets including 0 and 1."""
+    """Fit on observed defaults only. Fractional logit accepts targets including 0 and 1.
+
+    Parameters
+    ----------
+    method : str, default='forest'
+        Use ridge or forest for regression. Fractional logistic regression (fractional) requires a
+        rate in [0, 1] and is unavailable for EAD.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    discretization : bool, str, mapping or Discretizer, default=True
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+
+    Attributes
+    ----------
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    constant_ : float
+        Constant prediction for a degenerate training response when applicable.
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """
     def __init__(self, method="forest", *, random_state=DEFAULT_RANDOM_STATE, discretization=True):
         """Configure the regression family and random seed for conditional loss, conversion or
         exposure estimation. Set discretization to False, a method, a
         Discretizer or a mapping of global and per-variable options.
+
+        Parameters
+        ----------
+        method : str, default='forest'
+            Use ridge or forest for regression. Fractional logistic regression (fractional) requires
+            a rate in [0, 1] and is unavailable for EAD.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        discretization : bool, str, mapping or Discretizer, default=True
+            Binning switch or configuration. Learn cut points and references only on the fitting
+            sample.
         """
         self.method = method
         self.random_state = random_state
@@ -173,6 +356,19 @@ class _ConditionalModel(BaseEstimator):
     def fit(self, X, y):
         """Learn the conditional parameter from finite outcomes and aligned predictors. Store a
         constant predictor when the eligible outcome is constant.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Realized LGD, CCF or EAD for eligible defaults, in the parameter’s original units.
+
+        Returns
+        -------
+        _ConditionalModel
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         _check_data(X, y, fitting=True)
         target = finite(y, 1)
@@ -214,13 +410,32 @@ class _ConditionalModel(BaseEstimator):
         return self
 
     def contrasts(self):
-        """Return conditional differences before clipping, or log-odds contrasts for fractional logit."""
+        """Return conditional differences before clipping, or log-odds contrasts for fractional logit.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Differences relative to each omitted category, using the link scale of the fitted
+            regression.
+        """
         check_is_fitted(self,"columns_")
         return contrast_table(self.pre_,self.model_,self.method == "fractional")
 
     def predict(self, X):
         """Apply fitted preprocessing and regression to compatible new cases, restoring the
         parameter's output scale.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+
+        Returns
+        -------
+        array-like
+            Conditional risk estimate per row, expressed as a ratio for LGD or CCF and in currency
+            units for EAD.
         """
         check_is_fitted(self, "columns_")
         _check_data(X, columns=self.columns_)
@@ -235,6 +450,21 @@ class _ConditionalModel(BaseEstimator):
     def evaluate(self, X, y, *, weights=None):
         """Compare observed and fitted conditional amounts or rates, optionally weighting aligned
         cases by exposure.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Realized LGD, CCF or EAD for eligible defaults, in the parameter’s original units.
+        weights : array-like, optional
+            Nonnegative observation weights. Larger values give an observation more influence.
+
+        Returns
+        -------
+        dict
+            Error and ranking measures for the realized defaults supplied to this evaluation.
         """
         _check_data(X, y)
         if isinstance(weights, pd.Series) and not weights.index.equals(X.index):
@@ -243,12 +473,84 @@ class _ConditionalModel(BaseEstimator):
 
 
 class LGDModel(_ConditionalModel):
-    """Conditional loss rate. Preserve raw training data and floor predictions at zero."""
+    """Conditional loss rate. Preserve raw training data and floor predictions at zero.
+
+    Parameters
+    ----------
+    method : str, default='forest'
+        Use ridge or forest for regression. Fractional logistic regression (fractional) requires a
+        rate in [0, 1] and is unavailable for EAD.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    discretization : bool, str, mapping or Discretizer, default=True
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+
+    Attributes
+    ----------
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    constant_ : float
+        Constant prediction for a degenerate training response when applicable.
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """
 
 
 class CCFModel(_ConditionalModel):
-    """Conditional conversion factor. Ridge and forest allow observations outside [0, 1]."""
+    """Conditional conversion factor. Ridge and forest allow observations outside [0, 1].
+
+    Parameters
+    ----------
+    method : str, default='forest'
+        Use ridge or forest for regression. Fractional logistic regression (fractional) requires a
+        rate in [0, 1] and is unavailable for EAD.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    discretization : bool, str, mapping or Discretizer, default=True
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+
+    Attributes
+    ----------
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    constant_ : float
+        Constant prediction for a degenerate training response when applicable.
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """
 
 
 class EADModel(_ConditionalModel):
-    """Direct nonnegative exposure estimate in currency units, using ridge or forest."""
+    """Direct nonnegative exposure estimate in currency units, using ridge or forest.
+
+    Parameters
+    ----------
+    method : str, default='forest'
+        Use ridge or forest for regression. Fractional logistic regression (fractional) requires a
+        rate in [0, 1] and is unavailable for EAD.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    discretization : bool, str, mapping or Discretizer, default=True
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+
+    Attributes
+    ----------
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    constant_ : float
+        Constant prediction for a degenerate training response when applicable.
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """

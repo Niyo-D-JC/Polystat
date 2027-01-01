@@ -5,7 +5,18 @@ from ..visuals import _style
 
 
 def climate_plot(stress):
-    """Incremental annual costs by channel, as shares of issuer revenue."""
+    """Incremental annual costs by channel, as shares of issuer revenue.
+
+    Parameters
+    ----------
+    stress : ClimateStress
+        Issuer-level shocks and scenario metadata, aligned by issuer identifier.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure()
     for channel, label in [("physical", "Physique"), ("transition", "Transition"),
                            ("social", "Social"), ("governance", "Gouvernance")]:
@@ -20,6 +31,16 @@ def climate_plot(stress):
 def esg_plot(scores):
     """Display ESG scores and coverage indicators as an interactive Plotly figure for portfolio
     review.
+
+    Parameters
+    ----------
+    scores : pandas.DataFrame
+        ESG score output with the coverage of the issuer inputs.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
     """
     names = ["E", "S", "G"]
     fig = go.Figure(go.Heatmap(

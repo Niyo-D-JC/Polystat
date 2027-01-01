@@ -11,7 +11,15 @@ from .core import partition
 
 
 def _exposure(frame, col):
-    """Return observation time in common units, defaulting to one unit per count."""
+    """Return observation time in common units, defaulting to one unit per count.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    col : str
+        Field containing exposure time or volume for each count.
+    """
     exposure = np.ones(len(frame)) if col is None else frame[col].to_numpy(float)
     if not np.isfinite(exposure).all() or (exposure <= 0).any():
         raise ValueError("Expositions strictement positives et finies requises.")
@@ -19,13 +27,31 @@ def _exposure(frame, col):
 
 
 def _fit_counts(x, y, exposure, nb):
-    """Minimize the Poisson or NB2 negative log likelihood with a log-exposure offset."""
+    """Minimize the Poisson or NB2 negative log likelihood with a log-exposure offset.
+
+    Parameters
+    ----------
+    x : 2D array-like
+        Encoded predictors, one row per case.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    exposure : array-like
+        Positive time or volume at risk paired with the observed counts.
+    nb : bool
+        Use a negative binomial count distribution to allow overdispersion.
+    """
     design = np.column_stack([np.ones(len(x)), x])
     start = np.zeros(design.shape[1]+int(nb))
     start[0] = np.log(y.sum()/exposure.sum())
 
     def loss(params):
-        """Evaluate the likelihood including count factorials for comparable AIC values."""
+        """Evaluate the likelihood including count factorials for comparable AIC values.
+
+        Parameters
+        ----------
+        params : array-like
+            Trial model coefficients and distribution-specific parameters.
+        """
         eta = design@params[:design.shape[1]]+np.log(exposure)
         if nb:
             r = np.exp(params[-1])
@@ -44,7 +70,18 @@ def _fit_counts(x, y, exposure, nb):
 
 
 def count(s):
-    """Fit count rates with an offset, select by training AIC and report independent Poisson deviance."""
+    """Fit count rates with an offset, select by training AIC and report independent Poisson deviance.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Expected event count and rate per unit of exposure, with held-out diagnostics.
+    """
     method = s.options.get("method", "auto")
     if method not in ("auto", "poisson", "negative_binomial"):
         raise ValueError("Méthodes de comptage attendues : auto, poisson, negative_binomial.")
@@ -73,7 +110,19 @@ def count(s):
 
 
 def ordinal(s):
-    """Fit proportional odds by likelihood with ordered cutpoints and a common linear predictor."""
+    """Fit proportional odds by likelihood with ordered cutpoints and a common linear predictor.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Predicted ordered labels, fitted class probabilities and absolute error on the ordinal
+        scale.
+    """
     order = list(s.options["order"])
     labels = pd.Index(order)
     if len(order) < 2 or not labels.is_unique or set(order) != set(s.d[s.y]):
@@ -86,16 +135,36 @@ def ordinal(s):
         raise ValueError("Classe absente de l’apprentissage ordinal.")
     m = len(order)-1
     def thresholds(p):
-        """Parameterize each distance between adjacent cutpoints by a positive softplus increment."""
+        """Parameterize each distance between adjacent cutpoints by a positive softplus increment.
+
+        Parameters
+        ----------
+        p : array-like
+            Trial model coefficients and distribution-specific parameters.
+        """
         return np.r_[p[0], p[0]+np.cumsum(np.logaddexp(0., p[1:m])+1e-6)]
 
     def probabilities(p, matrix):
-        """Difference adjacent cumulative probabilities to obtain ordered class masses."""
+        """Difference adjacent cumulative probabilities to obtain ordered class masses.
+
+        Parameters
+        ----------
+        p : array-like
+            Trial model coefficients and distribution-specific parameters.
+        matrix : 2D array-like
+            Encoded predictors, one row per case.
+        """
         cumulative = expit(thresholds(p)[None, :]-(matrix@p[m:])[:, None])
         return np.diff(cumulative, axis=1, prepend=0., append=1.)
 
     def objective(p):
-        """Penalize slopes mildly to keep estimates finite under separation."""
+        """Penalize slopes mildly to keep estimates finite under separation.
+
+        Parameters
+        ----------
+        p : array-like
+            Trial model coefficients and distribution-specific parameters.
+        """
         likelihood = probabilities(p, x)[np.arange(len(x)), y]
         return -np.log(np.maximum(likelihood, 1.e-15)).sum()+.01*np.sum(p[m:]**2)
     result = minimize(objective, np.zeros(m+x.shape[1]), method="L-BFGS-B", options={"maxiter":500})
@@ -118,6 +187,16 @@ def uncertainty(s):
 
     The finite-sample quantile uses ceil((n+1)*coverage). The nonnegative
     conformity score prevents interval shrinkage. Coverage assumes exchangeability.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Point predictions with lower and upper conformalized bounds and coverage diagnostics.
     """
     coverage = s.options.get("coverage", .9)
     if not 0 < coverage < 1:
@@ -133,7 +212,13 @@ def uncertainty(s):
               random_state=s.seed).fit(x, a[s.y]) for q in track(levels, "Quantiles")]
     s.fitted["models"] = models
     def quantiles(matrix):
-        """Rearrange crossing estimates monotonically, identically in all three blocks."""
+        """Rearrange crossing estimates monotonically, identically in all three blocks.
+
+        Parameters
+        ----------
+        matrix : 2D array-like
+            Encoded predictors, one row per case.
+        """
         return np.sort(np.stack([m.predict(matrix) for m in models]), axis=0)
     lo, _, hi = quantiles(u)
     y = c[s.y].to_numpy(float)

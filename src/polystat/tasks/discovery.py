@@ -22,7 +22,19 @@ from .core import TaskResult, positive
 
 
 def clustering(s):
-    """Select k by silhouette and report partition agreement after a seeded 80% subsample refit."""
+    """Select k by silhouette and report partition agreement after a seeded 80% subsample refit.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Assigned cluster and distance diagnostics per observation. Cluster numbers have no intrinsic
+        ordering.
+    """
     target = s.d if s.test is None else s.test
     x, z = s.encode(s.d, target)
     limit = min(len(x)-1, len(np.unique(x, axis=0)))
@@ -50,7 +62,18 @@ def clustering(s):
 
 
 def reduction(s):
-    """Fit PCA, a tanh bottleneck autoencoder, or optional UMAP on the reference rows only."""
+    """Fit PCA, a tanh bottleneck autoencoder, or optional UMAP on the reference rows only.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Coordinates in the reduced space and fitted transformation diagnostics.
+    """
     method = s.options.get("method", "pca")
     n = positive(s.options.get("components", 2), "components")
     target = s.d if s.test is None else s.test
@@ -88,7 +111,19 @@ def reduction(s):
 
 
 def anomaly(s):
-    """Score by negative isolation or local density. Fit the review cutoff on training scores."""
+    """Score by negative isolation or local density. Fit the review cutoff on training scores.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Anomaly score and threshold flag for each case. Larger values identify candidates for
+        investigation.
+    """
     method, share = s.options.get("method", "isolation"), s.options.get("contamination", .05)
     if not 0 < share <= .5 or len(s.d) < 3:
         raise ValueError("Contamination dans ]0, 0.5] et au moins trois lignes requises.")
@@ -114,6 +149,17 @@ def association(s):
 
     Enumerate frequent-item subsets under a bounded candidate budget. Report
     joint support, conditional confidence, lift, leverage and distinct basket counts.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Item association rules and support diagnostics. Co-occurrence alone does not establish a
+        causal effect.
     """
     o = s.options
     size = positive(o.get("max_size", 3), "max_size")
@@ -154,12 +200,29 @@ def density(s):
 
     Compare bandwidths in standard-deviation units using fold-local scaling.
     Output log densities in the input coordinates, not probabilities.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Estimated log density by row. Smaller values indicate less typical observations under this
+        model.
     """
     target = s.d if s.test is None else s.test
     if len(s.d) < 4:
         raise ValueError("Au moins quatre observations requises.")
     def numeric(*blocks):
-        """Complete density coordinates within a split and exclude artificial missingness indicators."""
+        """Complete density coordinates within a split and exclude artificial missingness indicators.
+
+        Parameters
+        ----------
+        *blocks : sequence
+            Encoded feature blocks to combine for density estimation.
+        """
         values = [frame[s.cols].to_numpy(float) for frame in s.complete(*blocks)]
         if not all(np.isfinite(v).all() for v in values):
             raise ValueError("Coordonnées numériques finies requises. Choisir une imputation adaptée.")

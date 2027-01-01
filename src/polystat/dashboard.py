@@ -9,32 +9,87 @@ import numpy as np
 import pandas as pd
 
 def esc(x):
-    """Escape a value for insertion in an HTML text or attribute context."""
+    """Escape a value for insertion in an HTML text or attribute context.
+
+    Parameters
+    ----------
+    x : object
+        Value to escape, format or serialize for the dashboard.
+
+    Returns
+    -------
+    str
+        Escaped representation for insertion into HTML or a dashboard script respectively.
+    """
     return html.escape(str(x),quote=True)
 def safe_json(x):
     """Serialize figure or state data for embedding in an HTML script without terminating the
     surrounding tag.
+
+    Parameters
+    ----------
+    x : object
+        Value to escape, format or serialize for the dashboard.
+
+    Returns
+    -------
+    str
+        Escaped representation for insertion into HTML or a dashboard script respectively.
     """
     return json.dumps(x,ensure_ascii=False,allow_nan=False).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
 def _value(x):
-    """Format a scalar display value, treating missing values separately from numeric data."""
+    """Format a scalar display value, treating missing values separately from numeric data.
+
+    Parameters
+    ----------
+    x : object
+        Value to escape, format or serialize for the dashboard.
+    """
     if isinstance(x,(bool,np.bool_)): return bool(x)
     if isinstance(x,(int,np.integer)): return int(x)
     if isinstance(x,(float,np.floating)): return float(x) if np.isfinite(x) else None
     if x is None or x is pd.NA: return None
     return str(x)
 def _table(t):
-    """Render a labeled pandas table as an HTML fragment for a dashboard section."""
+    """Render a labeled pandas table as an HTML fragment for a dashboard section.
+
+    Parameters
+    ----------
+    t : pandas.DataFrame
+        Table to render in the page.
+    """
     if isinstance(t,pd.Series): t=t.to_frame()
     z=t.reset_index() if not isinstance(t.index,pd.RangeIndex) else t.copy()
     return {"columns":[str(c) for c in z.columns],"rows":[[_value(x) for x in row] for row in z.itertuples(index=False,name=None)]}
 def _image(fig):
-    """Encode a static figure for inline display in the exported dashboard."""
+    """Encode a static figure for inline display in the exported dashboard.
+
+    Parameters
+    ----------
+    fig : object
+        Figure to embed as an image.
+    """
     buf=io.BytesIO(); fig.savefig(buf,format="png",dpi=135,bbox_inches="tight",facecolor="white"); return base64.b64encode(buf.getvalue()).decode("ascii")
 
 @dataclass
 class DashboardSection:
-    """Group a dashboard section title with its charts, data tables and narrative."""
+    """Group a dashboard section title with its charts, data tables and narrative.
+
+    Attributes
+    ----------
+    title : str
+        Heading shown above the result.
+    subtitle : str, default=''
+        Context displayed below the main heading.
+    facts : dict
+        Short labeled values to emphasize in the report.
+    charts : dict
+        Named figures to embed in the report.
+    tables : dict
+        Named result tables, keyed by diagnostic or report section.
+    interactive : pandas.DataFrame | None, optional
+        Records used by the dashboard’s interactive controls.
+    """
     title:str
     subtitle:str=""
     facts:dict=field(default_factory=dict)
@@ -43,18 +98,59 @@ class DashboardSection:
     interactive:pd.DataFrame|None=None
 
 class Dashboard:
-    """Build analytical reports with interactive Plotly figures, optional Matplotlib previews and sortable tables."""
+    """Build analytical reports with interactive Plotly figures, optional Matplotlib previews and sortable tables.
+
+    Parameters
+    ----------
+    title : str, default='Polystat · Model studio'
+        Heading shown above the result.
+    subtitle : str, default='Statistical validation and model interpretation'
+        Context displayed below the main heading.
+    """
     def __init__(self,title="Polystat · Model studio",subtitle="Statistical validation and model interpretation"):
-        """Create a report container with display metadata and an empty collection of sections."""
+        """Create a report container with display metadata and an empty collection of sections.
+
+        Parameters
+        ----------
+        title : str, default='Polystat · Model studio'
+            Heading shown above the result.
+        subtitle : str, default='Statistical validation and model interpretation'
+            Context displayed below the main heading.
+        """
         self.title=title; self.subtitle=subtitle; self.sections=[]
     def add(self,title,subtitle="",facts=None,charts=None,tables=None,interactive=None):
         """Append a titled section of charts, tables and explanatory notes and return the dashboard
         for chaining.
+
+        Parameters
+        ----------
+        title : str
+            Heading shown above the result.
+        subtitle : str, default=''
+            Context displayed below the main heading.
+        facts : dict, optional
+            Short labeled values to emphasize in the report.
+        charts : dict, optional
+            Named figures to embed in the report.
+        tables : dict, optional
+            Named result tables, keyed by diagnostic or report section.
+        interactive : pandas.DataFrame, optional
+            Records used by the dashboard’s interactive controls.
+
+        Returns
+        -------
+        Dashboard
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         self.sections.append(DashboardSection(title,subtitle,facts or {},charts or {},tables or {},interactive)); return self
     def to_html(self):
         """Render the configured report, including plot data and interactive controls, into a
         complete HTML document.
+
+        Returns
+        -------
+        str
+            Complete HTML page with the configured interactive sections.
         """
         if not self.sections: raise ValueError("At least one section required.")
         payload=[]; panels=[]; nav=[]
@@ -112,6 +208,16 @@ drawCharts();"""
     def export(self, path):
         """Write the rendered dashboard to the requested file. The document may embed the underlying
         observation values.
+
+        Parameters
+        ----------
+        path : str or Path
+            Local file location, resolved from the working directory when relative.
+
+        Returns
+        -------
+        str or Path
+            Location of the generated HTML dashboard.
         """
         result = self.to_html()
         path = Path(path)
@@ -120,7 +226,26 @@ drawCharts();"""
         return path
 
 def credit_dashboard(card,split,path,role="oot",repeats=5):
-    """One-call report on a specified independent labeled partition."""
+    """One-call report on a specified independent labeled partition.
+
+    Parameters
+    ----------
+    card : Scorecard
+        Fitted scoring model evaluated on the requested partition.
+    split : DataPartitions
+        Named training and evaluation samples with their column roles.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    role : str, default='oot'
+        Name of the partition to access.
+    repeats : int, default=5
+        Number of independent repetitions used to average random perturbations.
+
+    Returns
+    -------
+    str or Path
+        Location of the generated HTML dashboard.
+    """
     from sklearn.metrics import roc_auc_score
     from .explain import grouped_permutation,ale
     from .diagnostics import profile
@@ -138,6 +263,32 @@ def credit_dashboard(card,split,path,role="oot",repeats=5):
 def survival_dashboard(experiment,X,y,path,profile="robust",groups=None,n_resamples=100,repeats=5):
     """Build a survival performance report for a fitted experiment and an independently labeled
     evaluation sample.
+
+    Parameters
+    ----------
+    experiment : RobustSurvivalExperiment
+        Fitted survival study and its held-out diagnostics.
+    X : pandas.DataFrame
+        Predictor matrix with one row per observation. At scoring time keep the fitted column names
+        and units.
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    profile : str, default='robust'
+        Name of the survival aggregation profile to display.
+    groups : array-like, optional
+        Group identifier for each row, keeping dependent observations together.
+    n_resamples : int, default=100
+        Number of bootstrap samples drawn with replacement.
+    repeats : int, default=5
+        Number of independent repetitions used to average random perturbations.
+
+    Returns
+    -------
+    str or Path
+        Location of the generated HTML dashboard.
     """
     from .explain import grouped_permutation
     from .survival import concordance

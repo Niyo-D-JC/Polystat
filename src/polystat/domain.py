@@ -13,7 +13,19 @@ from .survival import WeightedCox
 from sklearn.base import BaseEstimator
 
 def effective_sample_size(w):
-    """Return Kish effective sample size, the squared sum of weights divided by their squared norm."""
+    """Return Kish effective sample size, the squared sum of weights divided by their squared norm.
+
+    Parameters
+    ----------
+    w : array-like
+        Nonnegative observation weights. Larger values give an observation more influence.
+
+    Returns
+    -------
+    float
+        Squared sum of weights divided by the sum of squared weights. Equal positive weights give
+        the row count.
+    """
     w=finite(w,1)
     if (w<0).any() or w.sum()<=0: raise ValueError("Invalid weights.")
     return float(w.sum()**2/(w@w))
@@ -21,6 +33,20 @@ def effective_sample_size(w):
 def domain_audit(source,target,columns=None):
     """Compare source and destination predictors for distribution shift and support on the selected
     fields.
+
+    Parameters
+    ----------
+    source : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    target : pandas.DataFrame
+        Destination population compared with the development sample.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Missingness and distribution differences by original variable across the two populations.
     """
     rows=[]
     for c in columns or list(source):
@@ -36,14 +62,76 @@ def domain_audit(source,target,columns=None):
 class GuardedDomainWeights(BaseEstimator):
     """Estimate source importance weights from shared predictors and neutralize adaptation when
     overlap is inadequate.
+
+    Parameters
+    ----------
+    anchors : sequence of str, optional
+        Variables assumed comparable across domains for estimating population shift.
+    min_group : int, default=60
+        Minimum observations needed before reporting or fitting a separate group.
+    min_anchors : int, default=2
+        Minimum number of usable anchor variables needed to enable adaptation.
+    auc_range : pair, default=(0.6, 0.9)
+        Lower and upper discrimination limits for accepting domain adaptation.
+    max_extreme_fraction : float, default=0.25
+        Largest acceptable share of extreme estimated density ratios.
+    clip : pair, default=(0.5, 2.0)
+        Lower and upper limits on density-ratio weights before normalization.
+    shrink : float, default=0.5
+        Mixing coefficient controlling the strength of the adjustment.
+    min_ess_fraction : float, default=0.8
+        Minimum effective sample size relative to the original source size.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    weights_ : array-like
+        Accepted source weights, or neutral weights if overlap checks failed.
+    report_ : object
+        Domain discrimination, overlap and effective-sample-size checks.
     """
     def __init__(self,anchors=None,min_group=60,min_anchors=2,auc_range=(.60,.90),max_extreme_fraction=.25,clip=(.5,2.),shrink=.5,min_ess_fraction=.8,random_state=DEFAULT_RANDOM_STATE):
         """Set shared anchors, minimum population sizes, acceptable domain AUC, extreme-weight
         controls, clipping, shrinkage and minimum effective sample fraction.
+
+        Parameters
+        ----------
+        anchors : sequence of str, optional
+            Variables assumed comparable across domains for estimating population shift.
+        min_group : int, default=60
+            Minimum observations needed before reporting or fitting a separate group.
+        min_anchors : int, default=2
+            Minimum number of usable anchor variables needed to enable adaptation.
+        auc_range : pair, default=(0.6, 0.9)
+            Lower and upper discrimination limits for accepting domain adaptation.
+        max_extreme_fraction : float, default=0.25
+            Largest acceptable share of extreme estimated density ratios.
+        clip : pair, default=(0.5, 2.0)
+            Lower and upper limits on density-ratio weights before normalization.
+        shrink : float, default=0.5
+            Mixing coefficient controlling the strength of the adjustment.
+        min_ess_fraction : float, default=0.8
+            Minimum effective sample size relative to the original source size.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
         """
         self.anchors=anchors; self.min_group=min_group; self.min_anchors=min_anchors; self.auc_range=auc_range; self.max_extreme_fraction=max_extreme_fraction; self.clip=clip; self.shrink=shrink; self.min_ess_fraction=min_ess_fraction; self.random_state=random_state
     def fit(self,source,target):
-        """Return source case weights, estimated by cross-fitted domain probabilities."""
+        """Return source case weights, estimated by cross-fitted domain probabilities.
+
+        Parameters
+        ----------
+        source : pandas.DataFrame
+            Development sample defining the baseline distribution.
+        target : pandas.DataFrame
+            Destination population compared with the development sample.
+
+        Returns
+        -------
+        GuardedDomainWeights
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         if not 0<self.clip[0]<=1<=self.clip[1] or not 0<=self.shrink<=1 or not 0<self.min_ess_fraction<=1: raise ValueError("Invalid adaptation settings.")
         n,m=len(source),len(target); self.weights_=np.ones(n); self.report_={"used":False,"reason":"small_group","domain_auc":None,"ess":float(n)}
         if min(n,m)<max(3,self.min_group): return self
@@ -63,7 +151,26 @@ class GuardedDomainWeights(BaseEstimator):
         self.weights_=w; self.report_.update(used=True,reason="bounded_density_ratio",ess=ess); return self
 
 def quantile_align(source,target,columns,alpha=.25,min_count=30):
-    """Target-batch rank alignment only on explicitly allowed measurement variables."""
+    """Target-batch rank alignment only on explicitly allowed measurement variables.
+
+    Parameters
+    ----------
+    source : pandas.DataFrame
+        Development sample defining the baseline distribution.
+    target : pandas.DataFrame
+        Destination population compared with the development sample.
+    columns : sequence of str
+        Names of the variables to use, in design order.
+    alpha : float, default=0.25
+        Strength of the domain transformation or model penalty as specified by the procedure.
+    min_count : int, default=30
+        Required nonmissing observations to estimate a quantile mapping.
+
+    Returns
+    -------
+    tuple
+        Adjusted data and record of the feature mappings actually applied.
+    """
     if not 0<=alpha<=1: raise ValueError("Invalid alignment strength.")
     out=target.copy(); applied=[]
     for c in columns:
@@ -76,25 +183,101 @@ def quantile_align(source,target,columns,alpha=.25,min_count=30):
     return out,applied
 
 class DomainBridge(BaseEstimator):
-    """Explicit transductive target-batch adaptation. No labels from that batch."""
+    """Explicit transductive target-batch adaptation. No labels from that batch.
+
+    Parameters
+    ----------
+    alpha : float, default=0.9
+        Strength of the domain transformation or model penalty as specified by the procedure.
+    anchors : sequence of str, optional
+        Variables assumed comparable across domains for estimating population shift.
+    align_columns : sequence of str, default=()
+        Fields to transform using matched empirical quantiles.
+    adaptation_strength : float, default=0.25
+        Fraction of the domain adjustment applied to the original estimates.
+    min_group : int, default=60
+        Minimum observations needed before reporting or fitting a separate group.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    source_ : pandas.DataFrame
+        Source predictors defining the original training distribution.
+    y_ : array-like
+        Source outcomes in fitted order.
+    raw_ : object
+        Unadapted model used as a comparator or fallback.
+    last_report_ : object
+        Diagnostics of the most recent population adaptation.
+    """
     def __init__(self,alpha=.9,anchors=None,align_columns=(),adaptation_strength=.25,min_group=60,random_state=DEFAULT_RANDOM_STATE):
         """Specify regularization, stable anchors, columns for marginal alignment and blending
         strength for target-batch adaptation.
+
+        Parameters
+        ----------
+        alpha : float, default=0.9
+            Strength of the domain transformation or model penalty as specified by the procedure.
+        anchors : sequence of str, optional
+            Variables assumed comparable across domains for estimating population shift.
+        align_columns : sequence of str, default=()
+            Fields to transform using matched empirical quantiles.
+        adaptation_strength : float, default=0.25
+            Fraction of the domain adjustment applied to the original estimates.
+        min_group : int, default=60
+            Minimum observations needed before reporting or fitting a separate group.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
         """
         self.alpha=alpha; self.anchors=anchors; self.align_columns=align_columns; self.adaptation_strength=adaptation_strength; self.min_group=min_group; self.random_state=random_state
     def fit(self,X,y):
         """Fit the baseline survival risk estimator and retain source observations for later
         unlabeled batch comparisons.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+        y : array-like
+            Response in the same row order as X. Exclude it from the predictors.
+
+        Returns
+        -------
+        DomainBridge
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         self.source_=X.copy(); self.y_=np.asarray(y).copy(); self.raw_=WeightedCox(alpha=self.alpha,columns=self.anchors,gaussian=False).fit(X,y); return self
     def predict(self,X):
         """Predict baseline survival risks without using the target batch to modify the fitted
         estimator.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor matrix with one row per observation. At scoring time keep the fitted column
+            names and units.
+
+        Returns
+        -------
+        array-like
+            Risk scores in input order under the requested source or adaptation policy.
         """
         return self.raw_.predict(X)
     def predict_adapted(self,target):
         """Use the unlabeled target distribution to gate alignment and reweighting, then combine
         adapted and baseline risk ranks.
+
+        Parameters
+        ----------
+        target : pandas.DataFrame
+            Destination population compared with the development sample.
+
+        Returns
+        -------
+        array-like
+            Risk scores in input order under the requested source or adaptation policy.
         """
         from .competition import empirical_percentile
         if not 0<=self.adaptation_strength<=1: raise ValueError("Invalid adaptation strength.")
@@ -111,6 +294,36 @@ class DomainBridge(BaseEstimator):
 def validate_domain_bridge(X,y,scenarios=(),folds=3,anchors=None,align_columns=(),min_group=60,random_state=DEFAULT_RANDOM_STATE,min_gain=.001,max_clean_degradation=.005):
     """Source-only CV gate; target covariates are used within held-out source proxy batches.
     Returns a gate/report; actual external labels are never read.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor matrix with one row per observation. At scoring time keep the fitted column names
+        and units.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    scenarios : sequence, default=()
+        Alternative conditions under which to evaluate the same observations.
+    folds : int, default=3
+        Number of validation splits used to estimate performance outside the fitting sample.
+    anchors : sequence of str, optional
+        Variables assumed comparable across domains for estimating population shift.
+    align_columns : sequence of str, default=()
+        Fields to transform using matched empirical quantiles.
+    min_group : int, default=60
+        Minimum observations needed before reporting or fitting a separate group.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    min_gain : float, default=0.001
+        Required improvement in validation score under population shift.
+    max_clean_degradation : float, default=0.005
+        Largest accepted score reduction on unperturbed observations.
+
+    Returns
+    -------
+    dict
+        Unadjusted and adjusted objectives and a decision against the gain and degradation
+        thresholds.
     """
     from .competition import survival_folds,empirical_percentile
     from .survival import concordance

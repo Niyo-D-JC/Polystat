@@ -1,4 +1,5 @@
 """Independent reviews of frozen external predictors and score files."""
+from .execution import lazy_option
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -11,7 +12,19 @@ from .validation import ModelValidation, _performance
 
 
 def _scores(source,d,features,binary):
-    """Call a frozen estimator, aligned callback, score column or Series without exposing outcomes."""
+    """Call a frozen estimator, aligned callback, score column or Series without exposing outcomes.
+
+    Parameters
+    ----------
+    source : object
+        Score field, indexed predictions or a fitted predictor.
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    features : sequence of str
+        Names of the variables to use, in design order.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    """
     if isinstance(source,str):
         p = d[source]
     elif isinstance(source,pd.Series):
@@ -35,13 +48,39 @@ def _scores(source,d,features,binary):
 
 
 def _fairness(data, fields, y,p,w,binary,cut):
-    """Compare weighted cohort errors and threshold rates, retaining small and undefined groups."""
+    """Compare weighted cohort errors and threshold rates, retaining small and undefined groups.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    fields : sequence of str
+        Protected or comparison fields defining the subpopulations.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+    w : array-like
+        Nonnegative observation weights. Larger values give an observation more influence.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    cut : float
+        Score cutoff defining a positive classification for decision-rate comparisons.
+    """
     rows = []
     for field in fields:
         for label, ix in data.groupby(field,dropna=False,observed=True).indices.items():
             a,b,v = y[ix],p[ix],w[ix]
             def mean(z,mask=None):
-                """Average over observations satisfying a group-specific condition."""
+                """Average over observations satisfying a group-specific condition.
+
+                Parameters
+                ----------
+                z : array-like
+                    Quantity to average with the evaluation weights.
+                mask : array-like, optional
+                    Boolean rows belonging to the current subgroup.
+                """
                 use = np.ones(len(a),bool) if mask is None else mask
                 return np.average(z[use],weights=v[use]) if v[use].sum()>0 else np.nan
             r = dict(field=field,level=str(label),n=len(ix),weight=v.sum(),observed=mean(a),
@@ -57,7 +96,21 @@ def _fairness(data, fields, y,p,w,binary,cut):
 
 
 def _breaks(d, period, y,p,w):
-    """Screen all temporal cuts by the exposure-weighted change in mean residual."""
+    """Screen all temporal cuts by the exposure-weighted change in mean residual.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    period : str
+        Observation period used to define reporting cohorts.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+    w : array-like
+        Nonnegative observation weights. Larger values give an observation more influence.
+    """
     frame = pd.DataFrame({"period":d[period].to_numpy(),"error":(p-y)*w,"mass":w,"n":1})
     by = frame.groupby("period",observed=True).sum().sort_index()
     left = by.cumsum().iloc[:-1]
@@ -75,7 +128,33 @@ class IndependentValidation(ModelValidation):
     names the score generated internally. A joblib path requires explicit trust. Callbacks
     consume only features. Frozen challengers and parameter variants are never fitted on
     validation outcomes. All diagnostic thresholds are analyst choices.
+
+    Parameters
+    ----------
+    parameter : str
+        Use pd or binary for event risk. Use lgd, ccf, ead or regression for numerical responses.
+    observed : str
+        Realized outcome and frozen estimate field names respectively.
+    predicted : str
+        Realized outcome and frozen estimate field names respectively.
+    exposure : str, optional
+        Optional nonnegative exposure weight field.
+    period : str, optional
+        Observation period used to define reporting cohorts.
+    segment : str, optional
+        Population segment used for separate estimates and comparisons.
+    cluster : str, optional
+        Entity key for whole-group bootstrap draws.
+    features : sequence of str, default=()
+        Names of the variables to use, in design order.
+    thresholds : mapping, optional
+        Diagnostic limits in the original metric units, keyed by control.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
     """
+    @lazy_option
     def run(self,data,*,model=None,trusted=False,reference=None,scale=None,n_resamples=300,
             block_size=None,design=None,benchmarks=None,variants=None,implementations=None,
             id_col=None,protected=(),decision_threshold=.5,scenarios=(),tolerance=1e-8,
@@ -86,6 +165,62 @@ class IndependentValidation(ModelValidation):
         map labels to score columns, indexed Series or fitted predictors. implementations
         may also map names to keyed DataFrames containing id_col and the predicted field.
         scenarios are StressScenario objects using an independent reference as their baseline.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        model : object, optional
+            Fitted predictor or trusted serialized model used to reproduce the scores.
+        trusted : bool, default=False
+            Confirm the source is trusted before deserialization, which may execute Python code.
+        reference : pandas.DataFrame, optional
+            Baseline sample used for comparison.
+        scale : HomogeneousClasses, optional
+            Previously fitted risk pools applied unchanged to the validation sample.
+        n_resamples : int, default=300
+            Number of bootstrap samples drawn with replacement.
+        block_size : int, optional
+            Length of contiguous blocks sampled together to preserve local time dependence.
+        design : mapping, optional
+            Documentation of purpose, method, assumptions and limitations.
+        benchmarks : mapping, optional
+            Named comparison scores or estimators for benchmarking and sensitivity checks
+            respectively.
+        variants : mapping, optional
+            Named comparison scores or estimators for benchmarking and sensitivity checks
+            respectively.
+        implementations : mapping, optional
+            Scores produced by other systems, optionally keyed by identifier for reconciliation.
+        id_col : str, optional
+            Unique observation or entity key used to align records across tables.
+        protected : sequence of str, default=()
+            Subgroup attributes for assessing differences in error and decision rates.
+        decision_threshold : float, default=0.5
+            Score cutoff defining a positive classification for decision-rate comparisons.
+        scenarios : sequence, default=()
+            Alternative conditions under which to evaluate the same observations.
+        tolerance : float, default=1e-08
+            Largest absolute discrepancy accepted on the original measurement scale.
+        max_group_gap : float, optional
+            Largest accepted subgroup disparity on the reported metric scale.
+        max_break : float, optional
+            Limit on the measured change between periods.
+        max_loss_increase : float, optional
+            Maximum tolerable increase in mean squared prediction error.
+        ranges : mapping, optional
+            Plausible bounds by variable for data-coherence checks.
+        actions : table-like, optional
+            Remediation log for following up prior findings.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        ValidationResult
+            Frozen-model metrics, control findings and supporting diagnostics including
+            implementation differences and sensitivity checks when inputs permit.
         """
         d = as_frame(data)
         ref = as_frame(reference) if reference is not None else None
@@ -115,7 +250,19 @@ class IndependentValidation(ModelValidation):
         w = np.ones(len(d)) if self.exposure is None else d[self.exposure].to_numpy(float)
         issues = []
         def check(name,value,limit,action):
-            """Record a threshold breach separately from a missing diagnostic."""
+            """Record a threshold breach separately from a missing diagnostic.
+
+            Parameters
+            ----------
+            name : str
+                Human-readable identifier used in tables and diagnostic messages.
+            value : float
+                Measured diagnostic compared against the technical threshold.
+            limit : float
+                Threshold on the same scale as the diagnostic.
+            action : str
+                Proposed remediation for a failed or inconclusive check.
+            """
             if limit is not None:
                 state = "unavailable" if not np.isfinite(value) else "review" if value>limit else "ok"
                 issues.append(dict(control=name,value=value,criterion="≤",threshold=limit,status=state,action=action))
@@ -155,7 +302,19 @@ class IndependentValidation(ModelValidation):
                   "Examiner les classes absentes, les scores constants ou la séparation.")
         rows = []
         def assess(name,kind,q,ix):
-            """Measure paired deterioration on the same positions and with the same weights."""
+            """Measure paired deterioration on the same positions and with the same weights.
+
+            Parameters
+            ----------
+            name : str
+                Human-readable identifier used in tables and diagnostic messages.
+            kind : str
+                Category of the comparison procedure.
+            q : array-like
+                Alternative predictions in validation order.
+            ix : array-like
+                Row positions available for paired comparison.
+            """
             a,b,v = y[ix],p[ix],w[ix]
             if not v.sum():
                 raise ValueError("No positive exposure in a stress scenario.")

@@ -9,6 +9,20 @@ from sklearn.base import BaseEstimator, TransformerMixin
 def safe_ratio(a,b,zero="missing"):
     """Divide elementwise with an explicit convention for zero denominators, defaulting to missing
     values.
+
+    Parameters
+    ----------
+    a : float or array-like
+        Numerator and denominator respectively, aligned element by element.
+    b : float or array-like
+        Numerator and denominator respectively, aligned element by element.
+    zero : str, default='missing'
+        Use missing for undefined divisions or infinite to retain signed infinities.
+
+    Returns
+    -------
+    object
+        Elementwise quotient with the selected policy applied at zero denominators.
     """
     a=pd.to_numeric(a,errors="coerce"); b=pd.to_numeric(b,errors="coerce")
     if zero not in ("missing","infinite"): raise ValueError("Unknown zero policy.")
@@ -17,17 +31,60 @@ def safe_ratio(a,b,zero="missing"):
     return z.replace([np.inf,-np.inf],np.nan) if zero=="missing" else z
 
 class FeatureRecipe(BaseEstimator,TransformerMixin):
-    """Declarative recipes ordered by dependency; no global date or target."""
+    """Declarative recipes ordered by dependency; no global date or target.
+
+    Parameters
+    ----------
+    operations : sequence, default=()
+        Ordered transformations and their source fields.
+
+    Attributes
+    ----------
+    input_columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    """
     def __init__(self,operations=()):
-        """Register the ordered feature operations to replay on future and perturbed data."""
+        """Register the ordered feature operations to replay on future and perturbed data.
+
+        Parameters
+        ----------
+        operations : sequence, default=()
+            Ordered transformations and their source fields.
+        """
         self.operations=operations
     def fit(self,X,y=None):
         """Check the feature recipe against input columns without using response information and
         return self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : object, optional
+            Ignored for compatibility with estimator pipelines. Keep outcomes out of the predictor
+            table.
+
+        Returns
+        -------
+        FeatureRecipe
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         self.input_columns_=list(X.columns); self.transform(X); return self
     def transform(self,X):
-        """Recompute the declared derived fields in recipe order on a copy of the input frame."""
+        """Recompute the declared derived fields in recipe order on a copy of the input frame.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Predictor table after replaying the feature operations in dependency order.
+        """
         out=X.copy()
         for op in self.operations:
             kind=op["kind"]; name=op["name"]
@@ -60,7 +117,17 @@ class FeatureRecipe(BaseEstimator,TransformerMixin):
         return out
 
 def _anchors(entities, id_col, anchor):
-    """Resolve a common or entity-specific prediction cutoff indexed by entity identifier."""
+    """Resolve a common or entity-specific prediction cutoff indexed by entity identifier.
+
+    Parameters
+    ----------
+    entities : pandas.DataFrame
+        One row per entity supplying its identifier and prediction cutoff.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    anchor : float or str
+        Cutoff in event-time units or the field holding each entity’s cutoff.
+    """
     if isinstance(entities, pd.DataFrame):
         ids = pd.Index(entities[id_col])
     else:
@@ -79,13 +146,46 @@ def _anchors(entities, id_col, anchor):
 
 
 def _relative_time(table, id_col, time_col, cutoffs):
-    """Express observation times relative to the appropriate entity cutoff for historical filtering."""
+    """Express observation times relative to the appropriate entity cutoff for historical filtering.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    time_col : str
+        Observation timestamp used for chronological ordering.
+    cutoffs : array-like
+        Entity-specific upper time limits for retaining past records.
+    """
     times = pd.to_numeric(table[time_col], errors="coerce")
     return times - table[id_col].map(cutoffs).astype(float)
 
 
 def as_of(table, entities, id_col, time_col, anchor=0., *, entity_id_col=None):
-    """Filter records before computing derived features, including the cutoff itself."""
+    """Filter records before computing derived features, including the cutoff itself.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    entities : pandas.DataFrame
+        One row per entity supplying its identifier and prediction cutoff.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    time_col : str
+        Observation timestamp used for chronological ordering.
+    anchor : float or str, default=0.0
+        Cutoff in event-time units or the field holding each entity’s cutoff.
+    entity_id_col : str, optional
+        Key in the entity table when different from the key in the event table.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Records observed at or before each entity’s cutoff, excluding missing times.
+    """
     key = id_col if entity_id_col is None else entity_id_col
     cutoffs = _anchors(entities, key, anchor)
     if not table[id_col].isin(cutoffs.index).all():
@@ -94,7 +194,13 @@ def as_of(table, entities, id_col, time_col, anchor=0., *, entity_id_col=None):
     return table.loc[np.isfinite(relative) & (relative <= 0)].copy()
 
 def _columns(names):
-    """Output names map to source names. A list keeps the original names."""
+    """Output names map to source names. A list keeps the original names.
+
+    Parameters
+    ----------
+    names : sequence of str
+        Input fields or output-to-source aliases.
+    """
     if isinstance(names, Mapping):
         return dict(names)
     if isinstance(names, str):
@@ -107,7 +213,42 @@ def _columns(names):
 def longitudinal_features(table, entities, id_col, time_col, values, anchor=0.,
                           baseline_window=(-30, 0), late_window=(-30, 0), scale=30.,
                           bounds=None, prefix="visit", baseline_reference=0., *, entity_id_col=None):
-    """Use numeric times through each anchor. Values are names or {output: source}."""
+    """Use numeric times through each anchor. Values are names or {output: source}.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    entities : pandas.DataFrame
+        One row per entity supplying its identifier and prediction cutoff.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    time_col : str
+        Observation timestamp used for chronological ordering.
+    values : sequence of str
+        Repeated measures to summarize, optionally renamed through a mapping.
+    anchor : float or str, default=0.0
+        Cutoff in event-time units or the field holding each entity’s cutoff.
+    baseline_window : pair, default=(-30, 0)
+        Time limits for the baseline and later measurement windows respectively.
+    late_window : pair, default=(-30, 0)
+        Time limits for the baseline and later measurement windows respectively.
+    scale : float, default=30.0
+        Time scale used when expressing changes in the longitudinal measurements.
+    bounds : mapping, optional
+        Admissible measurement limits by field.
+    prefix : str, default='visit'
+        Prefix distinguishing the derived features from other sources.
+    baseline_reference : float, default=0.0
+        Time used to select the closest eligible baseline reading.
+    entity_id_col : str, optional
+        Key in the entity table when different from the key in the event table.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row of historical summaries per entity using eligible events only.
+    """
     a = _anchors(entities, id_col if entity_id_col is None else entity_id_col, anchor)
     bounds = bounds or {}
     if any(w[0]>w[1] or w[1]>0 for w in (baseline_window,late_window)): raise ValueError("Windows must end at or before the landmark.")
@@ -133,12 +274,56 @@ def longitudinal_features(table, entities, id_col, time_col, values, anchor=0.,
     return pd.DataFrame(result,index=a.index)
 
 class HistoryFeatures(BaseEstimator):
-    """Event history clipped as of anchor. Only fit learns category levels."""
+    """Event history clipped as of anchor. Only fit learns category levels.
+
+    Parameters
+    ----------
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    start_col : str
+        Start and end time fields for a historical episode.
+    end_col : str, optional
+        Start and end time fields for a historical episode.
+    category_col : str, optional
+        Episode type used to count and summarize separate histories.
+    taus : sequence, default=(30.0, 180.0, 365.0)
+        Positive time constants for recency weighting, in event-time units.
+    prefix : str, default='history'
+        Prefix distinguishing the derived features from other sources.
+    levels : sequence, optional
+        Ordered set of category labels in the analysis.
+    entity_id_col : str, optional
+        Key in the entity table when different from the key in the event table.
+
+    Attributes
+    ----------
+    levels_ : sequence
+        Categories represented explicitly in the learned history features.
+    """
 
     def __init__(self, id_col, start_col, end_col=None, category_col=None,
                  taus=(30., 180., 365.), prefix="history", levels=None, *, entity_id_col=None):
         """Configure event identity, start and optional end, category vocabulary, recency scales and
         output prefix.
+
+        Parameters
+        ----------
+        id_col : str
+            Unique observation or entity key used to align records across tables.
+        start_col : str
+            Start and end time fields for a historical episode.
+        end_col : str, optional
+            Start and end time fields for a historical episode.
+        category_col : str, optional
+            Episode type used to count and summarize separate histories.
+        taus : sequence, default=(30.0, 180.0, 365.0)
+            Positive time constants for recency weighting, in event-time units.
+        prefix : str, default='history'
+            Prefix distinguishing the derived features from other sources.
+        levels : sequence, optional
+            Ordered set of category labels in the analysis.
+        entity_id_col : str, optional
+            Key in the entity table when different from the key in the event table.
         """
         self.id_col = id_col
         self.start_col = start_col
@@ -150,7 +335,17 @@ class HistoryFeatures(BaseEstimator):
         self.entity_id_col = entity_id_col
 
     def _past(self, table, entities, anchor):
-        """Match events to entities and retain only records available by their prediction cutoff."""
+        """Match events to entities and retain only records available by their prediction cutoff.
+
+        Parameters
+        ----------
+        table : pandas.DataFrame
+            Input table with the labels used to locate columns.
+        entities : pandas.DataFrame
+            One row per entity supplying its identifier and prediction cutoff.
+        anchor : float or str
+            Cutoff in event-time units or the field holding each entity’s cutoff.
+        """
         key = self.id_col if self.entity_id_col is None else self.entity_id_col
         cutoffs = _anchors(entities, key, anchor)
         start = _relative_time(table, self.id_col, self.start_col, cutoffs)
@@ -168,6 +363,20 @@ class HistoryFeatures(BaseEstimator):
     def fit(self, table, entities, anchor=0.):
         """Learn historical category levels using only eligible events in the training population and
         return self.
+
+        Parameters
+        ----------
+        table : pandas.DataFrame
+            Input table with the labels used to locate columns.
+        entities : pandas.DataFrame
+            One row per entity supplying its identifier and prediction cutoff.
+        anchor : float or str, default=0.0
+            Cutoff in event-time units or the field holding each entity’s cutoff.
+
+        Returns
+        -------
+        HistoryFeatures
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         d, _ = self._past(table, entities, anchor)
         self.levels_ = []
@@ -179,6 +388,20 @@ class HistoryFeatures(BaseEstimator):
     def transform(self, table, entities, anchor=0.):
         """Aggregate historical counts, timing and recency-weighted measures per entity with the
         fitted vocabulary.
+
+        Parameters
+        ----------
+        table : pandas.DataFrame
+            Input table with the labels used to locate columns.
+        entities : pandas.DataFrame
+            One row per entity supplying its identifier and prediction cutoff.
+        anchor : float or str, default=0.0
+            Cutoff in event-time units or the field holding each entity’s cutoff.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row of historical summaries per entity using eligible events only.
         """
         d, ids = self._past(table, entities, anchor)
         grouped = d.groupby("entity", observed=True, sort=False)
@@ -218,10 +441,71 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
     Set imputation to a strategy or configuration. To tune directly in a
     scikit-learn grid, put alternatives in the parameter grid for imputation.
     Structural date and entity keys are never emitted as features.
+
+    Parameters
+    ----------
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    prefixes : sequence, optional
+        Retain predictors whose names start with one of these prefixes.
+    min_nonmissing : float, default=0.1
+        Minimum observed share of training rows for a usable feature.
+    min_support : float, default=0.01
+        Minimum share supporting a level or variation away from the mode.
+    quantiles : pair, default=(0.01, 0.99)
+        Lower and upper training quantiles for winsorizing numeric predictors.
+    gaussian : bool, default=True
+        Map empirical ranks to normal scores using the training distribution.
+    missing_flags : bool, default=True
+        Include indicators for originally missing values.
+    max_categories : int, default=30
+        Maximum number of retained levels per categorical field.
+    imputation : str or mapping, optional
+        Missing-value strategy or configuration fitted on training observations only.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+
+    Attributes
+    ----------
+    specs_ : dict
+        Frozen preprocessing rules per retained field.
+    feature_names_ : sequence of str
+        Ordered names of output columns after expansion.
+    groups_ : mapping
+        Output positions grouped by original feature family.
+    imputer_ : DataImputer
+        Fitted missing-value rules when imputation is enabled.
     """
     def __init__(self,columns=None,prefixes=None,min_nonmissing=.1,min_support=.01,quantiles=(.01,.99),gaussian=True,missing_flags=True,max_categories=30,imputation=None,time_col=None,group_col=None):
         """Select predictors by name or prefix and configure minimum coverage, support, quantile
         clipping, Gaussian ranks, missing flags and category limits.
+
+        Parameters
+        ----------
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
+        prefixes : sequence, optional
+            Retain predictors whose names start with one of these prefixes.
+        min_nonmissing : float, default=0.1
+            Minimum observed share of training rows for a usable feature.
+        min_support : float, default=0.01
+            Minimum share supporting a level or variation away from the mode.
+        quantiles : pair, default=(0.01, 0.99)
+            Lower and upper training quantiles for winsorizing numeric predictors.
+        gaussian : bool, default=True
+            Map empirical ranks to normal scores using the training distribution.
+        missing_flags : bool, default=True
+            Include indicators for originally missing values.
+        max_categories : int, default=30
+            Maximum number of retained levels per categorical field.
+        imputation : str or mapping, optional
+            Missing-value strategy or configuration fitted on training observations only.
+        time_col : str, optional
+            Observation timestamp used for chronological ordering.
+        group_col : str, optional
+            Entity identifier linking repeated observations that belong together.
         """
         self.columns=columns; self.prefixes=prefixes; self.min_nonmissing=min_nonmissing; self.min_support=min_support
         self.imputation=imputation; self.time_col=time_col; self.group_col=group_col
@@ -229,6 +513,20 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
     def fit(self,X,y=None):
         """Learn support filters, numerical clipping and imputation, scaling and categorical levels
         from X alone. Store the output schema in feature_names_ and return self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : object, optional
+            Ignored for compatibility with estimator pipelines. Keep outcomes out of the predictor
+            table.
+
+        Returns
+        -------
+        RobustPreprocessor
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         if not isinstance(X,pd.DataFrame) or not X.columns.is_unique: raise ValueError("Unique DataFrame columns required.")
         if not 0<=self.min_nonmissing<=1 or not 0<=self.min_support<1 or not 0<=self.quantiles[0]<self.quantiles[1]<=1 or self.max_categories<1: raise ValueError("Invalid preprocessing configuration.")
@@ -275,6 +573,13 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
     def _numeric(s,spec):
         """Impute and clip one feature with its fitted specification and optionally apply the
         empirical normal-score transformation.
+
+        Parameters
+        ----------
+        s : pandas.Series
+            Raw predictor in scoring order.
+        spec : mapping
+            Training-derived limits, location and transformation settings.
         """
         z=np.clip(s.fillna(spec["med"]).to_numpy(float),spec["lo"],spec["hi"])
         levels=spec["levels"]
@@ -285,6 +590,18 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
     def transform(self,X):
         """Apply frozen numeric transformations and categorical indicators in fitted order. Missing
         predictors follow the stored missing-value policy.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        2D array-like
+            Numeric design with fitted clipping, imputation and category rules in fixed column
+            order.
         """
         raw=X
         if getattr(self,"imputer_",None) is not None:
@@ -303,12 +620,38 @@ class RobustPreprocessor(BaseEstimator,TransformerMixin):
                 blocks.append(np.c_[b,1-b.sum(axis=1)])
         return np.column_stack(blocks)
     def get_feature_names_out(self):
-        """Return the ordered names corresponding to columns of the transformed numeric matrix."""
+        """Return the ordered names corresponding to columns of the transformed numeric matrix.
+
+        Returns
+        -------
+        array-like
+            Column names corresponding to the transformed numeric design.
+        """
         return np.asarray(self.feature_names_,object)
 
 def historical_count(events,observations,id_col,event_time,observation_time,include_anchor=False):
     """Count past entity records at each observation; no future full-sample client count.
     Event and observation time axes must be comparable (numbers or uniform timestamps).
+
+    Parameters
+    ----------
+    events : pandas.DataFrame
+        Historical records with entity keys and occurrence times.
+    observations : pandas.DataFrame
+        Decision rows at which past events should be counted.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    event_time : str
+        Occurrence timestamp in the event history.
+    observation_time : str
+        Decision timestamp in the observation table.
+    include_anchor : bool, default=False
+        Count events at exactly the decision time as well as earlier events.
+
+    Returns
+    -------
+    pandas.Series
+        Event counts at the supplied cutoffs, aligned with the observation table.
     """
     if events[event_time].isna().any() or observations[observation_time].isna().any(): raise ValueError("Missing time.")
     index={k:np.sort(g[event_time].to_numpy()) for k,g in events.groupby(id_col)}

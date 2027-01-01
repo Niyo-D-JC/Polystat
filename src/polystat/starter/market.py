@@ -16,6 +16,27 @@ from ..monitoring import covariate_shift
 class MarketStudy:
     """Collect indicators, forecast tables, historical errors, paired tests, drift and descriptive
     pattern observations.
+
+    Attributes
+    ----------
+    indicators : pandas.DataFrame
+        Technical indicators by observation date, including initial warm-up gaps.
+    forecasts : pandas.DataFrame
+        Projected prices or returns by model and forecast horizon.
+    backtest : pandas.DataFrame
+        Historical forecast errors scored on later realized prices.
+    errors : pandas.DataFrame
+        Prediction errors retained for historical checks.
+    comparison : pandas.DataFrame
+        Paired forecast errors and comparative model diagnostics by horizon.
+    stability : pandas.DataFrame
+        Distribution changes over successive market periods.
+    patterns : pandas.DataFrame
+        Detected candle configurations and subsequent return diagnostics.
+    observations : tuple
+        Statistical observations for review, without investment recommendations.
+    disclaimer : str, default=DISCLAIMER
+        Scope and limitations to retain when displaying or exporting results.
     """
     indicators: pd.DataFrame
     forecasts: pd.DataFrame
@@ -29,7 +50,21 @@ class MarketStudy:
 
 
 def prepare_market(data, plan):
-    """Daily dates must be explicit, unique and from a single instrument."""
+    """Daily dates must be explicit, unique and from a single instrument.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Price bars ordered by date with the field names expected by the analysis.
+    """
     if pd.api.types.is_numeric_dtype(data[plan.time_col]):
         raise ValueError("Convertir explicitement les dates numériques avant de générer le notebook.")
     dates = pd.DatetimeIndex(pd.to_datetime(data[plan.time_col], errors="raise"))
@@ -53,6 +88,11 @@ def _hac_gap(part):
     # Equal predictive accuracy on paired absolute percentage errors.
     """Compare paired absolute relative errors against persistence using Bartlett weights through
     horizon minus one and a disjoint-window sensitivity estimate.
+
+    Parameters
+    ----------
+    part : pandas.DataFrame
+        Matched forecast losses for the horizon under review.
     """
     delta = (part.ensemble_error.abs()-part.baseline_error.abs()).to_numpy()
     n, h = len(delta), int(part.sessions.iloc[0])
@@ -70,7 +110,22 @@ def _hac_gap(part):
 
 
 def review_market(bars, plan):
-    """Audit the existing five forecast methods using only matured outcomes."""
+    """Audit the existing five forecast methods using only matured outcomes.
+
+    Parameters
+    ----------
+    bars : pandas.DataFrame
+        Chronological closed market bars prepared according to the plan.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+
+    Returns
+    -------
+    MarketStudy
+        Technical indicators, forecasts, out-of-sample errors, model comparisons and time stability
+        diagnostics.
+    """
     if "open" in bars:
         full = analyze_market(bars, symbol=plan.symbol, calendar=plan.calendar, include_history=True)
         forecasts, scores, history = full.forecasts, full.backtest, full.errors

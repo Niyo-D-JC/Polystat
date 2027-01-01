@@ -39,7 +39,14 @@ POLYSTAT_AUDIT = {
 
 
 def sample():
-    """Train a demonstration model and return a separate scored assessment and reference population."""
+    """Fit a frozen logistic PD model on synthetic pre-2021 observations.
+
+    Returns
+    -------
+    tuple
+        Fitted estimator, development rows, later validation rows and an independently generated
+        comparison population. The score column holds default probabilities.
+    """
     d = ps.credit_risk_demo(5400)
     d["id"] = np.arange(len(d))
     d["decision"] = pd.to_datetime(d.year.astype(str)+"-01-01")
@@ -57,3 +64,18 @@ def sample():
         frame["score"] = model.predict_proba(frame[fields])[:,1]
     population = ps.credit_risk_demo(2500,random_state=202)[fields+["segment"]]
     return model,train,check,population
+
+
+# Variante autonome à exécuter depuis ce script, sans importer de modèle externe.
+# if __name__ == "__main__":
+#     from pathlib import Path
+#     dossier = Path(__file__).resolve().parent
+#     model, dev, validation, population = sample()
+#     audit = ps.ModelAudit(parameter="pd", observed="default", predicted="score",
+#                           features=["usage", "overdue", "coverage"], id_col="id", period="year",
+#                           segment="segment", decision_col="decision", maturity_col="mature",
+#                           rules=dossier / "audit_policy.csv")
+#     revue = audit.run(validation, development=dev, population=population, model=model,
+#                       sources=[dossier / "audit_model.py"], submitted=dossier / "audit_exercises.csv",
+#                       as_of="2024-12-31", lazy=True)
+#     print(revue.proofs("thresholds").collect())

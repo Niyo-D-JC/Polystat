@@ -12,6 +12,15 @@ from .vanilla import _inputs, _sign, black_scholes, butterfly_spread, call_sprea
 def _count(value, name, minimum=1):
     """Require an integer simulation size above the given minimum and identify the offending
     parameter on failure.
+
+    Parameters
+    ----------
+    value : int
+        Requested simulation count to validate.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+    minimum : int, default=1
+        Smallest permissible integer.
     """
     if not isinstance(value, (int, np.integer)) or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}.")
@@ -20,6 +29,25 @@ def _count(value, name, minimum=1):
 def _paths(gen, S, times, r, sigma, q, count, paired):
     """Simulate risk-neutral spot trajectories at the requested times, optionally pairing opposite
     normal innovations.
+
+    Parameters
+    ----------
+    gen : numpy.random.Generator
+        Random stream for Gaussian path increments.
+    S : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    times : float or array-like
+        Time to maturity in years from the valuation date.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    q : float or array-like
+        Continuous annual dividend yield as a decimal.
+    count : int
+        Number of simulated price paths.
+    paired : bool
+        Pair each Gaussian shock with its negative to reduce sampling variance.
     """
     dt = np.diff(times)
     noise = gen.standard_normal((len(dt), count))
@@ -34,7 +62,33 @@ def _paths(gen, S, times, r, sigma, q, count, paired):
 
 
 def simulate_black_scholes(S0, T, r, sigma, n_paths=1000, n_steps=100, seed=None, *, q=0.):
-    """Return exact GBM samples of shape (n_steps+1, n_paths), including spot."""
+    """Return exact GBM samples of shape (n_steps+1, n_paths), including spot.
+
+    Parameters
+    ----------
+    S0 : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    n_paths : int, default=1000
+        Number of simulated price paths.
+    n_steps : int, default=100
+        Number of time increments between spot and maturity.
+    seed : int, optional
+        Seed for reproducible random draws with unchanged data and settings.
+    q : float or array-like, default=0.0
+        Continuous annual dividend yield as a decimal.
+
+    Returns
+    -------
+    2D array-like
+        Simulated prices with time in rows, including the initial spot, and one independent
+        trajectory per column.
+    """
     _inputs(S0, 1, T, r, sigma, q)
     _count(n_paths, "n_paths")
     _count(n_steps, "n_steps")
@@ -44,7 +98,23 @@ def simulate_black_scholes(S0, T, r, sigma, n_paths=1000, n_steps=100, seed=None
 
 @dataclass(frozen=True)
 class MonteCarloResult:
-    """Report a discounted Monte Carlo estimate, sampling uncertainty and simulation diagnostics."""
+    """Report a discounted Monte Carlo estimate, sampling uncertainty and simulation diagnostics.
+
+    Attributes
+    ----------
+    price : float
+        Estimated discounted payoff per option in strike currency.
+    standard_error : float
+        Estimated sampling standard deviation of the price estimator in price units.
+    ci_low : float
+        Lower and upper confidence limits for the simulated price respectively.
+    ci_high : float
+        Lower and upper confidence limits for the simulated price respectively.
+    n_paths : int
+        Number of simulated price paths.
+    confidence : float
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    """
     price: float
     standard_error: float
     ci_low: float
@@ -56,6 +126,15 @@ class MonteCarloResult:
 def _grid(T, steps, window):
     """Build the exercise or observation grid from maturity, time steps and an optional monitoring
     window.
+
+    Parameters
+    ----------
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    steps : int
+        Number of time increments between spot and maturity.
+    window : float
+        Length in years of the final averaging window, at most T. None selects the full life.
     """
     if window is None:
         return np.linspace(0, T, steps+1), 0
@@ -70,7 +149,34 @@ def _grid(T, steps, window):
 
 
 def geometric_asian(S, K, T, r, sigma, option_type="call", *, q=0., window=None, n_steps=64):
-    """Exact price for the geometric average of the same discrete GBM fixings."""
+    """Exact price for the geometric average of the same discrete GBM fixings.
+
+    Parameters
+    ----------
+    S : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    K : float or array-like
+        Exercise price per unit of the underlying.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    option_type : str, default='call'
+        Exercise direction, call for upside or put for downside.
+    q : float or array-like, default=0.0
+        Continuous annual dividend yield as a decimal.
+    window : float, optional
+        Length in years of the final averaging window, at most T. None selects the full life.
+    n_steps : int, default=64
+        Number of time increments between spot and maturity.
+
+    Returns
+    -------
+    float
+        Discounted premium per option in strike currency at the specified monitoring frequency.
+    """
     S, K, T, r, sigma, q = map(float, _inputs(S, K, T, r, sigma, q))
     _count(n_steps, "n_steps")
     sign = _sign(option_type)
@@ -95,6 +201,57 @@ def monte_carlo(S, K, T, r, sigma, option_type="call", *, q=0., product="europea
     """Price a European, Asian or discrete barrier option, with a sampling interval.
 
     Asian fixings include both endpoints. A touch counts as a barrier hit, including at t=0.
+
+    Parameters
+    ----------
+    S : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    K : float or array-like
+        Exercise price per unit of the underlying.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    option_type : str, default='call'
+        Exercise direction, call for upside or put for downside.
+    q : float or array-like, default=0.0
+        Continuous annual dividend yield as a decimal.
+    product : str, default='european'
+        Payoff convention, european, asian, geometric_asian or barrier.
+    n_paths : int, default=20000
+        Number of simulated price paths.
+    n_steps : int, default=64
+        Number of time increments between spot and maturity.
+    seed : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    antithetic : bool, default=True
+        Pair each Gaussian shock with its negative to reduce sampling variance.
+    window : float, optional
+        Length in years of the final averaging window, at most T. None selects the full life.
+    barrier : float, optional
+        Price level triggering the contractual barrier event at a monitored time.
+    barrier_type : str, default='up-and-out'
+        Use up-and-in, up-and-out, down-and-in or down-and-out to specify direction and knock
+        convention.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    control_variate : bool, default=False
+        Use the known geometric Asian value to reduce arithmetic Asian sampling error.
+
+    Returns
+    -------
+    MonteCarloResult
+        Discounted premium, sampling standard error, confidence limits and path count. The interval
+        quantifies simulation noise conditional on the inputs and monitoring grid.
+
+    Notes
+    -----
+    Increasing n_paths reduces sampling noise. Increasing n_steps refines the observation grid,
+    which may change the contractual payoff for an Asian or barrier option. Check grid sensitivity
+    separately from the reported confidence interval. A crossing between monitored dates is not
+    detected.
     """
     S, K, T, r, sigma, q = map(float, _inputs(S, K, T, r, sigma, q))
     sign = _sign(option_type)
@@ -150,13 +307,51 @@ def monte_carlo(S, K, T, r, sigma, option_type="call", *, q=0., product="europea
 
 
 def finite_greeks(price_fn, S, K, T, r, sigma, *, relative_step=.005, **kwargs):
-    """Central differences. Use the same seed across all evaluations for Monte Carlo."""
+    """Central differences. Use the same seed across all evaluations for Monte Carlo.
+
+    Parameters
+    ----------
+    price_fn : callable
+        Pricing function to re-evaluate at each parameter perturbation.
+    S : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    K : float or array-like
+        Exercise price per unit of the underlying.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    relative_step : float, default=0.005
+        Relative perturbation for numerical differences. Very small steps can amplify simulation
+        noise.
+    **kwargs : dict
+        Other inputs passed unchanged to the pricing function at each perturbed parameter setting,
+        including the simulation seed if applicable.
+
+    Returns
+    -------
+    dict
+        Base price and sensitivities estimated by repricing nearby inputs.
+    """
     _inputs(S, K, T, r, sigma, 0)
     if T <= 0 or sigma <= 0 or not 0 < relative_step < 1:
         raise ValueError("Positive T and sigma and a relative_step in (0,1) required.")
     def value(s=S, t=T, rate=r, vol=sigma):
         """Evaluate the same pricing callback after perturbing spot, remaining time, rate or
         volatility.
+
+        Parameters
+        ----------
+        s : float or array-like, default=S
+            Spot price of one underlying unit, in the same currency as the strike.
+        t : float or array-like, default=T
+            Time to maturity in years from the valuation date.
+        rate : float or array-like, default=r
+            Continuously compounded annual risk-free rate as a decimal.
+        vol : float, default=sigma
+            Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
         """
         options = kwargs.copy()
         for key in ("window", "delta"):
@@ -176,7 +371,39 @@ def finite_greeks(price_fn, S, K, T, r, sigma, *, relative_step=.005, **kwargs):
 
 def asian_option_monte_carlo(S0, K, T, r, sigma, n_paths, n_steps, delta, option_type="call",
                              seed=None, *, q=0.):
-    """Detailed sample for the original notebook. Prefer monte_carlo for large batches."""
+    """Detailed sample for the original notebook. Prefer monte_carlo for large batches.
+
+    Parameters
+    ----------
+    S0 : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    K : float or array-like
+        Exercise price per unit of the underlying.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    n_paths : int
+        Number of simulated price paths.
+    n_steps : int
+        Number of time increments between spot and maturity.
+    delta : float
+        Length in years of the final averaging window, at most T. None selects the full life.
+    option_type : str, default='call'
+        Exercise direction, call for upside or put for downside.
+    seed : int, optional
+        Seed for reproducible random draws with unchanged data and settings.
+    q : float or array-like, default=0.0
+        Continuous annual dividend yield as a decimal.
+
+    Returns
+    -------
+    tuple
+        Discounted price, simulated paths, average price per path and mean terminal spot minus
+        strike.
+    """
     _inputs(S0, K, T, r, sigma, q)
     _count(n_paths, "n_paths")
     _count(n_steps, "n_steps")
@@ -192,6 +419,39 @@ def barrier_option(S0, K, T, r, sigma, n_paths, n_steps, barrier, option_type="c
                    barrier_type="up-and-out", seed=None, *, q=0.):
     """Price a discretely monitored barrier call or put by seeded simulation. Specify the barrier
     direction and knock convention with barrier_type.
+
+    Parameters
+    ----------
+    S0 : float or array-like
+        Spot price of one underlying unit, in the same currency as the strike.
+    K : float or array-like
+        Exercise price per unit of the underlying.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float
+        Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+    n_paths : int
+        Number of simulated price paths.
+    n_steps : int
+        Number of time increments between spot and maturity.
+    barrier : float
+        Price level triggering the contractual barrier event at a monitored time.
+    option_type : str, default='call'
+        Exercise direction, call for upside or put for downside.
+    barrier_type : str, default='up-and-out'
+        Use up-and-in, up-and-out, down-and-in or down-and-out to specify direction and knock
+        convention.
+    seed : int, optional
+        Seed for reproducible random draws with unchanged data and settings.
+    q : float or array-like, default=0.0
+        Continuous annual dividend yield as a decimal.
+
+    Returns
+    -------
+    float
+        Discounted premium per option in strike currency at the specified monitoring frequency.
     """
     return monte_carlo(S0, K, T, r, sigma, option_type, q=q, product="barrier",
                        n_paths=n_paths, n_steps=n_steps, barrier=barrier, barrier_type=barrier_type,
@@ -212,6 +472,41 @@ class ExoticOptions:
                                    n_steps=100, epsilon=.005, greek="delta", seed=None, option_type="call"):
         """Estimate the selected Asian option sensitivity with paired finite-difference simulations
         using the supplied pricing callback.
+
+        Parameters
+        ----------
+        option_price_fn : callable
+            Pricing function to re-evaluate at each parameter perturbation.
+        S0 : float or array-like
+            Spot price of one underlying unit, in the same currency as the strike.
+        K : float or array-like
+            Exercise price per unit of the underlying.
+        T : float or array-like
+            Remaining time to expiry in years. A quarter year is 0.25.
+        r : float or array-like
+            Continuously compounded annual risk-free rate as a decimal.
+        sigma : float
+            Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+        delta : float, default=0.25
+            Length in years of the final averaging window, at most T. None selects the full life.
+        n_paths : int, default=1000
+            Number of simulated price paths.
+        n_steps : int, default=100
+            Number of time increments between spot and maturity.
+        epsilon : float, default=0.005
+            Relative perturbation for numerical differences. Very small steps can amplify simulation
+            noise.
+        greek : str, default='delta'
+            Name of the desired price sensitivity, such as delta or gamma.
+        seed : int, optional
+            Seed for reproducible random draws with unchanged data and settings.
+        option_type : str, default='call'
+            Exercise direction, call for upside or put for downside.
+
+        Returns
+        -------
+        float
+            Requested finite-difference sensitivity in the price function’s units.
         """
         return finite_greeks(option_price_fn, S0, K, T, r, sigma, n_paths=n_paths, n_steps=n_steps,
                              delta=delta, option_type=option_type, seed=seed, relative_step=epsilon)[greek]
@@ -222,6 +517,46 @@ class ExoticOptions:
                                  epsilon=.005, greek="delta", seed=None):
         """Estimate the selected barrier option sensitivity while holding the monitoring grid and
         barrier convention fixed.
+
+        Parameters
+        ----------
+        option_price_fn : callable
+            Pricing function to re-evaluate at each parameter perturbation.
+        S0 : float or array-like
+            Spot price of one underlying unit, in the same currency as the strike.
+        K : float or array-like
+            Exercise price per unit of the underlying.
+        T : float or array-like
+            Remaining time to expiry in years. A quarter year is 0.25.
+        r : float or array-like
+            Continuously compounded annual risk-free rate as a decimal.
+        sigma : float
+            Annualized volatility in decimals. A value of 0.20 corresponds to 20% annual volatility.
+        barrier : float
+            Price level triggering the contractual barrier event at a monitored time.
+        option_type : str, default='call'
+            Exercise direction, call for upside or put for downside.
+        barrier_type : str, default='up-and-out'
+            Use up-and-in, up-and-out, down-and-in or down-and-out to specify direction and knock
+            convention.
+        delta : object, optional
+            Reserved compatibility argument, unused by the barrier sensitivity calculation.
+        n_paths : int, default=1000
+            Number of simulated price paths.
+        n_steps : int, default=100
+            Number of time increments between spot and maturity.
+        epsilon : float, default=0.005
+            Relative perturbation for numerical differences. Very small steps can amplify simulation
+            noise.
+        greek : str, default='delta'
+            Name of the desired price sensitivity, such as delta or gamma.
+        seed : int, optional
+            Seed for reproducible random draws with unchanged data and settings.
+
+        Returns
+        -------
+        float
+            Requested finite-difference sensitivity in the price function’s units.
         """
         return finite_greeks(option_price_fn, S0, K, T, r, sigma, n_paths=n_paths, n_steps=n_steps,
                              barrier=barrier, barrier_type=barrier_type, option_type=option_type,

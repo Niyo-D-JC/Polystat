@@ -21,6 +21,44 @@ class CreditRiskModel(BaseEstimator):
     Supply realized EAD on defaults. LGD may be missing on open workouts only when
     a closed_col flag explicitly distinguishes those cases. A direct EAD estimator
     replaces the CCF branch when ead_model is supplied.
+
+    Parameters
+    ----------
+    features : dict
+        Map each modeled parameter to its predictors available at the assessment date.
+    default_col : str
+        Realized default flag, 1 for default and 0 for no default.
+    lgd_col : str
+        Loss given default per unit of exposure, expressed as a fraction.
+    ead_col : str
+        Exposure at default in monetary units.
+    drawn_col : str, optional
+        Drawn balance at the observation date, in facility currency.
+    limit_col : str, optional
+        Contractual credit limit in the same currency as the drawn balance.
+    closed_col : str, optional
+        Indicator identifying resolved workouts with a final observed loss.
+    pd_model : PDModel, optional
+        Binary estimator trained on the full eligible population.
+    lgd_model : LGDModel, optional
+        Loss estimator trained on defaults with an observed loss.
+    ccf_model : CCFModel, optional
+        Conversion estimator for revolving facilities with available undrawn credit.
+    ead_model : EADModel, optional
+        Direct exposure estimator for modeling the amount at default.
+    min_undrawn : float, default=0.0
+        Minimum unused credit in currency units. Exclude smaller denominators from CCF estimation.
+
+    Attributes
+    ----------
+    models_ : object
+        Component estimators fitted on their respective training samples.
+    features_ : mapping
+        Predictor fields used by each fitted risk component.
+    counts_ : mapping
+        Eligible training sample sizes by risk component.
+    classes_ : mapping
+        Pools fitted by fit_classes on a separate calibration sample.
     """
     def __init__(self, features, *, default_col, lgd_col, ead_col, drawn_col=None,
                  limit_col=None, closed_col=None, pd_model=None, lgd_model=None,
@@ -28,6 +66,34 @@ class CreditRiskModel(BaseEstimator):
         """Map pre-outcome predictors, default and conditional outcomes, exposure limits and optional
         closure flags. Configure component estimators and the minimum unused credit eligible for
         CCF estimation.
+
+        Parameters
+        ----------
+        features : dict
+            Map each modeled parameter to its predictors available at the assessment date.
+        default_col : str
+            Realized default flag, 1 for default and 0 for no default.
+        lgd_col : str
+            Loss given default per unit of exposure, expressed as a fraction.
+        ead_col : str
+            Exposure at default in monetary units.
+        drawn_col : str, optional
+            Drawn balance at the observation date, in facility currency.
+        limit_col : str, optional
+            Contractual credit limit in the same currency as the drawn balance.
+        closed_col : str, optional
+            Indicator identifying resolved workouts with a final observed loss.
+        pd_model : PDModel, optional
+            Binary estimator trained on the full eligible population.
+        lgd_model : LGDModel, optional
+            Loss estimator trained on defaults with an observed loss.
+        ccf_model : CCFModel, optional
+            Conversion estimator for revolving facilities with available undrawn credit.
+        ead_model : EADModel, optional
+            Direct exposure estimator for modeling the amount at default.
+        min_undrawn : float, default=0.0
+            Minimum unused credit in currency units. Exclude smaller denominators from CCF
+            estimation.
         """
         self.features = features
         self.default_col = default_col
@@ -45,6 +111,11 @@ class CreditRiskModel(BaseEstimator):
     def _schema(self, data):
         """Resolve parameter-specific predictor columns and reject missing fields and outcome
         leakage.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
         """
         if self.ead_model is not None and self.ccf_model is not None:
             raise ValueError("Choose either direct EAD or conversion by CCF.")
@@ -76,6 +147,11 @@ class CreditRiskModel(BaseEstimator):
     def _outcomes(self, data):
         """Extract the default population and validate the realized conditional outcomes used by each
         estimator.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
         """
         labels = finite(data[self.default_col], 1)
         if not np.isin(labels, [0, 1]).all():
@@ -94,7 +170,17 @@ class CreditRiskModel(BaseEstimator):
         return labels, defaults, resolved, lgd, ead
 
     def _conversion(self, data, defaults, ead):
-        """Derive realized conversion factors on eligible defaults with sufficient unused commitment."""
+        """Derive realized conversion factors on eligible defaults with sufficient unused commitment.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        defaults : array-like
+            Boolean mask identifying defaulted facilities.
+        ead : float or array-like
+            Exposure at default in currency units, on the same basis as related cash flows.
+        """
         return realized_ccf(data.loc[defaults, self.drawn_col].to_numpy(),
                             data.loc[defaults, self.limit_col].to_numpy(), ead,
                             min_undrawn=self.min_undrawn)
@@ -102,6 +188,16 @@ class CreditRiskModel(BaseEstimator):
     def fit(self, data):
         """Fit PD on eligible contracts and conditional estimators on their respective default
         populations. Return the fitted portfolio model.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+
+        Returns
+        -------
+        CreditRiskModel
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         fields = self._schema(data)
         labels, defaults, resolved, lgd, ead = self._outcomes(data)
@@ -132,14 +228,41 @@ class CreditRiskModel(BaseEstimator):
         return self
 
     def calibrate_pd(self, data, method="intercept"):
-        """Recalibrate only PD on a separate mature cohort."""
+        """Recalibrate only PD on a separate mature cohort.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        method : str, default='intercept'
+            Use intercept to shift log odds or isotonic for a monotone probability recalibration.
+
+        Returns
+        -------
+        CreditRiskModel
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         check_is_fitted(self, "models_")
         self.models_["pd"].calibrate(data[self.features_["pd"]], data[self.default_col], method)
         self.__dict__.pop("classes_", None)
         return self
 
     def predict(self, data, *, margins=None):
-        """Apply optional nonnegative additive shifts before recomputing EAD and EL."""
+        """Apply optional nonnegative additive shifts before recomputing EAD and EL.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        margins : dict, optional
+            Additive conservatism adjustments by parameter, aligned to the scoring rows.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Component estimates and expected loss per facility. The el column is the product of the
+            fitted PD, LGD and EAD.
+        """
         check_is_fitted(self, "models_")
         margins = {} if margins is None else margins
         if set(margins).difference(self.models_):
@@ -169,6 +292,13 @@ class CreditRiskModel(BaseEstimator):
     def _samples(self, data, p):
         """Yield parameter-specific evaluation samples combining known outcomes with their aligned
         predictions.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        p : pandas.DataFrame
+            Predicted risk components aligned with the validation sample.
         """
         labels, defaults, resolved, lgd, ead = self._outcomes(data)
         yield "pd", np.ones(len(data), bool), labels
@@ -189,7 +319,19 @@ class CreditRiskModel(BaseEstimator):
             yield "el", np.ones(len(data), bool), losses
 
     def evaluate(self, data):
-        """Check errors and discrimination on eligible observations per component."""
+        """Check errors and discrimination on eligible observations per component.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Performance per risk component using its own eligible observations. Compare sample
+            counts before comparing errors.
+        """
         p = self.predict(data)
         rows = {}
         for key, mask, outcome in self._samples(data, p):
@@ -199,7 +341,20 @@ class CreditRiskModel(BaseEstimator):
         return pd.DataFrame.from_dict(rows, orient="index")
 
     def fit_classes(self, data, *, settings=None):
-        """Fit separate ordered scales on a labelled calibration cohort."""
+        """Fit separate ordered scales on a labelled calibration cohort.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        settings : dict, optional
+            Per-parameter options passed to HomogeneousClasses.
+
+        Returns
+        -------
+        CreditRiskModel
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         p = self.predict(data)
         settings = {} if settings is None else settings
         required = set(p.columns) - {"el"}
@@ -216,7 +371,18 @@ class CreditRiskModel(BaseEstimator):
         return self
 
     def predict_classes(self, data):
-        """Assign classes without outcomes. Leave undefined conversion factors ungraded."""
+        """Assign classes without outcomes. Leave undefined conversion factors ungraded.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Previously fitted risk group of each facility for each available component.
+        """
         check_is_fitted(self, "classes_")
         p = self.predict(data)
         result = pd.DataFrame(index=data.index)
@@ -229,7 +395,25 @@ class CreditRiskModel(BaseEstimator):
         return result
 
     def validate_classes(self, data, *, subgroup_cols=(), tolerances=None, **kwargs):
-        """Check frozen scales on an independent cohort, using only eligible rows."""
+        """Check frozen scales on an independent cohort, using only eligible rows.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        subgroup_cols : sequence of str, default=()
+            Fields defining subpopulations for within-class tests.
+        tolerances : dict, optional
+            Maximum calibration deviations by parameter, in the corresponding parameter units.
+        **kwargs : dict
+            Additional arguments for HomogeneousClasses.validate.
+
+        Returns
+        -------
+        dict
+            ClassValidation results keyed by component. Each assessment uses its corresponding
+            observed outcomes.
+        """
         check_is_fitted(self, "classes_")
         tolerances = {} if tolerances is None else tolerances
         if set(tolerances).difference(self.classes_):

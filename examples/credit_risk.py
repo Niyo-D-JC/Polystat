@@ -10,7 +10,23 @@ else:
 
 
 def build(path):
+    """Evaluate a synthetic credit portfolio over independent periods and export the analysis.
+
+    Parameters
+    ----------
+    path : str or Path
+        Destination file. Use a new name to preserve an earlier report or submission.
+
+    Returns
+    -------
+    str or Path
+        Location of the HTML report with annual component metrics and lifetime loss sections.
+    """
     data = ps.credit_risk_demo()
+    # Variante Excel ou CSV avec le même schéma. Choisir une source avant le découpage.
+    # data = pd.read_excel("risque.xlsx", sheet_name="Contrats", dtype={"id": "string"})
+    # data = pd.read_csv("risque.csv", sep=";", decimal=",", dtype={"id": "string"})
+    # data = data.rename(columns={"annee": "year", "defaut": "default", "tirage": "drawn", "plafond": "limit"})
     train = data[data.year < 2022]
     cal = data[data.year == 2022]
     test = data[data.year == 2023]
@@ -23,6 +39,12 @@ def build(path):
     ).fit(train).calibrate_pd(cal)
     pred = model.predict(test)
     errors = model.evaluate(test)
+    # Variante de comparaison avec une PD logistique sans discrétisation.
+    # concurrent = ps.PDModel("logit", discretization=False).fit(train[features["pd"]], train.default)
+    # print(concurrent.evaluate(test[features["pd"]], test.default))
+    # Variante LGD sur les seuls défauts dont la perte finale est observée.
+    # resolus = test.default.eq(1) & test.lgd.notna()
+    # print(ps.somers_d(test.loc[resolus, "lgd"], pred.loc[resolus, "lgd"], weights=test.loc[resolus, "ead"]))
     grades = pd.cut(pred.pd, [0, .04, .07, .12, .20, 1], include_lowest=True,
                     labels=["A", "B", "C", "D", "E"])
     margins = ps.margin_of_conservatism(

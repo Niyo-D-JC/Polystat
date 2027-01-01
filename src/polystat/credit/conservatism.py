@@ -12,6 +12,15 @@ from ..common import DEFAULT_RANDOM_STATE, finite
 def _amount(source, label, *, signed=False):
     """Validate a finite source of uncertainty amounts, allowing signed corrections only when
     requested.
+
+    Parameters
+    ----------
+    source : float or mapping
+        Common adjustment or mapping keyed by segment.
+    label : str
+        Human-readable identifier used in tables and diagnostic messages.
+    signed : bool, default=False
+        Allow a correction below zero, unlike a nonnegative conservatism margin.
     """
     if isinstance(source, (Mapping, pd.Series)):
         if label not in source:
@@ -27,6 +36,19 @@ def _bootstrap_upper(values, groups, confidence, n_resamples, generator):
     # Draw entire clusters. Ratio of sums preserves the row-weighted estimand.
     """Estimate the upper bootstrap quantile of a mean using paired group resampling when group
     labels are supplied.
+
+    Parameters
+    ----------
+    values : array-like
+        Observed defaults or realized loss, conversion or exposure values, one per record.
+    groups : array-like
+        Group identifier for each row, keeping dependent observations together.
+    confidence : float
+        One-sided upper confidence level, strictly greater than 0.5 and below 1.
+    n_resamples : int
+        Number of bootstrap samples drawn with replacement.
+    generator : numpy.random.Generator
+        Random stream advanced by this operation.
     """
     if groups is None:
         totals = values
@@ -55,6 +77,45 @@ def margin_of_conservatism(values, *, parameter, segments=None, category_a=0., c
     C uses an exact binomial upper limit for independent PD observations or a
     bootstrap percentile of the mean. This measures sampling uncertainty only.
     A zero C is flagged and the final estimate withheld pending review.
+
+    Parameters
+    ----------
+    values : array-like
+        Observed defaults or realized loss, conversion or exposure values, one per record.
+    parameter : str
+        Risk measure under review, such as pd for default probability or lgd for loss severity.
+    segments : array-like, optional
+        Segment labels for computing separate adjustments and sampling margins.
+    category_a : float or mapping, default=0.0
+        Nonnegative margin for data or methodological deficiencies in parameter units.
+    category_b : float or mapping, default=0.0
+        Nonnegative margin for changes affecting representativeness, in parameter units.
+    adjustment : float or mapping, default=0.0
+        Signed correction to the empirical estimate before adding uncertainty margins.
+    confidence : float, default=0.95
+        One-sided upper confidence level, strictly greater than 0.5 and below 1.
+    method : str, default='auto'
+        Upper-bound estimator. Use binomial for independent default flags or bootstrap for
+        resampling.
+    clusters : array-like, optional
+        One sampling-unit label per row. Resample all rows of a unit together to retain dependence.
+    n_resamples : int, default=2000
+        Number of bootstrap samples drawn with replacement.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Best estimate, individual uncertainty components and aggregate conservatism by segment. Read
+        margins in the units of the risk parameter.
+
+    Notes
+    -----
+    The signed adjustment changes the best estimate. Category A and B amounts represent separate
+    judgmental additions. The statistical component is based on the one-sided upper bound. For PD,
+    0.003 is an absolute change of 0.3 percentage points. For EAD, use the same currency as the
+    observations.
     """
     if parameter not in ("pd", "lgd", "ccf", "ead") or not .5 < confidence < 1:
         raise ValueError("Use pd, lgd, ccf or ead and a confidence level between .5 and 1.")

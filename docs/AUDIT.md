@@ -6,6 +6,8 @@ L’exemple porte sur 5 400 dossiers fictifs, avec 2 700 dossiers de développem
 
 ## Exécuter un audit
 
+Ajouter `lazy=True` à `run` pour différer la lecture et les contrôles. Avec `plan = audit.run(..., lazy=True)`, l’appel `ps.collect(plan.findings(), plan.export("audit.xlsx"))` partage l’audit entre le tableau de constats et l’écriture du classeur. Voir le [guide du mode lazy](LAZY.md).
+
 Depuis la racine du dépôt, l’exemple suivant appelle explicitement le simulateur livré avec Polystat. Le moteur d’audit analyse ensuite le code et le notebook comme des pièces documentaires. Remplacer l’appel au simulateur par les tables du projet pour une revue réelle.
 
 ```python

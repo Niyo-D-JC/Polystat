@@ -17,6 +17,17 @@ class TaskResult:
 
     Tables preserve natural units such as edges, periods or actions. Only row-indexed
     predictions accept a competition template. Fitted objects remain in memory.
+
+    Attributes
+    ----------
+    output : pandas.DataFrame
+        Predictions or derived quantities indexed by their observation or entity keys.
+    metrics : dict
+        Named performance measures and their estimated values.
+    tables : dict
+        Named result tables, keyed by diagnostic or report section.
+    fitted : dict
+        Trained estimators and transformations available for inspection.
     """
     output: pd.DataFrame
     metrics: dict = field(default_factory=dict)
@@ -29,6 +40,22 @@ class TaskResult:
         For a single requested score, prediction_col renames the first field.
         With columns supplied explicitly, their order controls the export.
         Reject duplicate keys, partial matches, missing or infinite predictions.
+
+        Parameters
+        ----------
+        id_col : str, optional
+            Unique observation or entity key used to align records across tables.
+        prediction_col : str, optional
+            Destination field for one prediction or risk score.
+        template : pandas.DataFrame, optional
+            Required submission layout. Match identifiers before assigning prediction values.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Row-level output aligned to the supplied identifier and submission schema.
         """
         frame = self.output if columns is None else self.output[list(columns)]
         key = id_col or frame.index.name or "id"
@@ -50,7 +77,13 @@ class TaskResult:
         return out
 
     def plot(self):
-        """Build a bounded Plotly preview of an image, time series or primary result distribution."""
+        """Build a bounded Plotly preview of an image, time series or primary result distribution.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Interactive figure ready for notebook display or export as HTML.
+        """
         import plotly.graph_objects as go
         if "image" in self.tables:
             fig = go.Figure(go.Heatmap(z=self.tables["image"].to_numpy(), colorscale="Viridis"))
@@ -74,7 +107,23 @@ class TaskResult:
 
 
 def configure(frame, plan, options):
-    """Check declared roles, label cardinality and allowed options before writing any notebook."""
+    """Check declared roles, label cardinality and allowed options before writing any notebook.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    options : dict
+        Additional role definitions and task-specific settings.
+
+    Returns
+    -------
+    object
+        Predictor fields remaining after checking task-specific roles and options.
+    """
     spec = TASKS[plan.task]
     roles = set(spec.roles.split())
     known = {"target", "time_col", "group_col"}
@@ -114,10 +163,35 @@ def partition(d, plan, *, calibration=False):
 
     Chronological partitions operate on distinct timestamps. For sequence and
     ranking, the unit of validation is an entire group, not a row.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    calibration : bool, default=False
+        Reserve a separate block for calibrating the predictive intervals.
+
+    Returns
+    -------
+    tuple
+        Training and evaluation subsets with a calibration subset when required.
     """
     grouped = plan.task in ("ranking", "sequence")
     def split(frame, fraction, seed):
-        """Split one block using chronological, grouped or random holdout in that priority order."""
+        """Split one block using chronological, grouped or random holdout in that priority order.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        fraction : float
+            Share of records allocated to the held-out sample.
+        seed : int
+            Seed for reproducible random draws with unchanged data and settings.
+        """
         if plan.time_col and not grouped:
             t = frame[plan.time_col]
             dates = np.sort(t.unique())
@@ -152,9 +226,31 @@ def partition(d, plan, *, calibration=False):
 
 
 class Study:
-    """Hold input data and configuration for one analysis without modifying the caller's frames."""
+    """Hold input data and configuration for one analysis without modifying the caller's frames.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    test : pandas.DataFrame
+        Separate observations reserved for evaluation or scoring.
+    """
     def __init__(self, data, plan, test):
-        """Check identifiers, required scoring fields and model inputs, including timing and exposure."""
+        """Check identifiers, required scoring fields and model inputs, including timing and exposure.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        plan : StarterPlan
+            Declared column roles, task settings and validation rules inferred or supplied before
+            execution.
+        test : pandas.DataFrame
+            Separate observations reserved for evaluation or scoring.
+        """
         self.plan, self.options, self.seed = plan, plan.task_options, plan.random_state
         self.d, self.test = data.copy(), None if test is None else test.copy()
         self.cols, self.y = plan.features, plan.target
@@ -189,7 +285,21 @@ class Study:
             raise ValueError("Disponibilité antérieure à l’observation.")
 
     def complete(self, train, *others):
-        """Fit one strategy or choose by nested masking on train only, never on a validation or score block."""
+        """Fit one strategy or choose by nested masking on train only, never on a validation or score block.
+
+        Parameters
+        ----------
+        train : pandas.DataFrame
+            Development rows used to estimate parameters and transformations.
+        *others : sequence
+            Additional tables to transform with the training-fitted rules.
+
+        Returns
+        -------
+        tuple
+            Transformed training sample followed by the other partitions, all using rules estimated
+            from training only.
+        """
         p = self.plan
         if p.imputation is None:
             return tuple(frame[self.cols] for frame in (train, *others))
@@ -221,7 +331,21 @@ class Study:
         return tuple(imp.transform(frame) for frame in (train, *others))
 
     def encode(self, train, *others):
-        """Fit imputation and category support on train only, then transform all supplied blocks."""
+        """Fit imputation and category support on train only, then transform all supplied blocks.
+
+        Parameters
+        ----------
+        train : pandas.DataFrame
+            Development rows used to estimate parameters and transformations.
+        *others : sequence
+            Additional tables to transform with the training-fitted rules.
+
+        Returns
+        -------
+        tuple
+            Transformed training sample followed by the other partitions, all using rules estimated
+            from training only.
+        """
         for field in self.cols:
             if train[field].nunique() > 1 and any(
                 train[field].astype(object).equals(train[y].astype(object)) for y in self.plan.outcomes
@@ -241,7 +365,22 @@ class Study:
         return (x, *(encoder.transform(other) for other in rest))
 
     def result(self, frame, output, **metrics):
-        """Attach original keys to row predictions and preserve diagnostics and trained models."""
+        """Attach original keys to row predictions and preserve diagnostics and trained models.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        output : pandas.DataFrame
+            Predictions or derived quantities indexed by their observation or entity keys.
+        **metrics : dict
+            Named performance measures and their estimated values.
+
+        Returns
+        -------
+        TaskResult
+            Output, diagnostics and trained components collected during this study.
+        """
         out = pd.DataFrame(output).reset_index(drop=True)
         if len(frame) != len(out):
             raise ValueError("Une sortie par observation est attendue.")
@@ -251,7 +390,20 @@ class Study:
 
 
 def positive(value, name):
-    """Return a positive integer setting, rejecting booleans and implicit truncation."""
+    """Return a positive integer setting, rejecting booleans and implicit truncation.
+
+    Parameters
+    ----------
+    value : float or array-like
+        Candidate numeric setting whose positivity must be checked.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+
+    Returns
+    -------
+    float or array-like
+        Checked value on its original scale.
+    """
     if type(value) is not int or value < 1:
         raise ValueError(f"{name} doit être un entier positif.")
     return value

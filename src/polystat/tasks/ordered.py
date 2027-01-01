@@ -11,7 +11,22 @@ from .core import TaskResult, partition, positive
 
 
 def temporal_history(y, w, decay):
-    """Return trailing difference volatility and retrospective local shift peaks for an ordered series."""
+    """Return trailing difference volatility and retrospective local shift peaks for an ordered series.
+
+    Parameters
+    ----------
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    w : int
+        Width of the trailing history window in observations.
+    decay : float
+        Weight carried forward from earlier time periods.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Time-aligned rolling volatility and retrospective changes for the observed series.
+    """
     w = positive(w, "window")
     if w < 2 or not 0 < decay < 1:
         raise ValueError("Fenêtre d’au moins deux pas et décroissance entre 0 et 1 requises.")
@@ -31,6 +46,16 @@ def time_series(s):
     Horizons count observed steps. Report rolling-origin absolute errors, trailing
     EWMA volatility of first differences and retrospective two-window mean shifts.
     The shift threshold is descriptive, not a multiple-testing guarantee.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Forecasts indexed by horizon and historical prediction diagnostics.
     """
     if s.cols or s.test is not None or set(s.options)-{"horizons", "window", "season", "decay"}:
         from ..time_series.study import econometrics
@@ -52,7 +77,13 @@ def time_series(s):
     errors, predictions, summaries = [], [], []
     for h in track(horizons, "Prévisions directes"):
         def estimate(i):
-            """Fit only responses observed by origin i and use the latest matching seasonal observation."""
+            """Fit only responses observed by origin i and use the latest matching seasonal observation.
+
+            Parameters
+            ----------
+            i : int
+                Forecast origin in the ordered series.
+            """
             end = i-h+1
             model = Ridge(alpha=1.).fit(design[period:end], values[period+h:end+h])
             return np.array([values[i], values[i+h-int(np.ceil(h/period))*period],
@@ -76,7 +107,18 @@ def time_series(s):
 
 
 def ranking(s):
-    """Learn a linear pairwise preference model and measure mean query NDCG at top_k."""
+    """Learn a linear pairwise preference model and measure mean query NDCG at top_k.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Scores and ranks within each query. Compare ranks inside a group.
+    """
     g = s.plan.group_col
     k = positive(s.options.get("top_k", 10), "top_k")
     limit = positive(s.options.get("max_pairs", 30000), "max_pairs")
@@ -127,7 +169,19 @@ def ranking(s):
 
 
 def _retrieve(d, user, item, k):
-    """Compute sparse item-cosine scores per user, excluding consumed items and breaking ties by popularity."""
+    """Compute sparse item-cosine scores per user, excluding consumed items and breaking ties by popularity.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    user : str
+        User key and item key respectively in the interaction history.
+    item : str
+        User key and item key respectively in the interaction history.
+    k : int
+        Maximum number of recommendations to retrieve per user.
+    """
     users, people = pd.factorize(d[user])
     items, names = pd.factorize(d[item])
     matrix = sparse.csr_matrix((np.ones(len(d)), (users, items)), shape=(len(people), len(names)))
@@ -148,7 +202,18 @@ def _retrieve(d, user, item, k):
 
 
 def recommendation(s):
-    """Recommend novel items and evaluate recall using a global time cutoff or seeded per-user masking."""
+    """Recommend novel items and evaluate recall using a global time cutoff or seeded per-user masking.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Ranked candidate items and retrieval performance at the requested cutoff.
+    """
     user, item = s.options["user_col"], s.options["item_col"]
     k = positive(s.options.get("top_k", 5), "top_k")
     t = s.plan.time_col

@@ -10,7 +10,18 @@ from .splits import METHODS, UNSUPERVISED, boundaries
 
 
 def scalar(value):
-    """Normalize scalar category codes for exact JSON round trips, rejecting nonfinite codes."""
+    """Normalize scalar category codes for exact JSON round trips, rejecting nonfinite codes.
+
+    Parameters
+    ----------
+    value : object
+        Scalar to convert to a JSON-compatible value.
+
+    Returns
+    -------
+    object
+        Scalar representation suitable for recording the fitted rule.
+    """
     if isinstance(value,np.generic):
         value = value.item()
     if not isinstance(value,(bool,int,float,str)) or isinstance(value,float) and not math.isfinite(value):
@@ -19,13 +30,41 @@ def scalar(value):
 
 
 def fingerprint(values, y):
-    """Identify the ordered training pairs for a manual edit without retaining the individual data."""
+    """Identify the ordered training pairs for a manual edit without retaining the individual data.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+
+    Returns
+    -------
+    str
+        Digest of the ordered training values and outcomes used to guard manual partition edits.
+    """
     frame = pd.DataFrame({"value":values.to_numpy(),"response":y})
     return hashlib.sha256(pd.util.hash_pandas_object(frame,index=False).to_numpy().tobytes()).hexdigest()
 
 
 def vector(values, index, name):
-    """Validate a one-dimensional array, enforcing alignment of indexed inputs."""
+    """Validate a one-dimensional array, enforcing alignment of indexed inputs.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    index : pandas.Index
+        Row labels used to align values and restore the output order.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+
+    Returns
+    -------
+    pandas.Series
+        Values aligned to the requested row index.
+    """
     if isinstance(values,pd.Series) and not values.index.equals(index):
         raise ValueError(f"{name} doit suivre l’index des prédicteurs.")
     data = np.asarray(values)
@@ -35,7 +74,24 @@ def vector(values, index, name):
 
 
 def response(values, index, target, fitting=False):
-    """Check outcome type and support for binary defaults, rates and amounts."""
+    """Check outcome type and support for binary defaults, rates and amounts.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    index : pandas.Index
+        Row labels used to align values and restore the output order.
+    target : str
+        Response family, one of pd, binary, lgd, ccf, ead or continuous.
+    fitting : bool, default=False
+        True while learning the transformation, false when reusing the fitted rules.
+
+    Returns
+    -------
+    array-like
+        Outcomes after checking the support required by the selected target.
+    """
     a = vector(values,index,"La cible").astype(float)
     if not np.isfinite(a).all() or target == "ead" and (a < 0).any():
         raise ValueError("Cible non finie ou montant EAD négatif.")
@@ -45,7 +101,15 @@ def response(values, index, target, fitting=False):
 
 
 def _check(cfg, has_y):
-    """Reject ambiguous methods, roles and constraint values before fitting one variable."""
+    """Reject ambiguous methods, roles and constraint values before fitting one variable.
+
+    Parameters
+    ----------
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    has_y : bool
+        Whether outcomes are available to learn supervised thresholds.
+    """
     method = cfg["method"]
     if method not in METHODS:
         raise ValueError(f"Méthode inconnue. Utiliser {sorted(METHODS)}.")
@@ -74,7 +138,19 @@ def _check(cfg, has_y):
 
 
 def _members(values, y, cfg, expert):
-    """Pre-pool rare categories and order remaining groups without splitting a modality."""
+    """Pre-pool rare categories and order remaining groups without splitting a modality.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    expert : bool
+        Use the explicit category groups provided by the analyst.
+    """
     observed = [scalar(v) for v in pd.unique(values)]
     rare = []
     if expert is not None:
@@ -92,7 +168,13 @@ def _members(values, y, cfg, expert):
         if cfg["method"] not in UNSUPERVISED:
             means = pd.Series(y).groupby(values,sort=False).mean()
             def key(group):
-                """Order pooled levels by their training mean with a deterministic tie break."""
+                """Order pooled levels by their training mean with a deterministic tie break.
+
+                Parameters
+                ----------
+                group : sequence
+                    Modalities assigned to one common bin.
+                """
                 score = np.average([means[v] for v in group],weights=[counts[v] for v in group])
                 return (-score if cfg["monotonic"] == "decreasing" else score,repr(group))
             groups.sort(key=key)
@@ -103,7 +185,15 @@ def _members(values, y, cfg, expert):
 
 
 def _ordinary(values, spec):
-    """Separate predefined exceptional values and missing data before numeric conversion."""
+    """Separate predefined exceptional values and missing data before numeric conversion.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    spec : mapping
+        Frozen boundaries, group labels and training statistics for one variable.
+    """
     result = np.full(len(values),"MISSING",object)
     regular = values.notna().to_numpy(copy=True)
     for i, value in enumerate(spec["special"],1):
@@ -114,7 +204,20 @@ def _ordinary(values, spec):
 
 
 def assign(values, spec):
-    """Apply a frozen map without consulting any response or learning new levels."""
+    """Apply a frozen map without consulting any response or learning new levels.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    spec : mapping
+        Frozen boundaries, group labels and training statistics for one variable.
+
+    Returns
+    -------
+    array-like
+        Assigned class codes, including the reserved exceptional groups.
+    """
     result, regular = _ordinary(values,spec)
     if spec["categorical"]:
         lookup = {v:spec["labels"][i] for i,group in enumerate(spec["groups"]) for v in group}
@@ -128,7 +231,20 @@ def assign(values, spec):
 
 
 def choose_reference(spec, choice):
-    """Resolve an explicit class, an anchor value or an extremum over supported ordinary bins."""
+    """Resolve an explicit class, an anchor value or an extremum over supported ordinary bins.
+
+    Parameters
+    ----------
+    spec : mapping
+        Frozen boundaries, group labels and training statistics for one variable.
+    choice : str or mapping
+        Requested reference mode, explicit bin code or selector containing a raw value.
+
+    Returns
+    -------
+    scalar
+        Unique group identifier defining the baseline for subsequent contrasts.
+    """
     if isinstance(choice,dict) and set(choice) == {"value"}:
         choice = assign(pd.Series([choice["value"]]),spec)[0]
     supported = [i for i,n in enumerate(spec["counts"]) if n]
@@ -149,7 +265,30 @@ def choose_reference(spec, choice):
 
 
 def learn(values, y, cfg, binary, smoothing, seed, choice):
-    """Build one frozen rule and its sufficient summary statistics from aligned training pairs."""
+    """Build one frozen rule and its sufficient summary statistics from aligned training pairs.
+
+    Parameters
+    ----------
+    values : array-like
+        Raw values in observation order, including missing and special codes.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    cfg : mapping
+        Resolved method, constraints and splitting options for one predictor.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    smoothing : float
+        Pseudo-count added to avoid unstable estimates in sparse cells.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    choice : str or mapping
+        Requested reference mode, explicit bin code or selector containing a raw value.
+
+    Returns
+    -------
+    mapping
+        Complete partition specification with training support, labels and reference.
+    """
     cfg = dict(cfg,binary=binary,seed=seed)
     _check(cfg,y is not None)
     categorical = cfg["categorical"]

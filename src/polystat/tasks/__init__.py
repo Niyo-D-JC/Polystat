@@ -1,4 +1,5 @@
 """Specialized statistical tasks sharing the same Python and notebook workflows."""
+from ..execution import lazy_option
 from .catalog import TASKS, task_catalog, transpositions
 from .core import Study, TaskResult
 from .decision import causal, optimization, reinforcement
@@ -18,6 +19,7 @@ _HANDLERS = {fn.__name__: fn for fn in (
 )}
 
 
+@lazy_option
 def run_task(data, task, *, test=None, progress=None, **options):
     """Run a specialized analysis from a task name or an inspected StarterPlan.
 
@@ -39,9 +41,38 @@ def run_task(data, task, *, test=None, progress=None, **options):
     Predictive methods evaluate reserved rows or cross-fitted predictions.
     Review task_catalog() for the unit of analysis and interpretation.
 
+    Parameters
+    ----------
+    data : object
+        Observations in a local file or a supported tabular backend.
+    task : str or StarterPlan
+        Name from task_catalog or an existing StarterPlan. With a plan, reuse its options rather
+        than specifying them again.
+    test : object, optional
+        Separate scoring observations or future explanatory variables for a time series.
+    progress : bool, optional
+        Request tqdm displays when available, or inherit the enclosing setting when None is
+        accepted.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+    **options : dict
+        Additional role definitions and task-specific settings.
+
+    Returns
+    -------
+    TaskResult
+        Output indexed by the task’s unit of analysis, scalar metrics, supporting tables and fitted
+        objects.
+
     Examples
     --------
-    >>> result = run_task(data, "ordinal", target="rating", order=["A", "B", "C"])  # doctest: +SKIP
+    >>> import pandas as pd
+    >>> from polystat.tasks import run_task
+    >>> frame = pd.DataFrame({"rating": ["A", "B", "C"] * 40, "ratio": [0.2, 0.6, 0.5, 0.9] * 30})
+    >>> study = run_task(frame, "ordinal", target="rating", features=["ratio"], order=["A", "B", "C"])
+    >>> "ordinal_mae" in study.metrics
+    True
     """
     from ..starter.design import StarterPlan, inspect_dataset, read_starter_data
     supplied = isinstance(task, StarterPlan)

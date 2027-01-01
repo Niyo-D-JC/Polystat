@@ -19,6 +19,17 @@ def causal(s):
     average effect. Require pre-treatment adjustment variables, independent units,
     positivity, consistency and conditional exchangeability. Clipping trades bias
     against variance. No causal identification test is implied.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Estimated treated and untreated outcomes and their difference. A positive uplift favors the
+        treatment on the modeled outcome scale, conditional on identification assumptions.
     """
     t = s.options["treatment_col"]
     y = s.d[s.y].to_numpy(float)
@@ -30,7 +41,15 @@ def causal(s):
     folds = validation_folds(s.d, folds=s.plan.folds, stratify=treatment,
                              group_col=s.plan.group_col, random_state=s.seed)
     def fit(ix, frame):
-        """Estimate propensity and two conditional outcome regressions on disjoint training indices."""
+        """Estimate propensity and two conditional outcome regressions on disjoint training indices.
+
+        Parameters
+        ----------
+        ix : array-like
+            Fitting positions inside the current split.
+        frame : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        """
         encoder = RobustPreprocessor(gaussian=False, min_support=0)
         train, hold = s.complete(s.d.iloc[ix], frame)
         x = encoder.fit_transform(train)
@@ -75,6 +94,17 @@ def reinforcement(s):
     Each row is a transition with finite reward and binary terminal flag. Terminal
     transitions do not bootstrap. Every other successor must have outgoing actions.
     Report the fitted greedy policy, action support and final Bellman residual.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Policy by state, convergence diagnostics and estimated decision values for the observed
+        transitions.
     """
     o, d = s.options, s.d
     discount, tolerance = o.get("discount", .95), o.get("tolerance", 1.e-7)
@@ -111,7 +141,19 @@ def reinforcement(s):
 
 
 def optimization(s):
-    """Maximize total unit value subject to total cost, capacities and optional integer quantities."""
+    """Maximize total unit value subject to total cost, capacities and optional integer quantities.
+
+    Parameters
+    ----------
+    s : Study
+        Prepared observations, validation partitions and task options for this analysis.
+
+    Returns
+    -------
+    TaskResult
+        Chosen quantities and their costs and objective contributions subject to the supplied
+        resource constraints.
+    """
     o, d = s.options, s.d
     budget = float(o["budget"])
     cost = d[o["cost_col"]].to_numpy(float)

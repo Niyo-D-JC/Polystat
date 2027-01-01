@@ -10,10 +10,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build():
-    """Create the reproducible development, validation and uncertainty walkthrough."""
+    """Create the reproducible development, validation and uncertainty walkthrough.
+
+    Returns
+    -------
+    nbformat.NotebookNode
+        Unexecuted demonstration containing the authored Markdown and Python cells.
+    """
     book = nbformat.v4.new_notebook()
     def section(title, text, source):
-        """Add a French explanation and code cell with stable identifiers."""
+        """Add a French explanation and code cell with stable identifiers.
+
+        Parameters
+        ----------
+        title : str
+            Displayed title of the study or section.
+        text : str
+            Explanation of the assumptions and expected interpretation.
+        source : str
+            Trusted Python example to be evaluated later by the notebook kernel.
+        """
         book.cells.extend([nbformat.v4.new_markdown_cell(title+"\n\n"+text),
                            nbformat.v4.new_code_cell(source.strip())])
     section("# De la sélection des variables à la validation indépendante",
@@ -38,6 +54,8 @@ d["period"] = 4*(d.year-2018) + d.id % 4
 d = d.sort_values("period", kind="stable").reset_index(drop=True)
 train, cal, test = d[d.year<2022], d[d.year==2022], d[d.year==2023]
 features = ["usage","overdue","coverage","segment"]
+# Variante pour contrôler la stabilité des variables entre développement et calibration.
+# display(ps.covariate_shift(train, cal, columns=features, bins=5))
 display(d.groupby("year").default.agg(["size","sum","mean"]))
 """)
     section("## 1 · Détecter les fuites et mesurer les signaux",

@@ -8,7 +8,15 @@ from .exposure import _inputs
 
 
 def _check_columns(frame, fields):
-    """Require every declared contract or scenario field in the supplied table."""
+    """Require every declared contract or scenario field in the supplied table.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    fields : sequence of str
+        Mandatory fields for the current stage of the calculation.
+    """
     if (not isinstance(frame, pd.DataFrame) or frame.empty or not frame.columns.is_unique
             or len(set(fields)) != len(fields) or not set(fields).issubset(frame)):
         raise ValueError(f"Expected a populated table with distinct columns {fields}.")
@@ -21,6 +29,49 @@ def ifrs9_stage(days_past_due, *, impaired=False, defaulted=False, qualitative_s
 
     Above 30 days suggests SICR. At 90 days the default backstop applies. A rebuttal
     only disables its own backstop. Explicit credit impairment always takes priority.
+
+    Parameters
+    ----------
+    days_past_due : array-like
+        Number of whole days in arrears per facility at assessment.
+    impaired : bool or array-like, default=False
+        Credit-impaired indicator triggering stage 3.
+    defaulted : bool or array-like, default=False
+        Indicator of existing default at the assessment date.
+    qualitative_sicr : bool or array-like, default=False
+        Qualitative evidence of significant credit deterioration triggering at least stage 2.
+    initial_pd : float or array-like, optional
+        Origination and assessment probabilities respectively, measured over comparable horizons.
+    current_pd : float or array-like, optional
+        Origination and assessment probabilities respectively, measured over comparable horizons.
+    relative_threshold : float, optional
+        Multiplicative deterioration threshold above one. A value of 2 requires at least a doubling
+        and a strict increase.
+    absolute_threshold : float, optional
+        Minimum increase in PD as a fraction. A value of 0.02 means two percentage points.
+    rebut_30 : bool or array-like, default=False
+        Override the 30-day arrears presumption for the specified observations.
+    rebut_90 : bool or array-like, default=False
+        Override the 90-day arrears presumption for the specified observations.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Assigned stage, reason and trigger diagnostics per facility. Inspect the reason to
+        distinguish arrears, credit impairment and risk deterioration.
+
+    Notes
+    -----
+    The arrears triggers in this implementation are strictly above 30 days and at least 90 days
+    respectively. A rebuttal switches off the named trigger only. Explicit impairment or default
+    still determines stage 3. When both deterioration thresholds are supplied either one can
+    activate the quantitative trigger.
+
+    Examples
+    --------
+    >>> from polystat.credit.ifrs9 import ifrs9_stage
+    >>> ifrs9_stage([30, 31, 90])["stage"].tolist()
+    [1, 2, 3]
     """
     use_pd = initial_pd is not None or current_pd is not None
     if use_pd and (initial_pd is None or current_pd is None):
@@ -60,6 +111,25 @@ def amortizing_ead(principal, months, annual_rate, *, balloon=0., prepayment_rat
 
     The annual effective prepayment rate represents independent full redemptions.
     Its survival factor affects exposure only, never the default probability.
+
+    Parameters
+    ----------
+    principal : float
+        Opening balance in currency units.
+    months : int
+        Horizon in whole calendar months.
+    annual_rate : float
+        Effective annual interest rate in decimal form.
+    balloon : float, default=0.0
+        Principal amount retained until maturity, between zero and the opening balance.
+    prepayment_rate : float, default=0.0
+        Fraction prepaid per year applied to the surviving balance.
+
+    Returns
+    -------
+    array-like
+        Expected opening balance for each month, starting at principal and reflecting scheduled
+        amortization and prepayments.
     """
     if (not isinstance(months, (int, np.integer)) or months <= 0
             or not np.isfinite([principal, annual_rate, balloon, prepayment_rate]).all()
@@ -76,6 +146,16 @@ def amortizing_ead(principal, months, annual_rate, *, balloon=0., prepayment_rat
 def _monthly_risk(probabilities, kind, groups):
     """Convert conditional or cumulative default curves to monthly probability masses within each
     ordered contract path.
+
+    Parameters
+    ----------
+    probabilities : array-like
+        Ordered probabilities for each monthly path, interpreted according to kind.
+    kind : str
+        Annual or monthly conditional probabilities, or cumulative probabilities since origination
+        of the path. Use annual, monthly or cumulative.
+    groups : array-like
+        Group identifier for each row, keeping dependent observations together.
     """
     if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
         raise ValueError("Invalid PD curve.")
@@ -101,6 +181,15 @@ def _monthly_risk(probabilities, kind, groups):
 class ECLResult:
     """Store stage assignments, contract-level losses and supporting scenario projections for an
     expected credit loss calculation.
+
+    Attributes
+    ----------
+    contracts : pandas.DataFrame
+        Scenario-weighted allowance per facility with its impairment stage.
+    scenarios : pandas.DataFrame
+        Facility losses before probability weighting, separated by economic scenario.
+    schedule : pandas.DataFrame
+        Monthly default masses, discounted loss or recovery components and exposure inputs.
     """
     contracts: pd.DataFrame
     scenarios: pd.DataFrame
@@ -108,11 +197,23 @@ class ECLResult:
 
     @property
     def total(self):
-        """Sum recognized expected credit loss across contracts in the common reporting currency."""
+        """Sum recognized expected credit loss across contracts in the common reporting currency.
+
+        Returns
+        -------
+        float
+            Sum of the recognized scenario-weighted losses in contract currency.
+        """
         return float(self.contracts.ecl.sum())
 
     def by_stage(self):
-        """Aggregate contract counts, lifetime losses and recognized losses by impairment stage."""
+        """Aggregate contract counts, lifetime losses and recognized losses by impairment stage.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Number of facilities and aggregated expected loss by impairment stage.
+        """
         return self.contracts.groupby("stage").agg(
             contracts=("ecl", "size"), lifetime_ecl=("lifetime_ecl", "sum"), ecl=("ecl", "sum"))
 
@@ -126,6 +227,63 @@ def ifrs9_ecl(contracts, paths, weights, *, id_col="id", stage_col="stage", mont
     Supply a complete path per contract and scenario, months 1 through months_col.
     For stages 1 and 2, LGD is valued at the time of default. For stage 3 supply
     gross carrying amount and monthly expected net receipts through final recovery.
+
+    Parameters
+    ----------
+    contracts : pandas.DataFrame
+        One row per facility with its stage, remaining term and effective interest rate.
+    paths : pandas.DataFrame
+        One record for every facility, scenario and month through contractual maturity.
+    weights : dict
+        Nonnegative scenario probabilities keyed by name, summing to one.
+    id_col : str, default='id'
+        Unique observation or entity key used to align records across tables.
+    stage_col : str, default='stage'
+        Credit impairment stage coded 1, 2 or 3.
+    months_col : str, default='months'
+        Remaining contractual life in whole months.
+    eir_col : str, default='eir'
+        Annual effective interest rate in decimal form for present-value calculations.
+    path_id_col : str, optional
+        Facility key in paths. Use id_col when both tables share the key name.
+    scenario_col : str, default='scenario'
+        Scenario identifier linking paths and assumptions.
+    month_col : str, default='month'
+        Month number along the projected contract path, starting at 1.
+    pd_col : str, default='pd'
+        Probability field interpreted according to pd_kind, on the scenario and facility month grid.
+    pd_kind : str, default='annual'
+        Annual or monthly conditional probabilities, or cumulative probabilities since origination
+        of the path. Use annual, monthly or cumulative.
+    lgd_col : str, default='lgd'
+        Loss given default per unit of exposure, expressed as a fraction.
+    ead_col : str, default='ead'
+        Exposure at default in monetary units.
+    gross_col : str, default='gross'
+        Gross carrying amount used as the basis for stage 3 shortfalls.
+    cashflow_col : str, default='cashflow'
+        Expected net collections for the period, in contract currency.
+
+    Returns
+    -------
+    ECLResult
+        Scenario-weighted facility losses, scenario totals and detailed monthly contributions. Use
+        total for the portfolio allowance and schedule to trace individual amounts.
+
+    Raises
+    ------
+    ValueError
+        If facility keys or months are missing or duplicated, scenario probabilities are invalid, or
+        the path lacks inputs required by the assigned stage.
+
+    Notes
+    -----
+    For performing facilities each month contributes marginal default probability times LGD times
+    EAD discounted by (1 + eir) raised to minus month/12. Stage 1 counts defaults in the first 12
+    months or until earlier maturity. Stage 2 includes all remaining months. Stage 3 subtracts
+    discounted net receipts from the gross balance. The facility-level allowance is floored at zero
+    after scenario weighting. Compare contracts.ecl with contracts.lifetime_ecl to isolate the
+    horizon effect.
     """
     key = id_col if path_id_col is None else path_id_col
     common = [id_col, stage_col, months_col, eir_col]
@@ -203,7 +361,13 @@ def ifrs9_ecl(contracts, paths, weights, *, id_col="id", stage_col="stage", mont
                               "weighted_loss": selected * probs})
 
     def weighted(values):
-        """Collapse scenario-specific values using their supplied probability weights."""
+        """Collapse scenario-specific values using their supplied probability weights.
+
+        Parameters
+        ----------
+        values : array-like
+            Scenario-specific amounts to combine using their probabilities.
+        """
         return values.reshape(len(ids), len(w)) @ w.to_numpy()
 
     # Apply the zero floor after weighting, so recoveries in different scenarios offset.

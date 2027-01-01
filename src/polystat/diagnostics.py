@@ -10,12 +10,28 @@ from sklearn.base import BaseEstimator
 from .common import StatisticalSummary,bh,significance,finite,binary
 
 def _numeric(x):
-    """Convert a series to numeric values and mark invalid or nonfinite observations as missing."""
+    """Convert a series to numeric values and mark invalid or nonfinite observations as missing.
+
+    Parameters
+    ----------
+    x : array-like
+        Values to inspect for numeric compatibility.
+    """
     return pd.to_numeric(x,errors="coerce").replace([np.inf,-np.inf],np.nan)
 
 def profile(data):
     """Summarize each column's data type, missingness, cardinality and distribution in a
     predictor-level DataFrame.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Per-variable types, support and missingness diagnostics indexed by field.
     """
     rows=[]
     for c in data:
@@ -28,12 +44,37 @@ def profile(data):
 def _adjust(df,alpha):
     """Add multiplicity-adjusted q-values and significance decisions using the requested false
     discovery threshold.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    alpha : float
+        Test size as a fraction. Smaller values require stronger evidence against the null.
     """
     if df.empty: return df.assign(q_value=pd.Series(dtype=float),significant=pd.Series(dtype=bool))
     df["q_value"]=bh(df["p_value"]); df["significant"]=df.q_value<alpha; return df
 def kruskal_screen(X,y,features=None,alpha=.05):
     """Compare each numeric variable across observed response groups using Kruskal–Wallis. Return
     sample sizes, H, effect size and multiplicity-adjusted tests, retaining undefined cases.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    features : sequence of str, optional
+        Names of the variables to use, in design order.
+    alpha : float, default=0.05
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Rank statistics and significance results by predictor. A small adjusted p-value suggests
+        distributional differences across groups.
     """
     y=pd.Series(np.asarray(y),index=X.index); rows=[]
     for c in track(features if features is not None else X.select_dtypes(include=np.number).columns, "Tests de rang"):
@@ -47,6 +88,16 @@ def kruskal_screen(X,y,features=None,alpha=.05):
 def elbow_features(table):
     """Find a descriptive cutoff at the largest drop in ordered finite Kruskal–Wallis statistics and
     return the leading feature names.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+
+    Returns
+    -------
+    list
+        Names retained before the largest observed change in the ranked diagnostic.
     """
     a=table.dropna(subset=["H"]).sort_values("H",ascending=False)
     if len(a)<=1: return a.feature.tolist()
@@ -54,6 +105,22 @@ def elbow_features(table):
 def categorical_associations(X,columns=None,alpha=.05):
     """Test each categorical pair for association on available cases and report contingency effect
     sizes and adjusted significance.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    alpha : float, default=0.05
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Pairwise contingency tests and association measures. Assess sparse cells before interpreting
+        significance.
     """
     rows=[]
     for a,b in track(combinations(columns if columns is not None else list(X),2), "Associations"):
@@ -71,6 +138,24 @@ def categorical_associations(X,columns=None,alpha=.05):
 def correlations(X,columns=None,method="pearson",alpha=.05):
     """Compute pairwise-complete Pearson or Spearman correlations, sample sizes and adjusted
     p-values, sorted by absolute association.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    method : str, default='pearson'
+        Use pearson for linear association or spearman for rank association.
+    alpha : float, default=0.05
+        Test size as a fraction. Smaller values require stronger evidence against the null.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Signed association, support and significance by pair. A negative sign denotes movement in
+        opposite directions.
     """
     if method not in ("pearson","spearman"): raise ValueError("Method must be pearson or spearman.")
     rows=[]
@@ -83,6 +168,18 @@ def correlations(X,columns=None,method="pearson",alpha=.05):
 def vif(X):
     """Return variance inflation factors from auxiliary regressions on a complete numeric design.
     Perfect collinearity can produce infinity.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+
+    Returns
+    -------
+    pandas.Series
+        Variance inflation relative to an orthogonal design. Values near one imply little linear
+        redundancy.
     """
     a=np.asarray(X,float)
     if a.ndim!=2 or not np.isfinite(a).all() or len(a)<3: raise ValueError("Complete numeric data required.")
@@ -93,39 +190,147 @@ def vif(X):
     return pd.Series(out,index=names,name="VIF")
 
 class DataDiagnostics:
-    """Bind a dataset and optional response to reusable quality, screening and summary operations."""
+    """Bind a dataset and optional response to reusable quality, screening and summary operations.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    target : str, optional
+        Name of the response column to be explained or predicted.
+    """
     def __init__(self,data,target=None):
-        """Retain input observations and the optional response for subsequent diagnostics."""
+        """Retain input observations and the optional response for subsequent diagnostics.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        target : str, optional
+            Name of the response column to be explained or predicted.
+        """
         self.data=data.copy(); self.target=target
     def profile(self):
-        """Return the per-column quality and distribution profile of the stored data."""
+        """Return the per-column quality and distribution profile of the stored data.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Per-variable types, support and missingness diagnostics indexed by field.
+        """
         return profile(self.data)
     def screen(self,alpha=.05):
         """Apply univariate rank tests against the configured response using the supplied
         significance level.
+
+        Parameters
+        ----------
+        alpha : float, default=0.05
+            Test size as a fraction. Smaller values require stronger evidence against the null.
+
+        Returns
+        -------
+        dict
+            Numeric screening and categorical association tables computed separately.
         """
         if self.target is None: raise ValueError("Specify a target.")
         X=self.data.drop(columns=self.target); y=self.data[self.target]; cat=[c for c in X if not pd.api.types.is_numeric_dtype(X[c])]
         return {"numeric":kruskal_screen(X,y,alpha=alpha),"categorical":categorical_associations(self.data,[self.target,*cat],alpha) if cat else pd.DataFrame(),"correlation":correlations(X,alpha=alpha)}
     def summary(self):
-        """Assemble quality indicators and available screening results in a StatisticalSummary."""
+        """Assemble quality indicators and available screening results in a StatisticalSummary.
+
+        Returns
+        -------
+        StatisticalSummary
+            Estimates, supporting tables and interpretation notes for console or notebook display.
+        """
         tables={"Variable profile":self.profile()}
         if self.target: tables.update(self.screen())
         return StatisticalSummary("Data diagnostics",{"Observations":len(self.data),"Variables":len(self.data.columns)},tables,["p-values adjusted by Benjamini–Hochberg within each table.","Sparse contingency tables may invalidate asymptotic chi-square p-values. Associations are not causation."])
 
 class InferenceRegression(BaseEstimator):
-    """OLS with classical or HC3 covariance, or unpenalized binary logit (model-based covariance)."""
+    """OLS with classical or HC3 covariance, or unpenalized binary logit (model-based covariance).
+
+    Parameters
+    ----------
+    family : str, default='gaussian'
+        Gaussian linear regression (gaussian) or binary logistic regression (binomial).
+    covariance : str, default='classical'
+        Coefficient covariance estimator, classical or hc3 for heteroskedasticity-robust linear
+        inference.
+    fit_intercept : bool, default=True
+        Include an unpenalized constant column in the fitted design.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    max_iter : int, default=500
+        Upper bound on numerical optimization iterations.
+
+    Attributes
+    ----------
+    names_ : sequence
+        Design terms in coefficient order.
+    n_ : int
+        Number of observations contributing to the fit.
+    df_ : int
+        Residual degrees of freedom used for inference.
+    params_ : array-like
+        Coefficient values including the intercept when fitted.
+    statistics_ : mapping
+        Sample size, fit statistics and model-level diagnostics.
+    residuals_ : array-like
+        Differences between observed and fitted values on the estimation sample.
+    notes_ : sequence
+        Assumptions and cautions attached to the inferential output.
+    cov_ : 2D array-like
+        Estimated coefficient covariance matrix with squared standard errors on the diagonal.
+    coefficients_ : pandas.DataFrame
+        Coefficient estimates and inferential statistics by model term.
+    """
     def __init__(self,family="gaussian",covariance="classical",fit_intercept=True,confidence=.95,max_iter=500):
         """Configure Gaussian or binomial regression, covariance estimator, intercept, confidence
         level and numerical iteration limit.
+
+        Parameters
+        ----------
+        family : str, default='gaussian'
+            Gaussian linear regression (gaussian) or binary logistic regression (binomial).
+        covariance : str, default='classical'
+            Coefficient covariance estimator, classical or hc3 for heteroskedasticity-robust linear
+            inference.
+        fit_intercept : bool, default=True
+            Include an unpenalized constant column in the fitted design.
+        confidence : float, default=0.95
+            Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+        max_iter : int, default=500
+            Upper bound on numerical optimization iterations.
         """
         self.family=family; self.covariance=covariance; self.fit_intercept=fit_intercept; self.confidence=confidence; self.max_iter=max_iter
     def _design(self,X):
-        """Form the numeric model matrix with the configured intercept and fitted column convention."""
+        """Form the numeric model matrix with the configured intercept and fitted column convention.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        """
         x=finite(X,2); return np.c_[np.ones(len(x)),x] if self.fit_intercept else x
     def fit(self,X,y):
         """Fit coefficients and their covariance to aligned predictors and outcomes. Store inference
         diagnostics for summary and return self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : array-like
+            Response in the same row order as X. Exclude it from the predictors.
+
+        Returns
+        -------
+        InferenceRegression
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         Z=self._design(X); y=finite(y,1); n,p=Z.shape
         if len(y)!=n or n<=p or np.linalg.matrix_rank(Z)<p or not 0<self.confidence<1: raise ValueError("Full rank, n>p and valid confidence required.")
@@ -149,6 +354,11 @@ class InferenceRegression(BaseEstimator):
             def objective(b):
                 """Evaluate the binomial objective for the proposed coefficient vector on the fitted
                 design.
+
+                Parameters
+                ----------
+                b : array-like
+                    Trial regression coefficients in design-column order.
                 """
                 eta=Z@b; return np.sum(np.logaddexp(0,eta)-y*eta),Z.T@(expit(eta)-y)
             opt=minimize(objective,np.zeros(p),jac=True,method="BFGS",options={"maxiter":self.max_iter,"gtol":1e-7})
@@ -167,14 +377,44 @@ class InferenceRegression(BaseEstimator):
             self.coefficients_["OR_lower"]=np.exp(self.params_-q*se); self.coefficients_["OR_upper"]=np.exp(self.params_+q*se)
         return self
     def predict(self,X):
-        """Return fitted Gaussian means or binomial event probabilities in the original row order."""
+        """Return fitted Gaussian means or binomial event probabilities in the original row order.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Fitted conditional mean for the Gaussian family or probability of class 1 for the
+            binomial family.
+        """
         z=self._design(X)@self.params_; return expit(z) if self.family=="binomial" else z
     def predict_proba(self,X):
-        """Return class-zero and class-one probability columns for a fitted binomial model."""
+        """Return class-zero and class-one probability columns for a fitted binomial model.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        2D array-like
+            Probabilities in class order 0, 1 for the binomial model.
+        """
         if self.family!="binomial": raise ValueError("Only binomial has probabilities.")
         p=self.predict(X); return np.c_[1-p,p]
     def summary(self):
         """Return coefficient estimates, standard errors, tests, confidence limits and model
         diagnostics as a StatisticalSummary.
+
+        Returns
+        -------
+        StatisticalSummary
+            Estimates, supporting tables and interpretation notes for console or notebook display.
         """
         return StatisticalSummary(f"{'Logistic regression' if self.family=='binomial' else 'Linear regression'} — {self.covariance}",self.statistics_,{"Coefficients":self.coefficients_,"Residual quantiles":pd.DataFrame({"residual":np.quantile(self.residuals_,[0,.25,.5,.75,1])},index=["Min","Q1","Median","Q3","Max"])},self.notes_+["Significance: *** p<.001; ** p<.01; * p<.05; . p<.10."])

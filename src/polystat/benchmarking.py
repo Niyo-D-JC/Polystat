@@ -1,4 +1,5 @@
 """Structure-aware competition for tabular and censored outcomes."""
+from .execution import lazy_option
 from .progress import track
 from dataclasses import dataclass
 from inspect import signature
@@ -33,6 +34,15 @@ from .uncertainty import bootstrap_interval
 class StudyFold:
     """Store the split label and disjoint positional train and test indices for one validation
     scenario.
+
+    Attributes
+    ----------
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+    train : numpy.ndarray
+        Development rows used to estimate parameters and transformations.
+    test : numpy.ndarray
+        Separate observations reserved for evaluation or scoring.
     """
     name: str
     train: np.ndarray
@@ -41,7 +51,36 @@ class StudyFold:
 
 def validation_folds(data, *, folds=3, time_col=None, domain_col=None, group_col=None,
                      available_col=None, gap=0, stratify=None, random_state=DEFAULT_RANDOM_STATE):
-    """Split distinct dates, purge immature labels and overlapping entities, hold out domains."""
+    """Split distinct dates, purge immature labels and overlapping entities, hold out domains.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    folds : int, default=3
+        Number of validation splits used to estimate performance outside the fitting sample.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    domain_col : str, optional
+        Population label identifying the source, site or deployment domain.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    available_col : str, optional
+        Date when the outcome becomes observable. Later labels must stay outside the training
+        window.
+    gap : int, default=0
+        Number of time levels left between training and validation.
+    stratify : array-like, optional
+        Class labels to balance across compatible splits.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    list
+        StudyFold objects with positional training and validation indices. Apply them with iloc to
+        the same input order.
+    """
     x = as_frame(data)
     if (not isinstance(folds, int) or folds < 2 or not isinstance(gap, int) or gap < 0
             or time_col is None and (gap or available_col is not None)):
@@ -88,6 +127,15 @@ def validation_folds(data, *, folds=3, time_col=None, domain_col=None, group_col
 def _target(data, target, task):
     """Extract a numeric, categorical or duration/event response and check the task-specific value
     constraints.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    target : str or pair of str
+        Response field or ordered pair of duration and event fields for censored observations.
+    task : str
+        Use binary, multiclass, regression or survival. Auto detection uses the supplied response.
     """
     if task == "survival":
         y = data[list(target)].to_numpy(float)
@@ -105,7 +153,19 @@ def _target(data, target, task):
 
 
 def _metrics(task, y, p, labels=None):
-    """Return the maximized selection score and task diagnostics, respecting the fitted class order."""
+    """Return the maximized selection score and task diagnostics, respecting the fitted class order.
+
+    Parameters
+    ----------
+    task : str
+        Use binary, multiclass, regression or survival. Auto detection uses the supplied response.
+    y : object
+        Outcomes in fitting order, with duration and event columns for survival analysis.
+    p : array-like
+        Predicted response, probabilities or risk scores in the corresponding task format.
+    labels : sequence, optional
+        Fitted class order used to align probability columns.
+    """
     if not np.isfinite(p).all():
         raise ValueError("Invalid prediction.")
     if task == "survival":
@@ -126,6 +186,15 @@ def _metrics(task, y, p, labels=None):
 def _predict(model, x, task):
     """Validate predictions and arrange class probabilities in label order. Binary output is the
     event probability.
+
+    Parameters
+    ----------
+    model : estimator
+        Model used to compute predictions for the requested sample.
+    x : pandas.DataFrame
+        Rows to train or score with all required predictor fields.
+    task : str
+        Use binary, multiclass, regression or survival. Auto detection uses the supplied response.
     """
     if task in ("binary", "multiclass"):
         proba = np.asarray(model.predict_proba(x), float)
@@ -144,6 +213,19 @@ def _predict(model, x, task):
 def _models(task, n, d, imbalance, seed):
     """Choose seeded candidate estimators using the task, training size, dimension and smallest class
     share.
+
+    Parameters
+    ----------
+    task : str
+        Use binary, multiclass, regression or survival. Auto detection uses the supplied response.
+    n : int
+        Number of observations.
+    d : int
+        Number of candidate predictors.
+    imbalance : float
+        Frequency of the least represented class in the training population.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
     """
     if task == "survival":
         return dict(cox=WeightedCox(), pair=PairwiseRanker(random_state=seed, max_pairs=40000),
@@ -167,6 +249,127 @@ class AutoCompetition:
     Selection uses development data only. With adapt=True, add importance-weighted
     challengers using each validation batch's *features* and a separate deployment
     population. evaluate() never changes the selected candidate.
+
+    Parameters
+    ----------
+    target : str or pair of str
+        Response field or ordered pair of duration and event fields for censored observations.
+    task : str, default='auto'
+        Use binary, multiclass, regression or survival. Auto detection uses the supplied response.
+    features : sequence of str, optional
+        Names of the variables to use, in design order.
+    exclude : sequence of str, default=()
+        Columns to keep out of the predictor set, including post-decision information.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    domain_col : str, optional
+        Population label identifying the source, site or deployment domain.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    available_col : str, optional
+        Date when the outcome becomes observable. Later labels must stay outside the training
+        window.
+    folds : int, default=3
+        Number of validation splits used to estimate performance outside the fitting sample.
+    gap : int, default=0
+        Number of time levels left between training and validation.
+    models : mapping, optional
+        Candidate estimator instances keyed by name. When omitted, the candidate set depends on task
+        and sample structure.
+    scenarios : sequence, optional
+        StressScenario objects applied to held-out predictors. Labels and split keys remain separate
+        from the perturbed fields.
+    repeats : int, default=2
+        Number of independent repetitions used to average random perturbations.
+    adapt : bool, default=False
+        Estimate guarded source weights from unlabeled deployment predictors.
+    stability_penalty : float, default=0.1
+        Weight given to score dispersion when ranking candidates.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    imputation : str or mapping, optional
+        Candidate imputation rule or alternatives. Each strategy is fitted independently on the
+        training rows of each split.
+    history_col : str, optional
+        Entity key for retrieving earlier observations of the same unit.
+    discretization : bool, str, mapping or Discretizer, default=False
+        Binning switch or configuration. Learn cut points and references only on the fitting sample.
+    selection : str, default='objective'
+        Use objective for penalized performance or pareto for multicriteria selection.
+    pareto_weights : mapping, optional
+        Relative priority of each Pareto selection criterion.
+    selector : StableFeatureSelector, optional
+        Unfitted selection procedure cloned independently inside the fitting folds.
+
+    Attributes
+    ----------
+    leakage_ : pandas.DataFrame
+        Evidence of possible label leakage identified before fitting.
+    feature_plan_ : pandas.DataFrame
+        Initial eligibility checks and proposed treatment by variable.
+    features_ : object
+        Predictors retained by the fitted procedure.
+    scenarios_ : sequence
+        Perturbations shared across candidates within each fold.
+    task_ : str
+        Resolved prediction task after checking the response.
+    response_ : str or sequence
+        Name of the response or the paired duration and event fields for a censored target.
+    labels_ : sequence
+        Class order of the predicted probability columns when applicable.
+    splits_ : sequence
+        Training and validation row positions for each comparison.
+    candidate_features_ : sequence of str
+        Eligible model inputs before fold-specific feature selection.
+    diagnostics_ : object
+        Structural checks on the sample and modeling task.
+    recommendations_ : pandas.DataFrame
+        Candidate methods and checks suggested by the data structure.
+    imputation_grid_ : mapping
+        Candidate missing-value policies keyed by configuration name.
+    scores_ : pandas.DataFrame
+        Validation scores by candidate, fold and stress scenario. Higher scores are preferable,
+        including negated losses.
+    gates_ : pandas.DataFrame
+        Checks governing whether population adjustment was used.
+    fold_info_ : pandas.DataFrame
+        Membership and size diagnostics for the independent splits.
+    oof_ : pandas.DataFrame
+        Held-out predictions from models trained without the corresponding rows.
+    leaderboard_ : pandas.DataFrame
+        Candidate performance and selection criteria across the common folds.
+    fold_selection_ : object
+        Features retained inside each validation split.
+    selector_ : StableFeatureSelector
+        Final feature selection rule when enabled.
+    champion_ : str
+        Selected candidate identifier. Use this key to locate its validation results.
+    imputation_results_ : pandas.DataFrame
+        Comparative evidence across the tested completion strategies.
+    metric_ : str
+        Maximized criterion used for the resolved task.
+    domain_ : object
+        Deployment shift assessment for the final fit.
+    best_imputation_ : object
+        Completion strategy selected from development evidence.
+    input_columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    imputer_ : DataImputer
+        Fitted missing-value rules when imputation is enabled.
+    fold_bins_ : object
+        Training-only discretization rules retained by split.
+    discretizer_ : Discretizer
+        Training-derived cut points and references when binning is active.
+
+    Notes
+    -----
+    A larger selection score is preferred. The binary, regression and multiclass objectives negate
+    Brier loss, RMSE and log loss respectively. Survival uses concordance directly. Compare
+    leaderboard_ with fold_info_ and scores_ to check whether the apparent gain is concentrated in
+    one population. Use nested_evaluate or a separate untouched period to assess selection
+    performance.
     """
     def __init__(self, target, *, task="auto", features=None, exclude=(), time_col=None,
                  domain_col=None, group_col=None, available_col=None, folds=3, gap=0,
@@ -188,6 +391,59 @@ class AutoCompetition:
         selection="pareto" minimizes normalized maximum regret among nondominated models.
         pareto_weights selects the active criteria and their relative importance.
         selector accepts a StableFeatureSelector fitted once per training fold before imputation.
+
+        Parameters
+        ----------
+        target : str or pair of str
+            Response field or ordered pair of duration and event fields for censored observations.
+        task : str, default='auto'
+            Use binary, multiclass, regression or survival. Auto detection uses the supplied
+            response.
+        features : sequence of str, optional
+            Names of the variables to use, in design order.
+        exclude : sequence of str, default=()
+            Columns to keep out of the predictor set, including post-decision information.
+        time_col : str, optional
+            Observation timestamp used for chronological ordering.
+        domain_col : str, optional
+            Population label identifying the source, site or deployment domain.
+        group_col : str, optional
+            Entity identifier linking repeated observations that belong together.
+        available_col : str, optional
+            Date when the outcome becomes observable. Later labels must stay outside the training
+            window.
+        folds : int, default=3
+            Number of validation splits used to estimate performance outside the fitting sample.
+        gap : int, default=0
+            Number of time levels left between training and validation.
+        models : mapping, optional
+            Candidate estimator instances keyed by name. When omitted, the candidate set depends on
+            task and sample structure.
+        scenarios : sequence, optional
+            StressScenario objects applied to held-out predictors. Labels and split keys remain
+            separate from the perturbed fields.
+        repeats : int, default=2
+            Number of independent repetitions used to average random perturbations.
+        adapt : bool, default=False
+            Estimate guarded source weights from unlabeled deployment predictors.
+        stability_penalty : float, default=0.1
+            Weight given to score dispersion when ranking candidates.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        imputation : str or mapping, optional
+            Candidate imputation rule or alternatives. Each strategy is fitted independently on the
+            training rows of each split.
+        history_col : str, optional
+            Entity key for retrieving earlier observations of the same unit.
+        discretization : bool, str, mapping or Discretizer, default=False
+            Binning switch or configuration. Learn cut points and references only on the fitting
+            sample.
+        selection : str, default='objective'
+            Use objective for penalized performance or pareto for multicriteria selection.
+        pareto_weights : mapping, optional
+            Relative priority of each Pareto selection criterion.
+        selector : StableFeatureSelector, optional
+            Unfitted selection procedure cloned independently inside the fitting folds.
         """
         self.target, self.task, self.features, self.exclude = target, task, features, exclude
         self.time_col, self.domain_col, self.group_col = time_col, domain_col, group_col
@@ -203,6 +459,13 @@ class AutoCompetition:
     def _plan(self, data, columns):
         """Assess predictor support and suspected leakage on the first fitting block, then specify
         the common perturbations.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        columns : sequence of str
+            Names of the variables to use, in design order.
         """
         rows = []
         targets = self.response_ if isinstance(self.response_, list) else [self.response_]
@@ -248,7 +511,15 @@ class AutoCompetition:
             raise ValueError("Scenarios need unique names and valid features.")
 
     def _fit_selector(self, data, y):
-        """Learn a raw-feature subset within a fitting split, carrying over its structural constraints."""
+        """Learn a raw-feature subset within a fitting split, carrying over its structural constraints.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        y : object
+            Outcomes in fitting order, with duration and event columns for survival analysis.
+        """
         if self.selector is None:
             return self.features_,None
         from .selection import StableFeatureSelector
@@ -275,6 +546,21 @@ class AutoCompetition:
     def _fit_one(self, prototype, x, y, weights, config, selected):
         """Clone and fit one candidate with fold-specific preprocessing and optional observation
         weights.
+
+        Parameters
+        ----------
+        prototype : estimator
+            Candidate cloned before training this fold.
+        x : pandas.DataFrame
+            Rows to train or score with all required predictor fields.
+        y : object
+            Outcomes in fitting order, with duration and event columns for survival analysis.
+        weights : array-like
+            Nonnegative observation weights. Larger values give an observation more influence.
+        config : str or mapping
+            Preprocessing settings being compared for the current candidate.
+        selected : sequence of str
+            Raw predictors retained by the fold-specific selection.
         """
         model = clone(prototype)
         if self.task_ == "survival" and config is None:
@@ -292,10 +578,27 @@ class AutoCompetition:
         kwargs = {} if weights is None else {pipeline.steps[-1][0]+"__sample_weight": weights}
         return pipeline.fit(x, y, **kwargs)
 
+    @lazy_option
     def fit(self, data, *, deployment=None):
         """Compare candidates over independent folds and stresses, then refit the selected procedure.
         Optional unlabeled deployment features provide shift diagnostics and are required
         when adapt=True. Return self with leaderboard_, diagnostics_, frontier_ and model_.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Labeled development observations with response, predictor and any structural time,
+            domain and group fields.
+        deployment : pandas.DataFrame, optional
+            Unlabeled deployment predictors for population diagnostics and optional weighting.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        AutoCompetition
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         d = as_frame(data).reset_index(drop=True)
         if (not isinstance(self.repeats, int) or self.repeats < 1 or not np.isfinite(self.stability_penalty)
@@ -367,7 +670,17 @@ class AutoCompetition:
             keys = [] if imp is None else [c for c in (imp.time_col, imp.group_col) if c]
             inputs[label] = keys
         def bind(frame, label, selected):
-            """Restore protected structural keys after stressing predictors, never perturbing the keys."""
+            """Restore protected structural keys after stressing predictors, never perturbing the keys.
+
+            Parameters
+            ----------
+            frame : pandas.DataFrame
+                Rows under analysis, indexed in observation order.
+            label : str
+                Human-readable identifier used in tables and diagnostic messages.
+            selected : sequence of str
+                Raw predictors retained by the fold-specific selection.
+            """
             keys = inputs[label]
             if not keys:
                 return frame[selected]
@@ -462,26 +775,64 @@ class AutoCompetition:
         return self
 
     def binning_inputs(self, data):
-        """Return the exact input to the champion's frozen bins after any upstream imputation."""
+        """Return the exact input to the champion's frozen bins after any upstream imputation.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Champion inputs after any imputation and before applying the fitted discretization.
+        """
         if getattr(self,"discretizer_",None) is None:
             raise ValueError("Activer la discrétisation avant de contrôler les classes.")
         values = as_frame(data)[self.input_columns_]
         return self.imputer_.transform(values) if self.imputer_ is not None else values
 
     def contrasts(self):
-        """Report reference-relative coefficients of a linear champion with binned predictors."""
+        """Report reference-relative coefficients of a linear champion with binned predictors.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Effects relative to the omitted bin for each selected predictor.
+        """
         if getattr(self,"discretizer_",None) is None:
             raise ValueError("Le modèle retenu ne comporte pas de discrétisation.")
         return contrast_table(self.model_.named_steps["binneddesign"],self.model_.steps[-1][1],self.task_=="binary")
 
+    @lazy_option
     def predict(self, data):
         """Score rows in input order with the fitted champion. Return event probabilities, class
         probability rows, numeric predictions or relative survival risks according to task.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        array-like
+            One prediction per input row. Binary outputs are event probabilities, multiclass columns
+            follow labels_, survival outputs rank risk and regression outputs retain target units.
         """
         return _predict(self.model_, as_frame(data)[getattr(self, "input_columns_", self.features_)], self.task_)
 
     def decision(self):
-        """Explain the selection in French without inferring out-of-sample guarantees."""
+        """Explain the selection in French without inferring out-of-sample guarantees.
+
+        Returns
+        -------
+        str
+            Explanation of the selection based on development evidence.
+        """
         z = self.leaderboard_
         best = z.loc[self.champion_]
         clean = z.clean.idxmax()
@@ -504,7 +855,16 @@ class AutoCompetition:
         return " ".join(lines)
 
     def plot_frontier(self):
-        """Return interactive development trade-offs, marking the nondominated candidates."""
+        """Compare candidate performance with estimated model complexity.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Each point represents a fitted candidate. The horizontal axis measures
+            complexity and the vertical axis shows its unperturbed validation score.
+            Color identifies the Pareto frontier. Inspect the hover details for
+            stressed performance and uncertainty before choosing a candidate.
+        """
         import plotly.express as px
         frame = self.strategies_.rename_axis("model").reset_index()
         return px.scatter(frame,x="complexity",y="clean",color="pareto",text="model",
@@ -516,6 +876,19 @@ class AutoCompetition:
 
         Time, maturity, group and domain exclusions also apply in the inner competition.
         For transductive adaptation only unlabeled outer features are provided to the inner fit.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        outer_folds : int, default=3
+            Number of held-out splits used to assess the entire selection procedure.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Outer validation metrics from rerunning the complete selection rule inside each outer
+            training set.
         """
         from copy import deepcopy
         d = as_frame(data).reset_index(drop=True)
@@ -538,18 +911,56 @@ class AutoCompetition:
     def evaluate(self, data):
         """Return a Series of metrics on a labeled independent table without changing fitted models
         or the selection score.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+
+        Returns
+        -------
+        pandas.Series
+            Metrics computed without updating the chosen estimator or its preprocessing rules.
         """
         d = as_frame(data)
         return pd.Series(_metrics(self.task_, _target(d, self.response_, self.task_), self.predict(d), self.labels_))
 
     def compare(self, challenger, *, n_resamples=500):
-        """Paired uncertainty over fold scores, descriptive when training sets overlap."""
+        """Paired uncertainty over fold scores, descriptive when training sets overlap.
+
+        Parameters
+        ----------
+        challenger : str
+            Name of the fitted candidate to compare with the champion on paired folds.
+        n_resamples : int, default=500
+            Number of bootstrap samples drawn with replacement.
+
+        Returns
+        -------
+        BootstrapResult
+            Paired uncertainty for the champion score minus challenger score. Positive values favor
+            the champion.
+        """
         pivot = self.scores_.query("scenario == 'clean'").pivot(index="fold", columns="model", values="score")
         return bootstrap_interval(lambda a, b: np.mean(a-b), pivot[self.champion_], pivot[challenger],
                                   n_resamples=n_resamples, random_state=self.random_state)
 
     def explain(self, data, *, repeats=5):
-        """Held-out permutation importance, including negative drops and uncertainty."""
+        """Held-out permutation importance, including negative drops and uncertainty.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        repeats : int, default=5
+            Number of independent repetitions used to average random perturbations.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Mean score decrease on permutation and its dispersion by feature. A negative decrease
+            indicates better scores after shuffling.
+        """
         d = as_frame(data)
         if repeats < 1:
             raise ValueError("At least one permutation.")
@@ -558,6 +969,11 @@ class AutoCompetition:
         def score(z):
             """Evaluate the frozen candidate on a perturbed predictor table against the same
             validation outcomes.
+
+            Parameters
+            ----------
+            z : pandas.DataFrame
+                Rows to train or score with all required predictor fields.
             """
             return _metrics(self.task_, y, _predict(self.model_, z, self.task_), self.labels_)["score"]
         baseline = score(x)

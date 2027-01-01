@@ -1,4 +1,5 @@
 """Fold-local mixed-type imputation with explicit temporal and predictor boundaries."""
+from .execution import lazy_option
 from dataclasses import dataclass
 
 import numpy as np
@@ -22,18 +23,36 @@ STRATEGIES = PAST | PREDICTIVE | {"mean", "median", "mode", "constant", "group_m
 
 
 def _numeric(series):
-    """Treat Boolean predictors as labels and real-valued predictors as measurements."""
+    """Treat Boolean predictors as labels and real-valued predictors as measurements.
+
+    Parameters
+    ----------
+    series : pandas.Series
+        Ordered observations for one variable.
+    """
     return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
 
 
 def _mode(values):
-    """Break ties by occurrence order and return missing for an entirely empty sample."""
+    """Break ties by occurrence order and return missing for an entirely empty sample.
+
+    Parameters
+    ----------
+    values : array-like
+        Observed values for the field being summarized or ordered.
+    """
     counts = values.dropna().value_counts(sort=False)
     return counts.idxmax() if len(counts) else np.nan
 
 
 def _time(values):
-    """Validate a complete numeric or UTC chronological axis, keeping numeric epochs unchanged."""
+    """Validate a complete numeric or UTC chronological axis, keeping numeric epochs unchanged.
+
+    Parameters
+    ----------
+    values : array-like
+        Observed values for the field being summarized or ordered.
+    """
     if pd.api.types.is_numeric_dtype(values):
         if not np.isfinite(values.to_numpy(float)).all():
             raise ValueError("Dates numériques non finies.")
@@ -42,7 +61,18 @@ def _time(values):
 
 
 def imputation_grid(value):
-    """Normalize strings, option mappings and candidate lists, using None for the legacy workflow."""
+    """Normalize strings, option mappings and candidate lists, using None for the legacy workflow.
+
+    Parameters
+    ----------
+    value : str or mapping
+        Single imputation specification or alternatives to compare.
+
+    Returns
+    -------
+    mapping
+        Distinct labeled configurations for evaluation within each training fold.
+    """
     values = value if isinstance(value, (tuple, list)) else [value]
     if not values:
         raise ValueError("Au moins une stratégie d’imputation est requise.")
@@ -65,7 +95,17 @@ def imputation_grid(value):
 
 
 def _roles(config, time_col, group_col):
-    """Resolve auxiliary keys consumed by this strategy, never adding them to the feature matrix."""
+    """Resolve auxiliary keys consumed by this strategy, never adding them to the feature matrix.
+
+    Parameters
+    ----------
+    config : str or mapping
+        Imputation strategy and field-specific settings.
+    time_col : str
+        Observation timestamp used for chronological ordering.
+    group_col : str
+        Entity identifier linking repeated observations that belong together.
+    """
     methods = {config.get("strategy", "median"), *(config.get("per_column") or {}).values()}
     use_time = bool(methods & PAST)
     use_group = bool(methods & {"group_mode", "group_median"})
@@ -77,7 +117,27 @@ def _roles(config, time_col, group_col):
 
 
 def make_imputer(config, columns, time_col=None, group_col=None, seed=DEFAULT_RANDOM_STATE):
-    """Create an independent fitted-state boundary for a single fold and imputation candidate."""
+    """Create an independent fitted-state boundary for a single fold and imputation candidate.
+
+    Parameters
+    ----------
+    config : str or mapping
+        Imputation strategy and field-specific settings.
+    columns : sequence of str
+        Fields to complete. If omitted, use eligible fields except protected grouping, time and
+        exclusion columns.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    seed : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    DataImputer
+        Unfitted transformer with the column roles and history settings resolved.
+    """
     time, group = _roles(config, time_col, group_col)
     return DataImputer(columns=columns, time_col=time, group_col=group,
                        **{"random_state":seed, **config})
@@ -102,12 +162,128 @@ class DataImputer(TransformerMixin, BaseEstimator):
     trees, predictive uses one linear/logistic pass. covariates can restrict the
     inputs per field. per_column overrides the global strategy. order sets the
     order of predictive updates. These conditional estimates are single imputations.
+
+    Parameters
+    ----------
+    strategy : str, default='median'
+        Default fill rule, such as median, group_mode, ffill, seasonal, knn, predictive, forest or
+        iterative.
+    columns : sequence of str, optional
+        Fields to complete. If omitted, use eligible fields except protected grouping, time and
+        exclusion columns.
+    exclude : sequence of str, default=()
+        Columns to keep out of the predictor set, including post-decision information.
+    per_column : mapping, optional
+        Overrides mapping selected variables to imputation strategies.
+    covariates : mapping, optional
+        Predictor names allowed for reconstructing each missing field. Exclude target and future
+        information.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    order : sequence of str, optional
+        Update order for predicted fields. By default start with the fewest missing values.
+    n_neighbors : int, default=5
+        Number of nearby training observations used for neighbor-based filling.
+    max_iter : int, default=4
+        Upper bound on numerical optimization iterations.
+    n_estimators : int, default=60
+        Number of trees per forest used for conditional imputation.
+    window : int, default=5
+        Number of recent observations retained for the calculation.
+    alpha : float, default=0.3
+        Exponential smoothing weight assigned to recent history.
+    period : int, default=7
+        Seasonal lag in ordered observations.
+    fill_value : float, default=0.0
+        Numeric constant used for a constant rule or absent history.
+    category_value : scalar, default='<missing>'
+        Replacement level for a categorical field without usable history.
+    add_indicator : bool, default=False
+        Append flags distinguishing original gaps from observed values.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    methods_ : mapping
+        Effective imputation rule per selected field after overrides.
+    numeric_ : object
+        Numeric field classification learned from training data.
+    defaults_ : mapping
+        Training fallback values for empty neighborhoods or groups.
+    groups_ : mapping
+        Group-specific statistics used by the corresponding imputation rules.
+    history_ : mapping
+        Training observations retained for past-only filling by time and entity.
+    chain_ : sequence
+        Fitted conditional updates in replay order.
+    audit_ : pandas.DataFrame
+        Per-field strategy, missingness and training diagnostics.
+    indicators_ : sequence
+        Variables for which original missingness flags are emitted.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from polystat.imputation import DataImputer
+    >>> training = pd.DataFrame({"income": [10.0, 20.0, 30.0]})
+    >>> future = pd.DataFrame({"income": [None, 500.0]})
+    >>> fill = DataImputer(strategy="median", columns=["income"]).fit(training)
+    >>> fill.transform(future)["income"].tolist()
+    [20.0, 500.0]
     """
     def __init__(self, strategy="median", *, columns=None, exclude=(), per_column=None, covariates=None,
                  time_col=None, group_col=None, order=None, n_neighbors=5, max_iter=4, n_estimators=60,
                  window=5, alpha=.3, period=7, fill_value=0., category_value="<missing>",
                  add_indicator=False, random_state=DEFAULT_RANDOM_STATE):
-        """Set strategy, structural keys, learning settings, prior fills and optional missing indicators."""
+        """Set strategy, structural keys, learning settings, prior fills and optional missing indicators.
+
+        Parameters
+        ----------
+        strategy : str, default='median'
+            Default fill rule, such as median, group_mode, ffill, seasonal, knn, predictive, forest
+            or iterative.
+        columns : sequence of str, optional
+            Fields to complete. If omitted, use eligible fields except protected grouping, time and
+            exclusion columns.
+        exclude : sequence of str, default=()
+            Columns to keep out of the predictor set, including post-decision information.
+        per_column : mapping, optional
+            Overrides mapping selected variables to imputation strategies.
+        covariates : mapping, optional
+            Predictor names allowed for reconstructing each missing field. Exclude target and future
+            information.
+        time_col : str, optional
+            Observation timestamp used for chronological ordering.
+        group_col : str, optional
+            Entity identifier linking repeated observations that belong together.
+        order : sequence of str, optional
+            Update order for predicted fields. By default start with the fewest missing values.
+        n_neighbors : int, default=5
+            Number of nearby training observations used for neighbor-based filling.
+        max_iter : int, default=4
+            Upper bound on numerical optimization iterations.
+        n_estimators : int, default=60
+            Number of trees per forest used for conditional imputation.
+        window : int, default=5
+            Number of recent observations retained for the calculation.
+        alpha : float, default=0.3
+            Exponential smoothing weight assigned to recent history.
+        period : int, default=7
+            Seasonal lag in ordered observations.
+        fill_value : float, default=0.0
+            Numeric constant used for a constant rule or absent history.
+        category_value : scalar, default='<missing>'
+            Replacement level for a categorical field without usable history.
+        add_indicator : bool, default=False
+            Append flags distinguishing original gaps from observed values.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        """
         self.strategy, self.columns, self.exclude = strategy, columns, exclude
         self.per_column, self.covariates, self.order = per_column, covariates, order
         self.time_col, self.group_col = time_col, group_col
@@ -117,7 +293,13 @@ class DataImputer(TransformerMixin, BaseEstimator):
         self.add_indicator, self.random_state = add_indicator, random_state
 
     def _frame(self, data):
-        """Copy the fitted schema, normalize infinities and attach keys to a positional working index."""
+        """Copy the fitted schema, normalize infinities and attach keys to a positional working index.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        """
         required = self.columns_+[c for c in (self.time_col, self.group_col) if c]
         if set(required)-set(data):
             raise ValueError(f"Colonnes d’imputation absentes {sorted(set(required)-set(data))}.")
@@ -135,7 +317,19 @@ class DataImputer(TransformerMixin, BaseEstimator):
         return d
 
     def _past_fill(self, d, c, method, fitting):
-        """Compute strictly lagged summaries by date, never using a future row or a simultaneous peer."""
+        """Compute strictly lagged summaries by date, never using a future row or a simultaneous peer.
+
+        Parameters
+        ----------
+        d : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        c : str
+            Field being imputed.
+        method : str
+            Past-only strategy for the current column.
+        fitting : bool
+            True while learning the transformation, false when reusing the fitted rules.
+        """
         time = self.time_col
         result = d[c].copy()
         groups = d.groupby(self.group_col, sort=False, observed=True).indices if self.group_col else {0:np.arange(len(d))}
@@ -166,7 +360,15 @@ class DataImputer(TransformerMixin, BaseEstimator):
         return result.fillna(self.fill_value if numeric else self.category_value)
 
     def _initial(self, d, fitting):
-        """Apply frozen scalar fills, training group statistics or chronological prefix summaries."""
+        """Apply frozen scalar fills, training group statistics or chronological prefix summaries.
+
+        Parameters
+        ----------
+        d : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        fitting : bool
+            True while learning the transformation, false when reusing the fitted rules.
+        """
         out = d[self.columns_].copy()
         for c, method in self.methods_.items():
             if method in PAST:
@@ -178,7 +380,19 @@ class DataImputer(TransformerMixin, BaseEstimator):
         return out
 
     def _fit_predictor(self, c, cols, work, observed):
-        """Fit a fold-specific mixed-predictor pipeline and retain original categorical levels."""
+        """Fit a fold-specific mixed-predictor pipeline and retain original categorical levels.
+
+        Parameters
+        ----------
+        c : str
+            Field being imputed.
+        cols : sequence of str
+            Fields available to predict the current missing value.
+        work : pandas.DataFrame
+            Partially completed predictor table at the current iteration.
+        observed : array-like
+            Mask selecting originally known responses for the current predictor.
+        """
         method = self.methods_[c]
         numeric = self.numeric_[c]
         num = [v for v in cols if self.numeric_[v]]
@@ -205,7 +419,17 @@ class DataImputer(TransformerMixin, BaseEstimator):
 
     @staticmethod
     def _update(work, missing, step):
-        """Predict only the originally missing cells and preserve observed measurements exactly."""
+        """Predict only the originally missing cells and preserve observed measurements exactly.
+
+        Parameters
+        ----------
+        work : pandas.DataFrame
+            Partially completed predictor table at the current iteration.
+        missing : object
+            Original missingness masks defining which cells may change.
+        step : object
+            Fitted update for one variable in the imputation sequence.
+        """
         c, cols, cat, model, levels = step
         ix = missing[c]
         if not ix.any():
@@ -218,8 +442,33 @@ class DataImputer(TransformerMixin, BaseEstimator):
             values = np.asarray(levels)[values.astype(int)]
         work.loc[ix, c] = values
 
+    @lazy_option
     def fit(self, X, y=None):
-        """Fit training-only statistics and a reusable prediction chain. Ignore y and return self."""
+        """Fit training-only statistics and a reusable prediction chain. Ignore y and return self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : object, optional
+            Ignored for compatibility with estimator pipelines. Keep outcomes out of the predictor
+            table.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        DataImputer
+            This instance with the updated state, suitable for chaining subsequent calls.
+
+        Raises
+        ------
+        ValueError
+            If the strategy is unknown, required structural columns are absent, or predictor
+            dependencies are invalid.
+        """
         self.__dict__.pop("audit_", None)
         data = as_frame(X)
         if (data.empty or isinstance(self.columns, str) or isinstance(self.exclude, str)
@@ -290,8 +539,25 @@ class DataImputer(TransformerMixin, BaseEstimator):
             raise ValueError("Collision entre variables et indicateurs de valeurs manquantes.")
         return self
 
+    @lazy_option
     def transform(self, X):
-        """Replay learned steps without refitting and return a DataFrame in the input row order."""
+        """Replay learned steps without refitting and return a DataFrame in the input row order.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Scoring predictors and any required grouping or time keys. Observed cells supply context
+            for missing entries.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Completed selected fields and any requested original-missingness flags. Observed entries
+            provide the reference for filling gaps.
+        """
         check_is_fitted(self, "audit_")
         data = as_frame(X)
         d = self._frame(data)
@@ -305,25 +571,71 @@ class DataImputer(TransformerMixin, BaseEstimator):
         return work
 
     def get_feature_names_out(self, input_features=None):
-        """Return ordered predictor names followed by any training-supported missingness flags."""
+        """Return ordered predictor names followed by any training-supported missingness flags.
+
+        Parameters
+        ----------
+        input_features : sequence of str, optional
+            Accepted for estimator compatibility. Output names are taken from the fitted state,
+            regardless of this argument.
+
+        Returns
+        -------
+        array-like
+            Completed predictor names followed by any learned missingness indicators.
+        """
         check_is_fitted(self, "audit_")
         return np.asarray(self.columns_+[str(c)+"__missing" for c in self.indicators_], object)
 
 
+@lazy_option
 def impute(data, strategy="median", **options):
-    """Fit and complete one reference table. For held-out data reuse DataImputer.transform instead."""
+    """Fit and complete one reference table. For held-out data reuse DataImputer.transform instead.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    strategy : str, default='median'
+        Default fill rule, such as median, group_mode, ffill, seasonal, knn, predictive, forest or
+        iterative.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+    **options : dict
+        Additional DataImputer constructor arguments.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Completed selected fields and any requested original-missingness flags. Observed entries
+        provide the reference for filling gaps.
+    """
     return DataImputer(strategy, **options).fit_transform(data)
 
 
 @dataclass
 class ImputationStudy:
-    """Keep fold-level reconstruction errors, aggregate ranking and the refitted winning imputer."""
+    """Keep fold-level reconstruction errors, aggregate ranking and the refitted winning imputer.
+
+    Attributes
+    ----------
+    leaderboard : pandas.DataFrame
+        Average reconstruction error by candidate, lower is better.
+    details : pandas.DataFrame
+        Individual errors by candidate, split and masked field.
+    best : str
+        Selected configuration with the lowest average validation loss.
+    imputer : DataImputer
+        Selected transformer refitted on the supplied data.
+    """
     leaderboard: pd.DataFrame
     details: pd.DataFrame
     best: str
     imputer: DataImputer
 
 
+@lazy_option
 def compare_imputations(data, strategies=("median", "knn", "iterative"), *, columns=None,
                         exclude=(), time_col=None, group_col=None, folds=3, gap=0, mask_rate=.15,
                         repeats=2, random_state=DEFAULT_RANDOM_STATE, history_col=None, mask="random",
@@ -341,6 +653,47 @@ def compare_imputations(data, strategies=("median", "knn", "iterative"), *, colu
     Average equally over fields and folds. The artificial masking design tests
     random omissions, not all mechanisms of missingness. Exclude target columns.
     For a supervised decision prefer AutoCompetition's downstream metric.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    strategies : sequence, default=('median', 'knn', 'iterative')
+        Candidate rules or configurations evaluated against identical masks.
+    columns : sequence of str, optional
+        Fields to complete. If omitted, use eligible fields except protected grouping, time and
+        exclusion columns.
+    exclude : sequence of str, default=()
+        Columns to keep out of the predictor set, including post-decision information.
+    time_col : str, optional
+        Observation timestamp used for chronological ordering.
+    group_col : str, optional
+        Entity identifier linking repeated observations that belong together.
+    folds : int, default=3
+        Number of validation splits used to estimate performance outside the fitting sample.
+    gap : int, default=0
+        Number of time levels left between training and validation.
+    mask_rate : float, default=0.15
+        Fraction of observed validation cells to hide artificially.
+    repeats : int, default=2
+        Number of independent repetitions used to average random perturbations.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    history_col : str, optional
+        Entity key for retrieving earlier observations of the same unit.
+    mask : str, default='random'
+        Use random for scattered omissions or block for consecutive gaps in time.
+    split_by_group : bool, default=False
+        Hold out complete groups while preserving chronological order inside them.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+
+    Returns
+    -------
+    ImputationStudy
+        Ranked reconstruction losses, detailed masking results and the winning fitted transformer.
+        Smaller loss indicates closer reconstruction.
     """
     from .benchmarking import validation_folds
     d = as_frame(data).copy()

@@ -20,7 +20,13 @@ from .data import as_frame
 
 
 def _safe(value):
-    """Validate a registry name as a safe single path component."""
+    """Validate a registry name as a safe single path component.
+
+    Parameters
+    ----------
+    value : object
+        Metadata to validate or convert before serialization.
+    """
     name = str(value)
     if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", name) or name.endswith(".")
             or re.match(r"^(con|nul|prn|aux|com[0-9]|lpt[0-9])($|\.)", name, re.I)):
@@ -29,7 +35,13 @@ def _safe(value):
 
 
 def _digest(path):
-    """Compute a streaming file digest for subsequent artifact integrity checks."""
+    """Compute a streaming file digest for subsequent artifact integrity checks.
+
+    Parameters
+    ----------
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    """
     digest = hashlib.sha256()
     with Path(path).open("rb") as f:
         for chunk in iter(lambda: f.read(1024*1024), b""):
@@ -43,9 +55,23 @@ def _now():
 
 
 def _json(path, values):
-    """Serialize structured metadata to the registry in UTF-8 JSON."""
+    """Serialize structured metadata to the registry in UTF-8 JSON.
+
+    Parameters
+    ----------
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    values : mapping
+        Version metadata written to the JSON file.
+    """
     def convert(value):
-        """Convert supported scalar or structured values into JSON-compatible metadata."""
+        """Convert supported scalar or structured values into JSON-compatible metadata.
+
+        Parameters
+        ----------
+        value : object
+            Metadata to validate or convert before serialization.
+        """
         if isinstance(value, np.generic):
             return value.item()
         if isinstance(value, (datetime, Path)):
@@ -67,7 +93,18 @@ def _runtime():
 
 
 def data_fingerprint(data):
-    """Fingerprint values, order, index and schema. No raw rows are written."""
+    """Fingerprint values, order, index and schema. No raw rows are written.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+
+    Returns
+    -------
+    dict
+        Row count, schema and digest identifying the input representation.
+    """
     d = as_frame(data)
     schema = [(key, str(value)) for key, value in d.dtypes.items()]
     digest = hashlib.sha256(json.dumps(schema).encode())
@@ -76,7 +113,13 @@ def data_fingerprint(data):
 
 
 def _metric_values(metrics):
-    """Keep scalar and multi-parameter scores comparable, including undefined statistics."""
+    """Keep scalar and multi-parameter scores comparable, including undefined statistics.
+
+    Parameters
+    ----------
+    metrics : dict
+        Named performance measures and their estimated values.
+    """
     if metrics is None:
         return {}
     if isinstance(metrics, pd.DataFrame):
@@ -92,13 +135,33 @@ def _metric_values(metrics):
 
 
 class WorkRegistry:
-    """Every save creates a new directory. No mutable 'latest' model pointer."""
+    """Every save creates a new directory. No mutable 'latest' model pointer.
+
+    Parameters
+    ----------
+    root : str or Path, default='.polystat'
+        Local directory containing one subdirectory per project.
+    """
     def __init__(self, root=".polystat"):
-        """Set the local root for projects, immutable revisions and independent reviews."""
+        """Set the local root for projects, immutable revisions and independent reviews.
+
+        Parameters
+        ----------
+        root : str or Path, default='.polystat'
+            Local directory containing one subdirectory per project.
+        """
         self.root = Path(root).resolve()
 
     def _dir(self, project, revision=None):
-        """Resolve the project or revision folder from validated registry identifiers."""
+        """Resolve the project or revision folder from validated registry identifiers.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        revision : str, optional
+            Identifier of one immutable model snapshot.
+        """
         path = self.root/_safe(project)
         if revision is not None:
             path = path/_safe(revision)
@@ -108,7 +171,40 @@ class WorkRegistry:
 
     def save(self, project, model, *, author, description, metrics=None, parameters=None, data=None,
              parent=None, artifacts=None, code_version=None, tags=(), revision=None):
-        """Archive fitted model, manifest, dependencies, lineage and optional report files."""
+        """Archive fitted model, manifest, dependencies, lineage and optional report files.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        model : object
+            Fitted estimator or pipeline to serialize together with its revision metadata.
+        author : str
+            Person or team responsible for the saved work.
+        description : str
+            Purpose and material changes of this version.
+        metrics : dict, optional
+            Named performance measures and their estimated values.
+        parameters : mapping, optional
+            Fitting settings and assumptions recorded with the model.
+        data : pandas.DataFrame, optional
+            Input observations. Column roles refer to names in this table.
+        parent : str, optional
+            Earlier revision from which this version was derived.
+        artifacts : mapping, optional
+            Named supporting files to retain with the snapshot.
+        code_version : str, optional
+            Source revision used to train or implement the model.
+        tags : sequence, default=()
+            Search labels for identifying comparable work.
+        revision : str, optional
+            Identifier of one immutable model snapshot.
+
+        Returns
+        -------
+        str
+            Revision key to use for inspection, comparison or subsequent authorized loading.
+        """
         base = self._dir(project)
         if not author.strip() or not description.strip():
             raise ValueError("Record the owner and motivation.")
@@ -149,6 +245,20 @@ class WorkRegistry:
     def inspect(self, project, revision, *, verify=True):
         """Read a saved revision manifest and optionally verify the integrity of its recorded files
         without loading the model.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        revision : str
+            Identifier of one immutable model snapshot.
+        verify : bool, default=True
+            Recompute integrity checks against the stored manifest.
+
+        Returns
+        -------
+        dict
+            Version manifest and recorded provenance, without loading the estimator.
         """
         folder = self._dir(project, revision)
         record = json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
@@ -162,7 +272,26 @@ class WorkRegistry:
         return record
 
     def import_model(self, project, path, *, trusted=False, expected_type=None, **metadata):
-        """Create a version from a trusted legacy joblib object, retaining its original file."""
+        """Create a version from a trusted legacy joblib object, retaining its original file.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        path : str or Path
+            Local file location, resolved from the working directory when relative.
+        trusted : bool, default=False
+            Confirm the source is trusted before deserialization, which may execute Python code.
+        expected_type : type, optional
+            Required Python class of the deserialized object, checked after loading.
+        **metadata : dict
+            Additional provenance passed to the registry when saving the imported model.
+
+        Returns
+        -------
+        str
+            Revision key to use for inspection, comparison or subsequent authorized loading.
+        """
         from .common import load_model
         if trusted is not True:
             raise PermissionError("The origin of the external model must be trusted.")
@@ -175,7 +304,18 @@ class WorkRegistry:
         return self.save(project, fitted, artifacts=artifacts, **metadata)
 
     def history(self, project):
-        """Return the saved revision metadata for one project in a tabular history."""
+        """Return the saved revision metadata for one project in a tabular history.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Chronological version or decision records for the requested project scope.
+        """
         rows = []
         for path in self._dir(project).glob("*/manifest.json"):
             if path.parent.name.startswith("."):
@@ -191,6 +331,19 @@ class WorkRegistry:
     def review(self, project, revision, *, reviewer, decision, rationale):
         """Append a dated review record with reviewer, explicit decision and rationale for an
         existing revision.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        revision : str
+            Identifier of one immutable model snapshot.
+        reviewer : str
+            Identity of the reviewer recording the decision.
+        decision : str
+            Review status, one of approved, rejected, review or retired.
+        rationale : str
+            Reason for the decision, including reservations or required changes.
         """
         record = self.inspect(project, revision)
         if (not reviewer.strip() or not rationale.strip() or decision not in ("approved", "rejected", "review", "retired")
@@ -204,13 +357,45 @@ class WorkRegistry:
         os.rename(directory/(key+".tmp"), directory/(key+".json"))
 
     def reviews(self, project, revision):
-        """Retrieve the chronological appraisal records attached to one saved revision."""
+        """Retrieve the chronological appraisal records attached to one saved revision.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        revision : str
+            Identifier of one immutable model snapshot.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Chronological version or decision records for the requested project scope.
+        """
         paths = (self._dir(project, revision)/"reviews").glob("*.json")
         rows = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
         return pd.DataFrame(rows).sort_values("created", ignore_index=True) if rows else pd.DataFrame()
 
     def load(self, project, revision, *, trusted=False, require_approved=False, strict_environment=False):
-        """Only for files you trust. Joblib can execute code. A checksum cannot prove origin."""
+        """Only for files you trust. Joblib can execute code. A checksum cannot prove origin.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        revision : str
+            Identifier of one immutable model snapshot.
+        trusted : bool, default=False
+            Confirm the source is trusted before deserialization, which may execute Python code.
+        require_approved : bool, default=False
+            Restrict loading to revisions with the required approval status.
+        strict_environment : bool, default=False
+            Reject incompatible runtime metadata instead of allowing an environment mismatch.
+
+        Returns
+        -------
+        object
+            Deserialized model from the selected revision. Only load trusted files.
+        """
         if trusted is not True:
             raise PermissionError("Only reload a trusted local archive with trusted=True.")
         record = self.inspect(project, revision)
@@ -225,6 +410,20 @@ class WorkRegistry:
     def compare(self, project, before, after):
         """Compare recorded metrics and metadata between two project revisions without retraining
         either model.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        before : str
+            Earlier and later revision identifiers for the comparison.
+        after : str
+            Earlier and later revision identifiers for the comparison.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Changes between revision records in the supplied comparison order.
         """
         left, right = [self.inspect(project, r) for r in (before, after)]
         rows = []
@@ -238,7 +437,26 @@ class WorkRegistry:
         return pd.DataFrame(rows)
 
     def reassess(self, project, revisions, data, *, evaluator=None, trusted=False):
-        """Run archived estimators on independent copies of the exact same population."""
+        """Run archived estimators on independent copies of the exact same population.
+
+        Parameters
+        ----------
+        project : str
+            Stable project identifier grouping comparable revisions.
+        revisions : sequence
+            Revision identifiers evaluated on the same observations.
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        evaluator : callable, optional
+            Procedure computing comparable metrics for each restored model and sample.
+        trusted : bool, default=False
+            Confirm the source is trusted before deserialization, which may execute Python code.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Metrics by revision on the identical evaluation population.
+        """
         frame = as_frame(data)
         rows = []
         for key in track(revisions, "Versions"):

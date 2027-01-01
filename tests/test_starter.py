@@ -1,4 +1,5 @@
 """Notebook contracts, model evaluation boundaries and local replay."""
+import ast
 import json
 from pathlib import Path
 import sqlite3
@@ -24,6 +25,20 @@ class StarterTests(unittest.TestCase):
         self.train = pd.DataFrame(dict(cle=[f"{i:04d}" for i in range(240)],
             secteur=self.rng.choice(["A", "B", "C"], 240), montant=self.rng.normal(size=240),
             cible=self.rng.integers(0, 2, 240)))
+
+    def test_commented_input_alternatives(self):
+        """Keep a single active reader and the alternative examples in new notebooks."""
+        path = ps.starter_notebook(self.train, self.path, target="cible", id_col="cle")
+        book = json.loads(path.read_text(encoding="utf-8"))
+        cells = ("".join(cell["source"]) for cell in book["cells"] if cell["cell_type"] == "code")
+        source = next(code for code in cells if "def load_source(role)" in code)
+        for reader in ("pd.read_csv", "pd.read_excel", "ps.scan", "ps.read_starter_data", "ps.defer"):
+            with self.subTest(reader=reader):
+                self.assertIn(f"# raw = {reader}(", source)
+        assignments = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Assign)
+                       and any(isinstance(t, ast.Name) and t.id == "raw" for t in node.targets)]
+        self.assertEqual(len(assignments), 1)
+        self.assertEqual(ast.unparse(assignments[0].value), "load_source('train')")
 
     def test_auto_and_ambiguous(self):
         plan = ps.inspect_dataset(self.train)

@@ -11,7 +11,22 @@ from .forecast import MODELS
 
 
 def market_plot(frame, *, title="Cours et indicateurs", periods=260):
-    """Render the most recent periods, with a shared time axis and optional overlays."""
+    """Render the most recent periods, with a shared time axis and optional overlays.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Chronological bars with open, high, low and close prices, plus volume when available.
+    title : str, default='Cours et indicateurs'
+        Heading shown above the result.
+    periods : int, default=260
+        Number of recent candles to display.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     if periods < 2:
         raise ValueError("Afficher au moins deux périodes.")
     return _candles(market_indicators(frame).tail(periods), title)
@@ -20,6 +35,13 @@ def market_plot(frame, *, title="Cours et indicateurs", periods=260):
 def _candles(z, title):
     """Build a Plotly candlestick figure sharing the time axis with available volume and momentum
     indicators.
+
+    Parameters
+    ----------
+    z : pandas.DataFrame
+        Validated bars and the indicators computed from them.
+    title : str
+        Heading shown above the result.
     """
     volume = "volume" in z
     heights = [.53, .13, .17, .17] if volume else [.6, .2, .2]
@@ -78,6 +100,16 @@ def _candles(z, title):
 def forecast_plot(analysis):
     """Compare per-horizon model prices and the ensemble's empirical 80 percent band in a Plotly
     figure.
+
+    Parameters
+    ----------
+    analysis : MarketAnalysis
+        Daily indicators, forecasts and out-of-sample diagnostics for one instrument.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
     """
     df = analysis.forecasts
     fig = go.Figure()
@@ -96,6 +128,11 @@ def forecast_plot(analysis):
 def _errors(analysis):
     """Visualize historical prediction errors by model and forecast horizon from the analysis
     backtest.
+
+    Parameters
+    ----------
+    analysis : MarketAnalysis
+        Daily indicators, forecasts and out-of-sample diagnostics for one instrument.
     """
     fig = go.Figure()
     for model in MODELS:
@@ -107,12 +144,24 @@ def _errors(analysis):
 
 
 def _format(x):
-    """Format a market observation for display with explicit treatment of unavailable values."""
+    """Format a market observation for display with explicit treatment of unavailable values.
+
+    Parameters
+    ----------
+    x : scalar
+        Quoted number to format for display.
+    """
     return f"{x:.6g}" if np.isfinite(x) else "—"
 
 
 def _live_info(snapshot):
-    """Collect snapshot metadata and freshness information for the live report."""
+    """Collect snapshot metadata and freshness information for the live report.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    """
     z = snapshot.chart
     r = z.iloc[-1]
     label = INTERVALS[snapshot.interval]
@@ -126,12 +175,31 @@ def _live_info(snapshot):
 
 
 def _live_plot(snapshot):
-    """Build the recent quotation chart for the supplied market snapshot."""
+    """Build the recent quotation chart for the supplied market snapshot.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    """
     return _candles(snapshot.chart.tail(260), "Cours · " + INTERVALS[snapshot.interval])
 
 
 def add_market_section(studio, analysis):
-    """Add daily research, or a quote panel followed by the daily research."""
+    """Add daily research, or a quote panel followed by the daily research.
+
+    Parameters
+    ----------
+    studio : Dashboard
+        Existing report receiving the market section.
+    analysis : MarketAnalysis
+        Daily indicators, forecasts and out-of-sample diagnostics for one instrument.
+
+    Returns
+    -------
+    Dashboard
+        Supplied report with the instrument’s charts and diagnostics attached.
+    """
     if isinstance(analysis, MarketSnapshot):
         facts, info = _live_info(analysis)
         studio.add(analysis.symbol + " · Cotation", info+"\n"+DISCLAIMER, facts,
@@ -169,6 +237,19 @@ def add_market_section(studio, analysis):
 
 
 def market_dashboard(analysis, path):
-    """Write an offline snapshot. Network streams are available via serve_market."""
+    """Write an offline snapshot. Network streams are available via serve_market.
+
+    Parameters
+    ----------
+    analysis : MarketAnalysis
+        Daily indicators, forecasts and out-of-sample diagnostics for one instrument.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+
+    Returns
+    -------
+    str or Path
+        Generated local dashboard containing the series and statistical diagnostics.
+    """
     studio = Dashboard("Polystat | Marchés", "Instantané hors ligne · "+DISCLAIMER)
     return add_market_section(studio, analysis).export(path)

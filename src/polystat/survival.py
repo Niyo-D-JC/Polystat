@@ -13,20 +13,56 @@ from .common import DEFAULT_RANDOM_STATE,finite,survival_target,rng,StatisticalS
 from .features import RobustPreprocessor
 
 class ComparablePairs:
-    """Event before later time or tied time with censoring. Exact scores, bounded sampled fit pairs."""
+    """Event before later time or tied time with censoring. Exact scores, bounded sampled fit pairs.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    """
     def __init__(self,y):
         """Validate two-column follow-up and event indicators and prepare the ordering used for
         concordance calculations.
+
+        Parameters
+        ----------
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
         """
         self.t,self.e=survival_target(y); self.n=len(self.t); self.events=np.flatnonzero(self.e)
     def after(self,i):
         """Return indices with longer follow-up or same-time censoring relative to event observation
         i.
+
+        Parameters
+        ----------
+        i : int
+            Position of the subject defining the comparison time.
+
+        Returns
+        -------
+        array-like
+            Indices comparable with the selected observed event under the follow-up tie convention.
         """
         return np.flatnonzero((self.t>self.t[i])|((self.t==self.t[i])&~self.e))
     def score(self,risk,weights=None):
         """Compute the weighted fraction of comparable pairs ranked correctly. Earlier observed
         events require higher risk and equal risks receive half credit.
+
+        Parameters
+        ----------
+        risk : array-like
+            One risk score per subject. Higher scores predict earlier events.
+        weights : array-like, optional
+            Nonnegative observation weights. Larger values give an observation more influence.
+
+        Returns
+        -------
+        float
+            Fraction of comparable pairs ranked correctly, with half credit for tied scores. NaN
+            indicates no usable pair.
         """
         r=finite(risk,1); w=np.ones(self.n) if weights is None else finite(weights,1)
         if len(r)!=self.n or len(w)!=self.n or (w<0).any(): raise ValueError("Invalid prediction/weights.")
@@ -34,10 +70,24 @@ class ComparablePairs:
         # At a time tie, add censors first, score all events, then insert those events.
         ranks=np.searchsorted(np.unique(r),r)+1; tree=np.zeros(int(ranks.max())+1)
         def add(k,value):
-            """Accumulate the weight of an observation at risk rank k in the prefix-sum tree."""
+            """Accumulate the weight of an observation at risk rank k in the prefix-sum tree.
+
+            Parameters
+            ----------
+            k : int
+                Rank index in the cumulative frequency tree.
+            value : float
+                Weight increment at the specified rank.
+            """
             while k<len(tree): tree[k]+=value; k+=k&-k
         def prefix(k):
-            """Retrieve cumulative weight through rank k from the current risk-set tree."""
+            """Retrieve cumulative weight through rank k from the current risk-set tree.
+
+            Parameters
+            ----------
+            k : int
+                Rank index in the cumulative frequency tree.
+            """
             total=0.
             while k>0: total+=tree[k]; k-=k&-k
             return total
@@ -52,7 +102,20 @@ class ComparablePairs:
             for i in events: add(int(ranks[i]),w[i]); total+=w[i]
         return float(num/den) if den>0 else np.nan
     def pairs(self,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE):
-        """Enumerate or reproducibly sample comparable event pairs up to the requested maximum."""
+        """Enumerate or reproducibly sample comparable event pairs up to the requested maximum.
+
+        Parameters
+        ----------
+        max_pairs : int, default=250000
+            Cap on comparable pairs sampled for ranking.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+
+        Returns
+        -------
+        tuple
+            Paired row indices, earlier event first, optionally sampled up to the requested cap.
+        """
         if max_pairs<1: raise ValueError("max_pairs must be positive.")
         # Counts can be obtained from sorted observed times without pair materialization.
         # Uniformly sample pair indices globally; enumerate one event row at a time.
@@ -72,11 +135,42 @@ class ComparablePairs:
 def concordance(y,risk):
     """Return Harrell-style concordance for positive durations and binary event flags. Larger risks
     predict earlier events.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    risk : array-like
+        One risk score per subject. Higher scores predict earlier events.
+
+    Returns
+    -------
+    float
+        Fraction of comparable pairs ranked correctly, with half credit for tied scores. NaN
+        indicates no usable pair.
     """
     return ComparablePairs(y).score(risk)
 def stratified_concordance(y,risk,domain,return_details=False):
     """Compute concordance within domains and average valid strata equally. Request details to
     inspect individual domain scores.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    risk : array-like
+        One risk score per subject. Higher scores predict earlier events.
+    domain : array-like
+        Population identifier per subject. Compare subjects only within the same population.
+    return_details : bool, default=False
+        Include domain-specific counts and concordances with the pooled estimate.
+
+    Returns
+    -------
+    object
+        Mean of estimable within-domain concordances, or the per-domain results when requested.
     """
     a=np.asarray(y); r=finite(risk,1); d=pd.Series(domain).astype("string").fillna("<MISSING>").to_numpy()
     values={str(g):concordance(a[d==g],r[d==g]) for g in np.unique(d)}
@@ -84,7 +178,24 @@ def stratified_concordance(y,risk,domain,return_details=False):
     return values if return_details else float(np.mean(valid)) if valid else np.nan
 
 def censor_ipcw(y, floor=.25,cap=5.):
-    """Censoring inverse survival at G(t-) squared; capped sensitivity weights for fitting."""
+    """Censoring inverse survival at G(t-) squared; capped sensitivity weights for fitting.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    floor : float, default=0.25
+        Lower bound on censoring survival before inversion.
+    cap : float, default=5.0
+        Upper bound on an inverse censoring weight.
+
+    Returns
+    -------
+    array-like
+        Inverse squared censoring survival weights evaluated just before the observed times and
+        limited by the specified cap.
+    """
     t,e=survival_target(y)
     if not 0<floor<=1 or cap<1: raise ValueError("Invalid IPCW regularization.")
     _,idx,n=np.unique(t,return_inverse=True,return_counts=True)
@@ -94,6 +205,26 @@ def censor_ipcw(y, floor=.25,cap=5.):
 def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
     """Estimate ridge-penalized Cox slopes on a numeric design with optional observation weights and
     bounded optimizer iterations.
+
+    Parameters
+    ----------
+    Z : 2D array-like
+        Numeric design with subjects in rows and fitted features in columns.
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    weights : array-like, optional
+        Nonnegative observation weights. Larger values give an observation more influence.
+    alpha : float, default=0.5
+        L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+        more strongly.
+    max_iter : int, default=300
+        Upper bound on numerical optimization iterations.
+
+    Returns
+    -------
+    tuple
+        Estimated log-hazard coefficients, event timeline and cumulative baseline hazard.
     """
     Z=finite(Z,2); t,e=survival_target(y)
     w=np.ones(len(t)) if weights is None else finite(weights,1)
@@ -103,7 +234,13 @@ def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
     d=np.add.reduceat(we,np.r_[0,ends[:-1]+1]); active=d>0; ends_active=ends[active]; d=d[active]
     target=A.T@we
     def objective(beta):
-        """Evaluate the negative weighted partial log likelihood and its penalized gradient at beta."""
+        """Evaluate the negative weighted partial log likelihood and its penalized gradient at beta.
+
+        Parameters
+        ----------
+        beta : array-like
+            Trial log-risk coefficients in design-column order.
+        """
         eta=A@beta; terms=eta+np.log(w); shift=terms.max(); exp=np.exp(terms-shift)
         risk=np.cumsum(exp)[ends_active]
         if (risk<1e-250).any():
@@ -124,6 +261,30 @@ def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
 def pairwise_fit(Z,y,alpha=.35,ipcw=False,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE,max_iter=300):
     """Estimate linear ranking coefficients from comparable pairs using a penalized logistic loss
     with optional censoring weights.
+
+    Parameters
+    ----------
+    Z : 2D array-like
+        Numeric design with subjects in rows and fitted features in columns.
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    alpha : float, default=0.35
+        L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+        more strongly.
+    ipcw : bool, default=False
+        Weight comparable pairs by the inverse probability of remaining uncensored.
+    max_pairs : int, default=250000
+        Cap on comparable pairs sampled for ranking.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    max_iter : int, default=300
+        Upper bound on numerical optimization iterations.
+
+    Returns
+    -------
+    array-like
+        Fitted risk-ranking coefficients aligned with the transformed feature columns.
     """
     Z=finite(Z,2); p=ComparablePairs(y)
     if len(Z)!=p.n or alpha<0: raise ValueError("Invalid pairwise data.")
@@ -131,6 +292,11 @@ def pairwise_fit(Z,y,alpha=.35,ipcw=False,max_pairs=250000,random_state=DEFAULT_
     def objective(beta):
         """Return the penalized pairwise logistic loss and slope gradient for the sampled risk
         differences.
+
+        Parameters
+        ----------
+        beta : array-like
+            Trial log-risk coefficients in design-column order.
         """
         z=Z@beta; diff=z[j]-z[i]; g=w*expit(diff); grad=np.bincount(j,weights=g,minlength=p.n)-np.bincount(i,weights=g,minlength=p.n)
         return float(w@np.logaddexp(0,diff)+.5*alpha*(beta@beta)),Z.T@grad+alpha*beta
@@ -141,32 +307,120 @@ def pairwise_fit(Z,y,alpha=.35,ipcw=False,max_pairs=250000,random_state=DEFAULT_
 class WeightedCox(BaseEstimator):
     """Fit a regularized proportional-hazards model with optional case weights and fold-local
     preprocessing.
+
+    Parameters
+    ----------
+    alpha : float, default=0.5
+        L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+        more strongly.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    prefixes : sequence, optional
+        Retain predictors whose names start with one of these prefixes.
+    gaussian : bool, default=True
+        Map empirical ranks to normal scores using the training distribution.
+    max_iter : int, default=300
+        Upper bound on numerical optimization iterations.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    coef_ : array-like
+        Coefficients in fitted design order, including transformed variables.
+    timeline_ : array-like
+        Ordered times at which the baseline cumulative hazard is evaluated.
+    baseline_hazard_ : array-like
+        Estimated cumulative baseline hazard in timeline order.
     """
     def __init__(self,alpha=.5,columns=None,prefixes=None,gaussian=True,max_iter=300):
         """Configure ridge strength, included predictor names or prefixes, normal-score
         transformation and optimizer iteration limit.
+
+        Parameters
+        ----------
+        alpha : float, default=0.5
+            L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+            more strongly.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
+        prefixes : sequence, optional
+            Retain predictors whose names start with one of these prefixes.
+        gaussian : bool, default=True
+            Map empirical ranks to normal scores using the training distribution.
+        max_iter : int, default=300
+            Upper bound on numerical optimization iterations.
         """
         self.alpha=alpha; self.columns=columns; self.prefixes=prefixes; self.gaussian=gaussian; self.max_iter=max_iter
     def fit(self,X,y,sample_weight=None):
         """Estimate preprocessing, weighted Cox coefficients and the training baseline cumulative
         hazard from duration/event rows. Return self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+        sample_weight : array-like, optional
+            Case weights aligned with the training rows.
+
+        Returns
+        -------
+        WeightedCox
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         self.pre_=RobustPreprocessor(columns=self.columns,prefixes=self.prefixes,gaussian=self.gaussian).fit(X); Z=self.pre_.transform(X)
         self.coef_,self.timeline_,self.baseline_hazard_=weighted_cox_fit(Z,y,sample_weight,self.alpha,self.max_iter); return self
     def predict(self,X):
-        """Return linear log-risk scores on the fitted standardized predictor scale."""
+        """Return linear log-risk scores on the fitted standardized predictor scale.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Linear predictor on the log relative-hazard scale. Exponentiating a difference gives the
+            fitted hazard ratio.
+        """
         return self.pre_.transform(X)@self.coef_
     predict_risk=predict
     def predict_survival(self,X,times):
         """Return one survival probability per row and requested follow-up time using the fitted
         baseline hazard.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        times : array-like
+            Prediction horizons in the same time units as follow-up durations.
+
+        Returns
+        -------
+        2D array-like
+            Survival probabilities with subjects in rows and requested follow-up times in columns.
         """
         grid=finite(times,1)
         if (grid<0).any(): raise ValueError("Negative time.")
         i=np.searchsorted(self.timeline_,grid,side="right")-1; h=np.where(i>=0,self.baseline_hazard_[np.maximum(i,0)],0.)
         return np.exp(-np.exp(np.clip(self.predict(X),-700,700))[:,None]*h)
     def summary(self):
-        """Summarize fitted penalized log-risk coefficients and relative hazard estimates."""
+        """Summarize fitted penalized log-risk coefficients and relative hazard estimates.
+
+        Returns
+        -------
+        StatisticalSummary
+            Fitted effects, estimation diagnostics and interpretation notes for the selected Cox
+            procedure.
+        """
         names=self.pre_.get_feature_names_out()
         table=pd.DataFrame({"coefficient":self.coef_,"hazard_ratio_per_transformed_unit":np.exp(np.clip(self.coef_,-700,700))},index=names)
         return StatisticalSummary("Penalized weighted Cox — Breslow",{"Alpha":self.alpha,"Features":len(names),"Distinct event times":len(self.timeline_)},{"Coefficients":table.sort_values("coefficient",key=abs,ascending=False)},["Penalized estimates, no unadjusted Wald p-values.","Hazard ratios refer to transformed feature units; association, not causation."])
@@ -174,34 +428,163 @@ class WeightedCox(BaseEstimator):
 class PairwiseRanker(BaseEstimator):
     """Learn a risk ordering directly from observed event comparisons with optional inverse censoring
     weights.
+
+    Parameters
+    ----------
+    alpha : float, default=0.35
+        L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+        more strongly.
+    ipcw : bool, default=True
+        Weight comparable pairs by the inverse probability of remaining uncensored.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    prefixes : sequence, optional
+        Retain predictors whose names start with one of these prefixes.
+    max_pairs : int, default=250000
+        Cap on comparable pairs sampled for ranking.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    coef_ : array-like
+        Coefficients in fitted design order, including transformed variables.
     """
     def __init__(self,alpha=.35,ipcw=True,columns=None,prefixes=None,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE):
         """Set slope shrinkage, censoring adjustment, predictor selection, maximum pair count and
         sampling seed.
+
+        Parameters
+        ----------
+        alpha : float, default=0.35
+            L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+            more strongly.
+        ipcw : bool, default=True
+            Weight comparable pairs by the inverse probability of remaining uncensored.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
+        prefixes : sequence, optional
+            Retain predictors whose names start with one of these prefixes.
+        max_pairs : int, default=250000
+            Cap on comparable pairs sampled for ranking.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
         """
         self.alpha=alpha; self.ipcw=ipcw; self.columns=columns; self.prefixes=prefixes; self.max_pairs=max_pairs; self.random_state=random_state
     def fit(self,X,y):
         """Fit the preprocessing schema and penalized pairwise model on training outcomes and return
         self.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        PairwiseRanker
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         self.pre_=RobustPreprocessor(columns=self.columns,prefixes=self.prefixes).fit(X); Z=self.pre_.transform(X)
         self.coef_=pairwise_fit(Z,y,self.alpha,self.ipcw,self.max_pairs,self.random_state); return self
     def predict(self,X):
         """Project new observations onto the fitted ranking direction. Higher values indicate earlier
         events.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Relative risk scores with larger values indicating earlier predicted events. The scale
+            is model dependent.
         """
         return self.pre_.transform(X)@self.coef_
 
 class StableCox(BaseEstimator):
-    """Subsample preprocessing and sign agreement aligned by name."""
+    """Subsample preprocessing and sign agreement aligned by name.
+
+    Parameters
+    ----------
+    alpha : float, default=0.8
+        L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+        more strongly.
+    repeats : int, default=12
+        Number of independent repetitions used to average random perturbations.
+    fraction : float, default=0.8
+        Share of observations used in each stability subsample.
+    agreement : float, default=0.75
+        Required frequency of sign agreement across subsample fits.
+    min_features : int, default=3
+        Smallest predictor subset to retain.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    agreement_ : array-like
+        Proportion of resampled fits agreeing on coefficient direction.
+    support_ : object
+        Selection support and retained design terms after resampling.
+    retained_ : object
+        Selection support and retained design terms after resampling.
+    coef_ : array-like
+        Coefficients in fitted design order, including transformed variables.
+    """
     def __init__(self,alpha=.8,repeats=12,fraction=.8,agreement=.75,min_features=3,columns=None,random_state=DEFAULT_RANDOM_STATE):
         """Set ridge strength, subsampling fraction and repetitions, sign-agreement threshold,
         minimum feature count and reproducible seed.
+
+        Parameters
+        ----------
+        alpha : float, default=0.8
+            L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+            more strongly.
+        repeats : int, default=12
+            Number of independent repetitions used to average random perturbations.
+        fraction : float, default=0.8
+            Share of observations used in each stability subsample.
+        agreement : float, default=0.75
+            Required frequency of sign agreement across subsample fits.
+        min_features : int, default=3
+            Smallest predictor subset to retain.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
         """
         self.alpha=alpha; self.repeats=repeats; self.fraction=fraction; self.agreement=agreement; self.min_features=min_features; self.columns=columns; self.random_state=random_state
     def fit(self,X,y):
         """Refit preprocessing on training subsamples, compare coefficient signs by feature name and
         retain a stable risk score.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        StableCox
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         t,e=survival_target(y); y=np.asarray(y); self.pre_=RobustPreprocessor(columns=self.columns,gaussian=False).fit(X); Z=self.pre_.transform(X)
         full,*_=weighted_cox_fit(Z,y,alpha=self.alpha); names=list(self.pre_.get_feature_names_out()); agree=np.zeros(len(names)); seen=np.zeros(len(names)); gen=rng(self.random_state)
@@ -222,11 +605,29 @@ class StableCox(BaseEstimator):
     def predict(self,X):
         """Return the linear risk score from the retained coefficients and final preprocessing
         specification.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Linear predictor on the log relative-hazard scale. Exponentiating a difference gives the
+            fitted hazard ratio.
         """
         return self.pre_.transform(X)@self.coef_
     def summary(self):
         """Report feature support, subsample sign agreement and coefficients. Agreement measures
         stability rather than statistical significance.
+
+        Returns
+        -------
+        StatisticalSummary
+            Fitted effects, estimation diagnostics and interpretation notes for the selected Cox
+            procedure.
         """
         table=pd.DataFrame({"coefficient":self.coef_,"sign_agreement":self.agreement_,"subsamples_present":self.support_,"retained":self.retained_},index=self.pre_.get_feature_names_out())
         return StatisticalSummary("Stable Cox",{"Subsamples":self.repeats,"Agreement threshold":self.agreement},{"Stability":table.sort_values("coefficient",key=abs,ascending=False)},["Sign agreement is a descriptive stability diagnostic, not a p-value."])
@@ -234,6 +635,24 @@ class StableCox(BaseEstimator):
 def multimodal_kernel(A,B,groups,weights=None,gamma=.35):
     """Compute the weighted similarity matrix between numeric row sets A and B using the supplied
     feature groups and bandwidth.
+
+    Parameters
+    ----------
+    A : 2D array-like
+        First and second feature matrices, in a common transformed column order.
+    B : 2D array-like
+        First and second feature matrices, in a common transformed column order.
+    groups : object
+        Feature blocks identifying the measurement modalities.
+    weights : array-like, optional
+        Contribution of each modality to pairwise similarity.
+    gamma : float, default=0.35
+        Distance scaling in the similarity kernel.
+
+    Returns
+    -------
+    2D array-like
+        Similarities between rows of A and B combined across feature blocks.
     """
     A=finite(A,2); B=finite(B,2); weights=weights or {}; active={k:float(weights.get(k,1.)) for k,v in groups.items() if len(v)}
     if not active or min(active.values())<0 or sum(active.values())<=0 or gamma<=0: raise ValueError("Invalid kernel weights.")
@@ -244,15 +663,75 @@ def multimodal_kernel(A,B,groups,weights=None,gamma=.35):
     return K
 
 class KernelRanker(BaseEstimator):
-    """Estimate nonlinear survival risk using a centered combination of modality-specific kernels."""
+    """Estimate nonlinear survival risk using a centered combination of modality-specific kernels.
+
+    Parameters
+    ----------
+    alpha : float, default=0.05
+        L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+        more strongly.
+    loss : str, default='cox'
+        Objective used to estimate the survival ranking in kernel space.
+    weights : array-like, optional
+        Nonnegative observation weights. Larger values give an observation more influence.
+    max_samples : int, default=1500
+        Maximum number of subjects retained for fitting the kernel model.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    Z_ : 2D array-like
+        Transformed subjects defining the training kernel.
+    colmean_ : array-like
+        Training kernel means used to center new cross-kernel evaluations.
+    grand_ : float
+        Mean of the training kernel entries.
+    dual_ : array-like
+        Kernel coefficients in training-subject order.
+    """
     def __init__(self,alpha=.05,loss="cox",weights=None,max_samples=1500,random_state=DEFAULT_RANDOM_STATE,columns=None):
         """Set the loss, regularization, modality weights, maximum kernel training size and
         reproducible sampling seed.
+
+        Parameters
+        ----------
+        alpha : float, default=0.05
+            L2 penalty applied to the fitted coefficients. Larger values shrink log-risk differences
+            more strongly.
+        loss : str, default='cox'
+            Objective used to estimate the survival ranking in kernel space.
+        weights : array-like, optional
+            Nonnegative observation weights. Larger values give an observation more influence.
+        max_samples : int, default=1500
+            Maximum number of subjects retained for fitting the kernel model.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
         """
         self.alpha=alpha; self.loss=loss; self.weights=weights; self.max_samples=max_samples; self.random_state=random_state; self.columns=columns
     def fit(self,X,y):
         """Learn preprocessing, kernel centering and dual risk coefficients on the selected training
         observations.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        KernelRanker
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         if len(X)>self.max_samples: raise ValueError("Exact multimodal kernel exceeds max_samples; use a linear candidate or increase bound deliberately.")
         self.pre_=RobustPreprocessor(columns=self.columns).fit(X); self.Z_=self.pre_.transform(X)
@@ -268,26 +747,103 @@ class KernelRanker(BaseEstimator):
     def predict(self,X):
         """Compute scores against the training kernel basis using frozen training centering
         constants.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Relative risk scores with larger values indicating earlier predicted events. The scale
+            is model dependent.
         """
         K=multimodal_kernel(self.pre_.transform(X),self.Z_,self.pre_.groups_,self.weights)
         return (K-K.mean(1,keepdims=True)-self.colmean_[None,:]+self.grand_)@self.dual_
 
 class DiscreteHazard(BaseEstimator):
-    """Logistic hazard with time-bin intercepts, optional time interaction, negative RMST risk."""
+    """Logistic hazard with time-bin intercepts, optional time interaction, negative RMST risk.
+
+    Parameters
+    ----------
+    edges : array-like, optional
+        Increasing boundaries of the discrete follow-up intervals.
+    n_bins : int, default=8
+        Requested number of time intervals when boundaries are learned.
+    C : float, default=0.1
+        Inverse regularization strength. Smaller positive values penalize coefficients more
+        strongly.
+    time_interaction : bool, default=True
+        Allow predictor effects to vary by follow-up interval.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    edges_ : array-like
+        Fitted boundaries of the discrete follow-up intervals.
+    time_z_ : array-like
+        Encoded interval positions used for time-dependent effects.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """
     def __init__(self,edges=None,n_bins=8,C=.1,time_interaction=True,random_state=DEFAULT_RANDOM_STATE,columns=None):
         """Configure event-time boundaries or a bin count, logistic shrinkage, time interactions and
         predictors.
+
+        Parameters
+        ----------
+        edges : array-like, optional
+            Increasing boundaries of the discrete follow-up intervals.
+        n_bins : int, default=8
+            Requested number of time intervals when boundaries are learned.
+        C : float, default=0.1
+            Inverse regularization strength. Smaller positive values penalize coefficients more
+            strongly.
+        time_interaction : bool, default=True
+            Allow predictor effects to vary by follow-up interval.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
         """
         self.edges=edges; self.n_bins=n_bins; self.C=C; self.time_interaction=time_interaction; self.random_state=random_state; self.columns=columns
     def _design(self,Z,bin_id):
         """Combine transformed predictors and period indicators with optional period-by-feature
         interactions.
+
+        Parameters
+        ----------
+        Z : 2D array-like
+            Numeric design with subjects in rows and fitted features in columns.
+        bin_id : array-like
+            Follow-up interval index for each expanded subject record.
         """
         b=np.asarray(bin_id,int); one=np.eye(len(self.edges_))[b]
         return np.c_[Z,one,.25*Z*self.time_z_[b,None]] if self.time_interaction else np.c_[Z,one]
     def fit(self,X,y):
         """Build the eligible person-period rows, fit their logistic hazards and retain training time
         boundaries.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        DiscreteHazard
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         t,e=survival_target(y); self.pre_=RobustPreprocessor(columns=self.columns).fit(X); Z=self.pre_.transform(X)
         raw=np.quantile(t,np.linspace(0,1,self.n_bins+1)[1:]) if self.edges is None else np.asarray(self.edges,float)
@@ -299,18 +855,51 @@ class DiscreteHazard(BaseEstimator):
         if len(np.unique(response))<2: raise ValueError("No event/non-event variation in expanded hazard data.")
         self.model_=LogisticRegression(C=self.C,max_iter=1000,random_state=self.random_state).fit(self._design(Z[i],b),response); return self
     def _surv(self,X):
-        """Accumulate predicted conditional survival over the fitted discrete periods."""
+        """Accumulate predicted conditional survival over the fitted discrete periods.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        """
         Z=self.pre_.transform(X)
         h=np.column_stack([self.model_.predict_proba(self._design(Z,np.full(len(Z),b)))[:,1] for b in range(len(self.edges_))])
         return np.cumprod(1-h,axis=1)
     def predict(self,X):
         """Return negative integrated survival over the fitted time window, so higher scores indicate
         greater risk.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Negative area under the estimated survival curve over the fitted time grid. A larger
+            value indicates shorter estimated survival.
         """
         s=self._surv(X); before=np.c_[np.ones(len(s)),s[:,:-1]]
         return -.5*(before+s)@np.diff(np.r_[0,self.edges_])
     def predict_survival(self,X,times):
-        """Evaluate each fitted discrete survival curve at the requested time points."""
+        """Evaluate each fitted discrete survival curve at the requested time points.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        times : array-like
+            Prediction horizons in the same time units as follow-up durations.
+
+        Returns
+        -------
+        2D array-like
+            Survival probabilities with subjects in rows and requested follow-up times in columns.
+        """
         g=finite(times,1)
         if (g<0).any() or (g>self.edges_[-1]).any(): raise ValueError("Grid outside training support.")
         i=np.searchsorted(self.edges_,g,side="right"); return np.c_[np.ones(len(X)),self._surv(X)][:,i]
@@ -318,33 +907,151 @@ class DiscreteHazard(BaseEstimator):
 def martingale_target(y):
     """Compute null-model martingale residuals from event flags and cumulative Nelson–Aalen hazard at
     each follow-up time.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+
+    Returns
+    -------
+    array-like
+        Observed event indicator minus estimated cumulative hazard at the subject’s follow-up time.
     """
     t,e=survival_target(y); _,idx,n=np.unique(t,return_inverse=True,return_counts=True); risk=len(t)-np.cumsum(n)+n
     return e-np.cumsum(np.bincount(idx,weights=e,minlength=len(n))/risk)[idx]
 
 class MartingaleForest(BaseEstimator):
-    """Fit a regression forest to null-model martingale residuals for nonlinear risk ranking."""
+    """Fit a regression forest to null-model martingale residuals for nonlinear risk ranking.
+
+    Parameters
+    ----------
+    n_estimators : int, default=150
+        Number of trees or boosting rounds.
+    min_samples_leaf : int, default=8
+        Minimum subjects in each terminal tree node.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """
     def __init__(self,n_estimators=150,min_samples_leaf=8,random_state=DEFAULT_RANDOM_STATE,columns=None):
-        """Configure tree count, minimum leaf support, training seed and optional predictor subset."""
+        """Configure tree count, minimum leaf support, training seed and optional predictor subset.
+
+        Parameters
+        ----------
+        n_estimators : int, default=150
+            Number of trees or boosting rounds.
+        min_samples_leaf : int, default=8
+            Minimum subjects in each terminal tree node.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
+        """
         self.n_estimators=n_estimators; self.min_samples_leaf=min_samples_leaf; self.random_state=random_state; self.columns=columns
     def fit(self,X,y):
-        """Estimate the training martingale response and fit a forest to preprocessed observations."""
+        """Estimate the training martingale response and fit a forest to preprocessed observations.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        MartingaleForest
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         self.pre_=RobustPreprocessor(columns=self.columns,gaussian=False).fit(X)
         self.model_=ExtraTreesRegressor(n_estimators=self.n_estimators,min_samples_leaf=self.min_samples_leaf,max_features=.6,random_state=self.random_state,n_jobs=1).fit(self.pre_.transform(X),martingale_target(y)); return self
     def predict(self,X):
-        """Return fitted martingale-based relative risk scores for each input row."""
+        """Return fitted martingale-based relative risk scores for each input row.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Relative risk scores with larger values indicating earlier predicted events. The scale
+            is model dependent.
+        """
         return self.model_.predict(self.pre_.transform(X))
 
 class BoostedSurvival(BaseEstimator):
-    """Optional XGBoost Cox or CatBoost AFT, target encoding explicit."""
+    """Optional XGBoost Cox or CatBoost AFT, target encoding explicit.
+
+    Parameters
+    ----------
+    kind : str, default='xgboost_cox'
+        Boosting implementation and survival objective to fit.
+    n_estimators : int, default=300
+        Number of trees or boosting rounds.
+    depth : int, default=2
+        Maximum tree depth used by the boosting procedure.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+    columns : sequence of str, optional
+        Names of the variables to use, in design order.
+
+    Attributes
+    ----------
+    pre_ : object
+        Preprocessor learned on the fitting rows and reused at scoring time.
+    model_ : estimator
+        Estimator fitted to the transformed training inputs.
+    """
     def __init__(self,kind="xgboost_cox",n_estimators=300,depth=2,random_state=DEFAULT_RANDOM_STATE,columns=None):
         """Select the optional boosting backend, number and depth of trees, random seed and input
         fields.
+
+        Parameters
+        ----------
+        kind : str, default='xgboost_cox'
+            Boosting implementation and survival objective to fit.
+        n_estimators : int, default=300
+            Number of trees or boosting rounds.
+        depth : int, default=2
+            Maximum tree depth used by the boosting procedure.
+        random_state : int, default=102
+            Seed for reproducible random draws with unchanged data and settings.
+        columns : sequence of str, optional
+            Names of the variables to use, in design order.
         """
         self.kind=kind; self.n_estimators=n_estimators; self.depth=depth; self.random_state=random_state; self.columns=columns
     def fit(self,X,y):
         """Encode censored outcomes for the selected Cox or accelerated-failure-time backend and
         train the ensemble.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        BoostedSurvival
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         t,e=survival_target(y); self.pre_=RobustPreprocessor(columns=self.columns,gaussian=False).fit(X); Z=self.pre_.transform(X)
         if self.kind=="xgboost_cox":
@@ -359,6 +1066,18 @@ class BoostedSurvival(BaseEstimator):
     def predict(self,X):
         """Return relative risk scores, reversing the sign of accelerated failure-time predictions to
         preserve risk orientation.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Predictor rows in outcome order. Preserve field names and units across fitting,
+            validation and scoring.
+
+        Returns
+        -------
+        array-like
+            Relative risk scores with larger values indicating earlier predicted events. The scale
+            is model dependent.
         """
         z=self.model_.predict(self.pre_.transform(X))
         return -z if self.kind=="catboost_aft" else z
@@ -366,15 +1085,60 @@ class BoostedSurvival(BaseEstimator):
 class CoxInference(BaseEstimator):
     """Unpenalized Cox PH with Breslow ties and model-based information matrix.
     Inputs must be complete, numeric, full-rank and free from an intercept.
+
+    Parameters
+    ----------
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    max_iter : int, default=500
+        Upper bound on numerical optimization iterations.
+
+    Attributes
+    ----------
+    timeline_ : array-like
+        Ordered times at which the baseline cumulative hazard is evaluated.
+    baseline_hazard_ : array-like
+        Estimated cumulative baseline hazard in timeline order.
+    coef_ : array-like
+        Coefficients in fitted design order, including transformed variables.
+    cov_ : 2D array-like
+        Estimated coefficient covariance matrix with squared standard errors on the diagonal.
+    coefficients_ : pandas.DataFrame
+        Coefficient estimates and inferential statistics by model term.
+    schoenfeld_ : object
+        Residual diagnostics for checking the proportional hazards assumption.
+    statistics_ : mapping
+        Sample size, fit statistics and model-level diagnostics.
     """
     def __init__(self,confidence=.95,max_iter=500):
         """Configure the confidence level and optimizer iteration limit for unpenalized Cox
         inference.
+
+        Parameters
+        ----------
+        confidence : float, default=0.95
+            Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+        max_iter : int, default=500
+            Upper bound on numerical optimization iterations.
         """
         self.confidence=confidence; self.max_iter=max_iter
     def fit(self,X,y):
         """Estimate proportional-hazards coefficients, uncertainty and baseline cumulative hazard
         from a complete numeric design.
+
+        Parameters
+        ----------
+        X : 2D array-like
+            Finite numeric design in coefficient order, excluding the follow-up duration and event
+            flag.
+        y : 2D array-like
+            Two columns in order, positive follow-up duration and event flag (1 observed, 0
+            right-censored).
+
+        Returns
+        -------
+        CoxInference
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         from scipy.stats import chi2
         from .common import significance
@@ -394,16 +1158,48 @@ class CoxInference(BaseEstimator):
         self.statistics_={"Observations":n,"Events":int(e.sum()),"Partial log likelihood":ll,"Null partial log likelihood":null,"LR statistic":2*(ll-null),"LR p-value":chi2.sf(2*(ll-null),p),"AIC (partial likelihood)":2*p-2*ll,"C-index (apparent)":concordance(y,score)}
         return self
     def predict(self,X):
-        """Multiply the numeric design by the fitted log hazard ratios to obtain linear risk scores."""
+        """Multiply the numeric design by the fitted log hazard ratios to obtain linear risk scores.
+
+        Parameters
+        ----------
+        X : 2D array-like
+            Finite numeric design in coefficient order, excluding the follow-up duration and event
+            flag.
+
+        Returns
+        -------
+        array-like
+            Linear predictor on the log relative-hazard scale. Exponentiating a difference gives the
+            fitted hazard ratio.
+        """
         return finite(X,2)@self.coef_
     def predict_survival(self,X,times):
         """Use the fitted baseline cumulative hazard at each requested time to return
         subject-specific survival curves.
+
+        Parameters
+        ----------
+        X : 2D array-like
+            Finite numeric design in coefficient order, excluding the follow-up duration and event
+            flag.
+        times : array-like
+            Prediction horizons in the same time units as follow-up durations.
+
+        Returns
+        -------
+        2D array-like
+            Survival probabilities with subjects in rows and requested follow-up times in columns.
         """
         g=finite(times,1); i=np.searchsorted(self.timeline_,g,side="right")-1; h=np.where(i>=0,self.baseline_hazard_[np.maximum(i,0)],0.)
         return np.exp(-np.exp(np.clip(self.predict(X),-700,700))[:,None]*h)
     def summary(self):
         """Report coefficient inference, hazard ratios and associated confidence bounds in a
         StatisticalSummary.
+
+        Returns
+        -------
+        StatisticalSummary
+            Fitted effects, estimation diagnostics and interpretation notes for the selected Cox
+            procedure.
         """
         return StatisticalSummary("Cox PH regression — Breslow",self.statistics_,{"Coefficients":self.coefficients_},["Unpenalized partial likelihood; model-based Wald inference, asymptotic.","C-index is apparent training performance; evaluate on independent data.","Schoenfeld residuals available as schoenfeld_; examine proportional hazards before inference."])

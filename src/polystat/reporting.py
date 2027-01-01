@@ -1,4 +1,5 @@
 """One source of truth for offline HTML, Excel, Word, PDF and PowerPoint."""
+from .execution import lazy_option
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -11,7 +12,13 @@ from .visuals import _style
 
 
 def _number(value):
-    """Format one scalar report metric, keeping missing and nonfinite values identifiable."""
+    """Format one scalar report metric, keeping missing and nonfinite values identifiable.
+
+    Parameters
+    ----------
+    value : scalar
+        Report statistic to format.
+    """
     if value is None or value is pd.NA:
         return "—"
     if isinstance(value, (float, np.floating, int, np.integer)):
@@ -22,12 +29,28 @@ def _number(value):
 
 
 def _flat(df):
-    """Flatten a report table's labels into a rectangular export-friendly frame."""
+    """Flatten a report table's labels into a rectangular export-friendly frame.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    """
     return df.reset_index() if not isinstance(df.index, pd.RangeIndex) or df.index.name else df.copy()
 
 
 def _bars(frame, field, title):
-    """Build a labeled Plotly bar chart for one numeric field of a diagnostic table."""
+    """Build a labeled Plotly bar chart for one numeric field of a diagnostic table.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    field : str
+        Quantity to compare across categories.
+    title : str
+        Heading shown above the result.
+    """
     fig = go.Figure(go.Bar(x=frame.index.astype(str), y=frame[field],
         marker_color=np.where(frame[field] >= 0, "#087e72", "#ba3e59"),
         hovertemplate="%{x} · %{y:,.5g}<extra></extra>"))
@@ -36,7 +59,23 @@ def _bars(frame, field, title):
 
 @dataclass
 class ReportPage:
-    """Group the narrative, summary facts, diagnostic tables and figures used by one report section."""
+    """Group the narrative, summary facts, diagnostic tables and figures used by one report section.
+
+    Attributes
+    ----------
+    title : str
+        Heading shown above the result.
+    narrative : str
+        Interpretation displayed alongside the quantitative evidence.
+    facts : dict
+        Short labeled values to emphasize in the report.
+    tables : dict
+        Named result tables, keyed by diagnostic or report section.
+    charts : dict
+        Named figures to embed in the report.
+    display : pandas.DataFrame
+        Presentation settings for the section’s tabular content.
+    """
     title: str
     narrative: str
     facts: dict = field(default_factory=dict)
@@ -48,13 +87,49 @@ class ReportPage:
 class RiskReport:
     """Compose validation, attribution and stress results into a consistent interactive or
     office-document risk review.
+
+    Parameters
+    ----------
+    title : str, default='Polystat | Revue des risques'
+        Heading shown above the result.
+    subtitle : str, default='Validation indépendante'
+        Context displayed below the main heading.
     """
     def __init__(self, title="Polystat | Revue des risques", subtitle="Validation indépendante"):
-        """Initialize an empty risk report with a common heading and subtitle."""
+        """Initialize an empty risk report with a common heading and subtitle.
+
+        Parameters
+        ----------
+        title : str, default='Polystat | Revue des risques'
+            Heading shown above the result.
+        subtitle : str, default='Validation indépendante'
+            Context displayed below the main heading.
+        """
         self.title, self.subtitle, self.pages = title, subtitle, []
 
     def add(self, title, narrative, *, facts=None, tables=None, charts=None, display=None):
-        """display is an explicit executive extract. Full tables remain in HTML/Excel."""
+        """display is an explicit executive extract. Full tables remain in HTML/Excel.
+
+        Parameters
+        ----------
+        title : str
+            Heading shown above the result.
+        narrative : str
+            Interpretation displayed alongside the quantitative evidence.
+        facts : dict, optional
+            Short labeled values to emphasize in the report.
+        tables : dict, optional
+            Named result tables, keyed by diagnostic or report section.
+        charts : dict, optional
+            Named figures to embed in the report.
+        display : object, optional
+            Presentation settings for the section’s tabular content.
+
+        Returns
+        -------
+        RiskReport
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         tables = tables or {}
         if display is None:
             display = _flat(next(iter(tables.values()))) if tables else pd.DataFrame()
@@ -67,6 +142,18 @@ class RiskReport:
     def from_validation(cls, result, **kwargs):
         """Construct the report pages from a ValidationResult including its metrics, findings and
         action plan.
+
+        Parameters
+        ----------
+        result : ValidationResult
+            Independent validation findings and supporting diagnostics.
+        **kwargs : dict
+            Named arguments forwarded to the underlying operation.
+
+        Returns
+        -------
+        RiskReport
+            Report with the requested evidence section, ready for further additions or export.
         """
         out = cls(**kwargs)
         totals, checks, tables = result.metrics, result.issues, result.tables
@@ -142,6 +229,18 @@ class RiskReport:
     def add_competition(self, study, evaluation=None):
         """Include a fitted competition's candidate and scenario results with optional independent
         performance estimates.
+
+        Parameters
+        ----------
+        study : AutoCompetition
+            Fitted comparison study including scores and selection diagnostics.
+        evaluation : object, optional
+            Additional evaluation on data outside the competition folds.
+
+        Returns
+        -------
+        RiskReport
+            Report with the requested evidence section, ready for further additions or export.
         """
         ranking = study.leaderboard_
         tests = study.scores_.groupby(["model", "scenario"]).score.mean().unstack()
@@ -171,6 +270,18 @@ class RiskReport:
     def add_attribution(self, bridge, *, include_positions=False):
         """Add the reconciliation by driver and optionally include position-level values in the
         export.
+
+        Parameters
+        ----------
+        bridge : Attribution
+            Reconciled valuation changes by driver.
+        include_positions : bool, default=False
+            Include identifiable position-level details in addition to aggregate contributions.
+
+        Returns
+        -------
+        RiskReport
+            Report with the requested evidence section, ready for further additions or export.
         """
         totals = bridge.totals
         summary = totals.reindex(["opening", "entries", "exits", *bridge.drivers, "residual", "closing"]).rename(
@@ -187,7 +298,18 @@ class RiskReport:
                         charts={"Pont de variation": bridge.plot()})
 
     def add_stress(self, result):
-        """Add the supplied stress outcomes and diagnostics to the review."""
+        """Add the supplied stress outcomes and diagnostics to the review.
+
+        Parameters
+        ----------
+        result : StressResult
+            Scenario summaries and supporting detail from stress_book.
+
+        Returns
+        -------
+        RiskReport
+            Report with the requested evidence section, ready for further additions or export.
+        """
         z = result.summary.copy()
         z["label"] = z.scenario.astype(str)+" · "+z.year.astype(str)
         view = z[["label", "combined_loss"]].rename(columns={"label": "Scénario", "combined_loss": "Perte cumulée"})
@@ -196,9 +318,23 @@ class RiskReport:
                         charts={"Effet financier par horizon": _bars(z.set_index("label"), "combined_loss", "Pertes sous stress")},
                         tables={"Résultats par scénario": result.summary}, display=view)
 
+    @lazy_option
     def export(self, path):
         """Write a report in the format selected by the destination suffix, importing optional
         document libraries as needed.
+
+        Parameters
+        ----------
+        path : str or Path
+            Local file location, resolved from the working directory when relative.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        str or Path
+            Location of the rendered file in the format indicated by its suffix.
         """
         if not self.pages:
             raise ValueError("Add at least one section.")
@@ -219,7 +355,24 @@ class RiskReport:
             writers[suffix](self, path)
         return path
 
+    @lazy_option
     def bundle(self, directory, stem="Polystat"):
-        """Generate the supported report editions under one output directory and common file stem."""
+        """Generate the supported report editions under one output directory and common file stem.
+
+        Parameters
+        ----------
+        directory : str or Path
+            Output folder receiving the report files.
+        stem : str, default='Polystat'
+            Common filename prefix without an extension.
+        lazy : bool, default=False
+            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+            described below.
+
+        Returns
+        -------
+        dict
+            Generated paths keyed by file extension.
+        """
         return {ext: self.export(Path(directory)/f"{stem}.{ext}") for ext in
                 ("html", "xlsx", "docx", "pdf", "pptx")}

@@ -12,6 +12,11 @@ MIN_DAYS = 150
 def _design(log_price):
     """Build past-only log returns, rolling volatility and distance from the local moving average for
     each forecast origin.
+
+    Parameters
+    ----------
+    log_price : array-like
+        Natural logarithms of positive close prices, oldest first.
     """
     series = pd.Series(log_price)
     return np.column_stack([
@@ -21,7 +26,19 @@ def _design(log_price):
 
 
 def _predict(log_price, design, origin, horizon):
-    """Fit on at most 252 labels ending on or before the origin."""
+    """Fit on at most 252 labels ending on or before the origin.
+
+    Parameters
+    ----------
+    log_price : array-like
+        Natural logarithms of positive close prices, oldest first.
+    design : 2D array-like
+        Lagged predictors available at each forecast origin.
+    origin : int
+        Position of the latest observation available to the forecast.
+    horizon : int
+        Number of future trading observations to predict.
+    """
     stop = origin - horizon + 1
     start = max(20, stop-252)
     X = design[start:stop]
@@ -40,6 +57,15 @@ def _predict(log_price, design, origin, horizon):
 def _evaluate(close, calendar, *, include_history=False):
     """Evaluate direct calendar horizons on matured outcomes. Return forecast and backtest tables,
     plus origin-level paired relative errors when include_history is true.
+
+    Parameters
+    ----------
+    close : pandas.Series
+        Closed daily prices in chronological order.
+    calendar : str
+        Use sessions for traded days or 24/7 for continuous daily observations.
+    include_history : bool, default=False
+        Retain individual backtest observations as well as summary scores.
     """
     log_price = np.log(close.to_numpy(float))
     design = _design(log_price)

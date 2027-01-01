@@ -6,7 +6,20 @@ from .analysis import MarketAnalysis, DISCLAIMER
 
 
 def stress_market(prices, stress):
-    """Revalue issuer-indexed quotes, or the last close of a MarketAnalysis."""
+    """Revalue issuer-indexed quotes, or the last close of a MarketAnalysis.
+
+    Parameters
+    ----------
+    prices : object
+        Issuer-indexed prices or MarketAnalysis supplying the last closing price for an instrument.
+    stress : ClimateStress
+        Issuer-level shocks and scenario metadata, aligned by issuer identifier.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Market values before and after the issuer-level equity shock.
+    """
     if isinstance(prices, MarketAnalysis):
         prices = pd.Series([prices.indicators.close.iloc[-1]], index=[prices.symbol])
     if (not isinstance(prices, pd.Series) or prices.empty or not prices.index.is_unique

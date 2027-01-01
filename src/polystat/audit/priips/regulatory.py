@@ -10,7 +10,25 @@ from .contract import checked, require
 
 
 def risk_class(vev,bounds,crm,matrix):
-    """Interpolate no risk classes. Use left-closed VEV intervals and an explicit CRM × MRM table."""
+    """Interpolate no risk classes. Use left-closed VEV intervals and an explicit CRM × MRM table.
+
+    Parameters
+    ----------
+    vev : float
+        Annual volatility-equivalent measure as a decimal fraction.
+    bounds : array-like
+        Ordered volatility thresholds defining the market risk classes.
+    crm : int
+        Credit risk class supplied for the product.
+    matrix : 2D array-like
+        Explicit credit-by-market risk lookup for the summary indicator.
+
+    Returns
+    -------
+    tuple
+        Market risk class followed by the summary class from the supplied credit and market risk
+        matrix.
+    """
     b,grid = np.asarray(bounds,float),np.asarray(matrix,float)
     if (b.shape!=(6,) or not np.isfinite(b).all() or b[0]<=0 or np.any(np.diff(b)<=0)
             or not np.isfinite(vev) or vev<0):
@@ -28,6 +46,18 @@ def costs(terms,moderate):
 
     Embedded entry costs are already in the subscription price. Other charges in this
     restricted convention are debited once upon redemption. No interim fees or coupons.
+
+    Parameters
+    ----------
+    terms : dict
+        Dated contractual terms and product facts supplied in the dossier.
+    moderate : float
+        Intermediate scenario redemption amount in the product currency.
+
+    Returns
+    -------
+    dict
+        Cost components and one-year return reduction under the supplied terms.
     """
     require(terms,"nominal reference_fair_value fair_value_source redemption_fee")
     n,value,fee = (float(terms[k]) for k in ("nominal","reference_fair_value","redemption_fee"))
@@ -43,7 +73,21 @@ def costs(terms,moderate):
 
 
 def _paths(residuals,counts,drift,paths,seed):
-    """Bootstrap daily log innovations with replacement, keeping the observation grid in bounded memory."""
+    """Bootstrap daily log innovations with replacement, keeping the observation grid in bounded memory.
+
+    Parameters
+    ----------
+    residuals : array-like
+        Centered daily log returns to resample.
+    counts : array-like
+        Trading-day counts for the successive observation intervals.
+    drift : float or array-like
+        Deterministic return component for the simulated increments.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+    """
     rng = np.random.default_rng(seed)
     sums = np.empty((paths,len(counts)))
     for j,k in enumerate(counts):
@@ -58,6 +102,29 @@ def regulatory_case(note,history,carry,terms,policy,paths,seed):
 
     Return the four closest empirical observations with actual payment dates, the
     discounted lower tail for market risk and all transformations required to replay.
+
+    Parameters
+    ----------
+    note : Autocall
+        Validated payment schedule and protection terms.
+    history : pandas.DataFrame
+        Dated index history supplied for the reference period.
+    carry : Carry
+        Integrated interest and dividend curves for the reference date.
+    terms : dict
+        Dated contractual terms and product facts supplied in the dossier.
+    policy : dict
+        Explicit calculation conventions and thresholds supplied for the reference date.
+    paths : int
+        Number of simulated paths in the scenario or pricing calculation.
+    seed : int
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    tuple
+        Recomputed items, underlying calculation table and diagnostics under the supplied dated
+        convention.
     """
     require(policy,"history_start sessions historical_count stress_window stress_vol_quantile "
             "stress_tail quantiles var_tail vev_bounds drift day_gap_max")
@@ -96,7 +163,15 @@ def regulatory_case(note,history,carry,terms,policy,paths,seed):
     history_drift = (mean if policy["drift"]=="historical_log"
                      else np.log(np.exp(logs).mean())-.5*sigma**2)
     def generate(vol,drift):
-        """Use common draws for the three measures, applying the corresponding drift only once."""
+        """Use common draws for the three measures, applying the corresponding drift only once.
+
+        Parameters
+        ----------
+        vol : float
+            Volatility assumption applied to the resampled innovations.
+        drift : float or array-like
+            Deterministic return component for the simulated increments.
+        """
         ratios = _paths((logs-mean)*(vol/sigma),counts.astype(int),drift,paths,seed)
         return note.redeem(ratios)[:2]
     base,t = generate(sigma,history_drift*sessions)

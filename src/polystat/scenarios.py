@@ -14,7 +14,26 @@ from .market import stress_market
 
 
 def factor_scenarios(mean, covariance, *, draws=5000, df=None, random_state=DEFAULT_RANDOM_STATE):
-    """Correlated Gaussian or scaled multivariate Student shocks with target covariance."""
+    """Correlated Gaussian or scaled multivariate Student shocks with target covariance.
+
+    Parameters
+    ----------
+    mean : array-like
+        Expected factor movements in scenario-factor order.
+    covariance : 2D array-like
+        Target covariance matrix of the factor changes.
+    draws : int, default=5000
+        Number of joint economic scenarios to simulate.
+    df : float, optional
+        Degrees of freedom of the Student law. Omit to use a multivariate normal distribution.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Simulated joint factor movements, with one scenario per row and one named factor per column.
+    """
     mu = pd.Series(mean, dtype=float)
     if (not mu.index.is_unique or mu.empty or not np.isfinite(mu).all()
             or not isinstance(draws, int) or draws < 2 or df is not None and (not np.isfinite(df) or df <= 2)):
@@ -40,6 +59,22 @@ def stress_losses(scenarios, losses, *, confidence=.975):
 
     Positive column values are losses in the same currency. Tail contributions
     use fractional mass at the empirical threshold, including all boundary ties.
+
+    Parameters
+    ----------
+    scenarios : pandas.DataFrame
+        Simulated risk-factor changes, one row per joint realization.
+    losses : callable
+        Revalue all scenario rows and return loss columns in the same currency, with positive values
+        representing losses.
+    confidence : float, default=0.975
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+
+    Returns
+    -------
+    dict
+        Position and aggregate losses, loss quantile, expected shortfall and tail contributions on
+        the same currency basis.
     """
     s = as_frame(scenarios)
     values = losses(s.copy())
@@ -59,12 +94,40 @@ def stress_losses(scenarios, losses, *, confidence=.975):
 
 
 def reverse_stress(loss, threshold, *, lower=0., upper=1., grid=101, tolerance=1e-7):
-    """First upward breach along a scalar severity path, bracketed on a grid."""
+    """First upward breach along a scalar severity path, bracketed on a grid.
+
+    Parameters
+    ----------
+    loss : callable
+        Function returning the loss at a proposed stress magnitude.
+    threshold : float
+        Target loss in the same currency or units as the loss function.
+    lower : float, default=0.0
+        Endpoints of the search interval for the stress parameter.
+    upper : float, default=1.0
+        Endpoints of the search interval for the stress parameter.
+    grid : int, default=101
+        Number of trial stress levels used to bracket a threshold crossing.
+    tolerance : float, default=1e-07
+        Largest absolute discrepancy accepted on the original measurement scale.
+
+    Returns
+    -------
+    dict
+        Breach flag, stress severity and associated loss. A missing severity indicates no crossing
+        found in the search interval.
+    """
     if (not np.isfinite([lower, upper, threshold, tolerance]).all() or lower >= upper
             or not isinstance(grid, int) or grid < 2 or tolerance <= 0):
         raise ValueError("Invalid search.")
     def difference(x):
-        """Return the signed distance from the reverse-stress target at shock magnitude x."""
+        """Return the signed distance from the reverse-stress target at shock magnitude x.
+
+        Parameters
+        ----------
+        x : float
+            Candidate stress magnitude.
+        """
         y = float(loss(x))
         if not np.isfinite(y):
             raise ValueError("Non-finite stress response.")
@@ -88,7 +151,20 @@ def reverse_stress(loss, threshold, *, lower=0., upper=1., grid=101, tolerance=1
 
 
 def contagion(shocks, transmission):
-    """Linear propagation with explicit receiver rows, origin columns and stable feedback."""
+    """Linear propagation with explicit receiver rows, origin columns and stable feedback.
+
+    Parameters
+    ----------
+    shocks : array-like
+        First-round losses by entity in network order.
+    transmission : 2D array-like
+        Cross-entity coefficients transmitting shocks through the network.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Direct, indirect and total impact by entity under the supplied propagation coefficients.
+    """
     x = pd.Series(shocks, dtype=float)
     if (not isinstance(transmission, pd.DataFrame) or not x.index.is_unique or x.empty
             or set(x.index) != set(transmission.index) or set(x.index) != set(transmission.columns)
@@ -110,13 +186,54 @@ def climate_accounts(accounts, stress, *, issuer_col, ebitda_col, interest_col, 
     Baseline EBITDA and interest are annual. Additional energy costs affect EBITDA.
     Exceptional write-downs affect the equity bridge only. Supply the leverage floor
     in the same currency as EBITDA. No duplicate additive PD shift.
+
+    Parameters
+    ----------
+    accounts : pandas.DataFrame
+        Annual issuer financial statements before climate shocks.
+    stress : ClimateStress
+        Issuer-level shocks and scenario metadata, aligned by issuer identifier.
+    issuer_col : str
+        Key matching each position to an issuer in the scenario.
+    ebitda_col : str
+        Operating earnings before interest, tax, depreciation and amortization.
+    interest_col : str
+        Annual interest expense in the same currency as earnings.
+    debt_col : str
+        Debt amount used to measure financial leverage.
+    pd_col : str
+        Default probability expressed as a fraction, with horizon matching the analysis.
+    coverage_beta : float
+        Log-odds sensitivities to coverage and leverage changes respectively.
+    leverage_beta : float, default=0.0
+        Log-odds sensitivities to coverage and leverage changes respectively.
+    minimum_ebitda : float, default=1.0
+        Positive denominator floor for leverage, expressed in earnings currency.
+    energy_cost_col : str, optional
+        Incremental energy expense deducted from operating earnings.
+    stranded_charge_col : str, optional
+        Exceptional asset impairment reflected in the equity adjustment.
+    network : 2D array-like, optional
+        Optional transmission matrix linking issuer shocks.
+
+    Returns
+    -------
+    tuple
+        Updated issuer stress and financial diagnostics underlying the replacement credit-risk
+        shift.
     """
     d = as_frame(accounts).set_index(issuer_col, verify_integrity=True)
     effects = stress.align(d.index).copy()
     if not np.isfinite([coverage_beta, leverage_beta, minimum_ebitda]).all() or minimum_ebitda <= 0:
         raise ValueError("Invalid financial coefficients or leverage denominator floor.")
     def field(c):
-        """Read one account-level scenario field in portfolio row order."""
+        """Read one account-level scenario field in portfolio row order.
+
+        Parameters
+        ----------
+        c : str
+            Financial amount to extract from the issuer accounts.
+        """
         return d[c].astype(float) if c is not None else pd.Series(0., index=d.index)
     ebitda, interest, debt, pd0, energy, impairment = map(field, (ebitda_col, interest_col, debt_col, pd_col,
                                                                 energy_cost_col, stranded_charge_col))
@@ -143,7 +260,15 @@ def climate_accounts(accounts, stress, *, issuer_col, ebitda_col, interest_col, 
 
 @dataclass
 class StressResult:
-    """Group stress valuations and diagnostics for comparison with the reference book."""
+    """Group stress valuations and diagnostics for comparison with the reference book.
+
+    Attributes
+    ----------
+    summary : pandas.DataFrame
+        Aggregate results across observations.
+    detail : dict
+        Row-level contributions underlying the aggregate results.
+    """
     summary: pd.DataFrame
     detail: dict
 
@@ -155,6 +280,29 @@ def stress_book(stresses, *, credit=None, issuer_col=None, equity=None, pricers=
     Equity is a Series of current position values. Each pricer returns signed
     position values 'base' and 'stressed', including quantities. Credit uses
     direct EAD. Optional IRB sensitivities require separately specified inputs.
+
+    Parameters
+    ----------
+    stresses : sequence
+        ClimateStress snapshots to evaluate independently.
+    credit : pandas.DataFrame, optional
+        Facility balances, issuer keys and baseline PD, LGD and EAD.
+    issuer_col : str, optional
+        Key matching each position to an issuer in the scenario.
+    equity : pandas.Series, optional
+        Current monetary equity positions indexed by issuer.
+    pricers : mapping, optional
+        Named functions returning signed base and stressed position values.
+    capital : mapping, optional
+        Additional assumptions for an internal-model RWA sensitivity.
+    probabilities : mapping, optional
+        Weights for aggregating scenario losses across the specified scenarios.
+
+    Returns
+    -------
+    StressResult
+        Scenario totals and component attribution. Keep changes in capital requirements separate
+        from realized or projected losses.
     """
     stresses = list(stresses)
     if not stresses or (credit is None and equity is None and not pricers):
@@ -178,6 +326,11 @@ def stress_book(stresses, *, credit=None, issuer_col=None, equity=None, pricers=
                 def rwa(frame):
                     """Calculate risk-weighted assets under the chosen capital assumptions for one
                     scenario frame.
+
+                    Parameters
+                    ----------
+                    frame : pandas.DataFrame
+                        Rows under analysis, indexed in observation order.
                     """
                     return irb_rwa(frame.pd, frame.lgd, frame.ead, **capital).rwa.sum()
                 row["delta_rwa"] = rwa(c)-rwa(credit)
@@ -213,6 +366,30 @@ def climate_paths(issuers, scenarios, *, scenario_col, year_col, source_col, pri
 
     Map local scenario input fields through join_cols (e.g. country and sector).
     Any other non-key scenario columns become available as cost or sensitivity inputs.
+
+    Parameters
+    ----------
+    issuers : pandas.DataFrame
+        Baseline issuer data to combine with scenario assumptions.
+    scenarios : pandas.DataFrame
+        Scenario assumptions keyed by issuer grouping fields, year and scenario name.
+    scenario_col : str
+        Scenario identifier linking paths and assumptions.
+    year_col : str
+        Calendar year identifying the scenario horizon.
+    source_col : str
+        Data provenance identifying the scenario or hazard provider.
+    price_col : str
+        Scenario carbon price per tonne of covered emissions.
+    join_cols : sequence of str, default=()
+        Common keys linking scenario levels to issuer records.
+    **kwargs : dict
+        Named arguments forwarded to the underlying operation.
+
+    Returns
+    -------
+    list
+        Dated issuer stress snapshots for the matched scenarios and horizons.
     """
     from .esg import climate_stress
     firms, paths = as_frame(issuers), as_frame(scenarios)

@@ -17,6 +17,19 @@ from .exposure import _inputs
 class ClassValidation:
     """Collect class-level outcomes, adjacent separation, within-class tests and aggregate
     monotonicity diagnostics.
+
+    Attributes
+    ----------
+    classes : pandas.DataFrame
+        Observed and predicted risk by pool, with sample sizes and uncertainty bounds.
+    adjacent : pandas.DataFrame
+        Tests comparing successive ordered groups for separation.
+    within : pandas.DataFrame
+        Tests for residual heterogeneity among observations assigned to the same group.
+    summary : pandas.Series
+        Overall assessment of calibration and separation across pools.
+    subgroups : pandas.DataFrame
+        Additional classifications used to check residual differences inside each class.
     """
     classes: pd.DataFrame
     adjacent: pd.DataFrame
@@ -28,6 +41,15 @@ class ClassValidation:
 def _interval(y, binary, confidence):
     """Compute uncertainty bounds for a class proportion or continuous mean at the requested
     confidence.
+
+    Parameters
+    ----------
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    binary : bool
+        Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
+    confidence : float
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
     """
     n = len(y)
     if not n:
@@ -50,11 +72,61 @@ class HomogeneousClasses(BaseEstimator):
     Begin with quantile bins of predictions. Pool neighbouring observations when
     support or monotonicity fails, using the least increase in within-class SSE.
     Equal predictions are never separated. Breakpoints are lower-inclusive.
+
+    Parameters
+    ----------
+    parameter : str
+        Pool pd default probabilities, lgd loss rates, ccf conversion rates or ead monetary
+        exposures separately.
+    max_classes : int, default=7
+        Maximum number of ordered risk pools retained after merging.
+    min_size : int, default=30
+        Minimum number of calibration rows in a pool.
+    min_events : int, default=0
+        Minimum number of observed events required for a group.
+    prebins : int, default=40
+        Initial number of candidate intervals before pooling or selecting cut points.
+    min_gap : float, default=0.0
+        Minimum separation of adjacent group means, in response units.
+
+    Attributes
+    ----------
+    cutpoints_ : object
+        Frozen boundaries learned from development observations.
+    labels_ : array-like
+        Pool identifiers in increasing order of predicted risk.
+    merges_ : pandas.DataFrame
+        Removed thresholds, reason for each merge and increase in within-class squared error.
+    reference_ : pandas.DataFrame
+        Calibration support and estimated outcomes per frozen class.
+
+    Notes
+    -----
+    Fit pools on a calibration sample using previously produced scores. Evaluate separation and
+    within-pool heterogeneity on independent outcomes. Transform returns pool identifiers. Predict
+    returns the calibration mean of each assigned pool. A nonsignificant within-pool comparison can
+    also reflect insufficient sample size.
     """
     def __init__(self, parameter, *, max_classes=7, min_size=30, min_events=0,
                  prebins=40, min_gap=0.):
         """Set the parameter, maximum number of ordered pools, minimum support and events, initial
         quantile bins and minimum adjacent outcome gap.
+
+        Parameters
+        ----------
+        parameter : str
+            Pool pd default probabilities, lgd loss rates, ccf conversion rates or ead monetary
+            exposures separately.
+        max_classes : int, default=7
+            Maximum number of ordered risk pools retained after merging.
+        min_size : int, default=30
+            Minimum number of calibration rows in a pool.
+        min_events : int, default=0
+            Minimum number of observed events required for a group.
+        prebins : int, default=40
+            Initial number of candidate intervals before pooling or selecting cut points.
+        min_gap : float, default=0.0
+            Minimum separation of adjacent group means, in response units.
         """
         self.parameter = parameter
         self.max_classes = max_classes
@@ -66,6 +138,13 @@ class HomogeneousClasses(BaseEstimator):
     def _values(self, predicted, observed):
         """Check equal-length score and outcome vectors, enforcing the PD or EAD support when
         applicable.
+
+        Parameters
+        ----------
+        predicted : array-like
+            Model estimates paired row by row with the observed outcomes.
+        observed : array-like
+            Realized outcomes in the same order and units as the predictions.
         """
         if np.ndim(predicted) != 1 or np.shape(predicted) != np.shape(observed):
             raise ValueError("Provide one prediction and observation per row.")
@@ -80,6 +159,18 @@ class HomogeneousClasses(BaseEstimator):
         """Merge adjacent score quantiles on the calibration population until the support and
         ordering constraints hold. Store cutpoints_, labels_, reference_ and the merge history and
         return self.
+
+        Parameters
+        ----------
+        predicted : array-like
+            Model estimates paired row by row with the observed outcomes.
+        observed : array-like
+            Realized outcomes in the same order and units as the predictions.
+
+        Returns
+        -------
+        HomogeneousClasses
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         if self.parameter not in ("pd", "lgd", "ccf", "ead"):
             raise ValueError("Expected pd, lgd, ccf or ead.")
@@ -132,6 +223,17 @@ class HomogeneousClasses(BaseEstimator):
     def transform(self, predicted):
         """Assign new scores to frozen ordered classes with the learned boundary convention and no
         outcome information.
+
+        Parameters
+        ----------
+        predicted : array-like
+            Model estimates paired row by row with the observed outcomes.
+
+        Returns
+        -------
+        pandas.Series
+            Frozen grade assigned to each estimate. Grade boundaries are reused without consulting
+            new outcomes.
         """
         check_is_fitted(self, "cutpoints_")
         index, (x,) = _inputs(predicted)
@@ -142,7 +244,18 @@ class HomogeneousClasses(BaseEstimator):
         return pd.Series(self.labels_[codes], index=index, name=self.parameter + "_class")
 
     def predict(self, predicted):
-        """Return the frozen empirical estimate for each class."""
+        """Return the frozen empirical estimate for each class.
+
+        Parameters
+        ----------
+        predicted : array-like
+            Model estimates paired row by row with the observed outcomes.
+
+        Returns
+        -------
+        pandas.Series
+            Calibration mean of the assigned grade, expressed in the parameter’s original units.
+        """
         return self.transform(predicted).map(self.reference_.estimate).rename(self.parameter)
 
     def validate(self, predicted, observed, *, subgroups=None, confidence=.95, min_group=5,
@@ -153,6 +266,27 @@ class HomogeneousClasses(BaseEstimator):
         tests compare outcome distributions, with BH correction across tests.
         A separate tolerance, in outcome units, checks practical homogeneity
         using simultaneous mean intervals within each grade and factor.
+
+        Parameters
+        ----------
+        predicted : array-like
+            Model estimates paired row by row with the observed outcomes.
+        observed : array-like
+            Realized outcomes in the same order and units as the predictions.
+        subgroups : pandas.DataFrame, optional
+            Additional classifications used to check residual differences inside each class.
+        confidence : float, default=0.95
+            Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+        min_group : int, default=5
+            Minimum observations needed before reporting or fitting a separate group.
+        tolerance : float, optional
+            Largest absolute discrepancy accepted on the original measurement scale.
+
+        Returns
+        -------
+        ClassValidation
+            Calibration by grade, separation between adjacent classes and remaining subgroup
+            heterogeneity. Low support limits the power of the tests.
         """
         check_is_fitted(self, "reference_")
         index, x, y = self._values(predicted, observed)

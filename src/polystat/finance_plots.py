@@ -8,7 +8,30 @@ from .visuals import _style
 
 
 def option_plot(spots, K, T, r, sigma, option_type="call", q=0.):
-    """Select price, delta, gamma, vega, annual theta or rho against the spot."""
+    """Select price, delta, gamma, vega, annual theta or rho against the spot.
+
+    Parameters
+    ----------
+    spots : array-like
+        Trial underlying prices in the strike currency.
+    K : float or array-like
+        Exercise price per unit of the underlying.
+    T : float or array-like
+        Remaining time to expiry in years. A quarter year is 0.25.
+    r : float or array-like
+        Continuously compounded annual risk-free rate as a decimal.
+    sigma : float or array-like
+        Annualized volatility in decimals. A value of 0.20 denotes 20% per square root year.
+    option_type : str, default='call'
+        Exercise direction, call for upside or put for downside.
+    q : float or array-like, default=0.0
+        Continuous annual dividend yield as a decimal.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     spots = np.asarray(spots,float)
     if spots.ndim != 1 or len(spots) < 2 or (np.diff(spots) <= 0).any():
         raise ValueError("Provide a strictly increasing spot grid.")
@@ -30,7 +53,18 @@ def option_plot(spots, K, T, r, sigma, option_type="call", q=0.):
 
 
 def volatility_plot(quotes):
-    """Observed volatility smiles. Only valid, positive volatilities are shown."""
+    """Observed volatility smiles. Only valid, positive volatilities are shown.
+
+    Parameters
+    ----------
+    quotes : pandas.DataFrame
+        Option quotations and implied volatility estimates by strike and maturity.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure()
     valid = quotes[(quotes.IV > 0) & (quotes["T"] > 0)]
     for maturity, table in valid.sort_values("K").groupby("T"):
@@ -41,7 +75,18 @@ def volatility_plot(quotes):
 
 
 def curve_plot(curve):
-    """Plot the fitted zero curve across maturities with interactive rate inspection."""
+    """Plot the fitted zero curve across maturities with interactive rate inspection.
+
+    Parameters
+    ----------
+    curve : ZeroCurve
+        Calibrated discount and zero-rate term structure.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     t = np.linspace(0,curve.times[-1],201)
     fig = go.Figure()
     fig.add_scatter(x=t, y=curve.zero_rate(t), mode="lines", name="Courbe")
@@ -52,7 +97,20 @@ def curve_plot(curve):
 
 
 def frontier_plot(frontier, allocations=None):
-    """Add named Allocation objects to the efficient frontier."""
+    """Add named Allocation objects to the efficient frontier.
+
+    Parameters
+    ----------
+    frontier : pandas.DataFrame
+        Expected return and volatility of efficient allocations.
+    allocations : mapping, optional
+        Named portfolios with labeled component weights.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure()
     fig.add_scatter(x=frontier.volatility, y=frontier["return"], mode="lines",
                     name="Frontière", line_width=3)
@@ -65,7 +123,18 @@ def frontier_plot(frontier, allocations=None):
 
 
 def bond_sensitivity_plot(cashflows):
-    """Revalue fixed cash flows under parallel shifts of continuously compounded rates."""
+    """Revalue fixed cash flows under parallel shifts of continuously compounded rates.
+
+    Parameters
+    ----------
+    cashflows : pandas.DataFrame
+        Payment times, discounted amounts and rate sensitivity contributions.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     shifts = np.arange(-200.,201.,5.)
     prices = np.exp(-np.outer(shifts/10000, cashflows.time)) @ cashflows.pv.to_numpy()
     fig = go.Figure(go.Scatter(x=shifts,y=prices,mode="lines",name="Prix"))
@@ -75,7 +144,18 @@ def bond_sensitivity_plot(cashflows):
 
 
 def allocation_plot(allocations):
-    """Compare weights and shares of total variance across named portfolios."""
+    """Compare weights and shares of total variance across named portfolios.
+
+    Parameters
+    ----------
+    allocations : mapping
+        Named portfolios with labeled component weights.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure()
     for name,item in allocations.items():
         fig.add_bar(x=item.weights.index,y=item.weights,name=name,customdata=item.risk_contributions,
@@ -85,7 +165,18 @@ def allocation_plot(allocations):
 
 
 def backtest_plot(result):
-    """Show net growth and the actual target weights set at each decision date."""
+    """Show net growth and the actual target weights set at each decision date.
+
+    Parameters
+    ----------
+    result : BacktestResult
+        Historical growth, trading and allocation records.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[.62,.38], vertical_spacing=.07)
     for col,name in [("portfolio","Portefeuille net"), ("benchmark","Indice")]:
         if col in result.growth:

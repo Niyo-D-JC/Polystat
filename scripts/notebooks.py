@@ -4,8 +4,34 @@ import json,io,contextlib,sys
 from plotly.graph_objects import Figure
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
-def md(s): return {"cell_type":"markdown","metadata":{},"source":s.splitlines(keepends=True)}
-def code(s): return {"cell_type":"code","metadata":{},"source":s.splitlines(keepends=True),"execution_count":None,"outputs":[]}
+def md(s):
+    """Format the explanatory text as a Markdown notebook cell.
+
+    Parameters
+    ----------
+    s : str
+        Cell source as a single string with its original line breaks.
+
+    Returns
+    -------
+    dict
+        Cell record containing the source as an ordered list of lines.
+    """
+    return {"cell_type":"markdown","metadata":{},"source":s.splitlines(keepends=True)}
+def code(s):
+    """Prepare a Python cell with no prior execution count or outputs.
+
+    Parameters
+    ----------
+    s : str
+        Cell source as a single string with its original line breaks.
+
+    Returns
+    -------
+    dict
+        Cell record containing the source as an ordered list of lines.
+    """
+    return {"cell_type":"code","metadata":{},"source":s.splitlines(keepends=True),"execution_count":None,"outputs":[]}
 BOOT="""from pathlib import Path
 import sys
 ROOT = Path.cwd()
@@ -14,6 +40,20 @@ sys.path.insert(0,str(ROOT/'src'))
 from polystat import DEFAULT_RANDOM_STATE
 print('Seed:',DEFAULT_RANDOM_STATE)"""
 def create(name,title,description,cells):
+    """Execute the authored demonstration in one shared namespace and save its notebook.
+
+    Parameters
+    ----------
+    name : str
+        Output filename including its extension.
+    title : str
+        Displayed title of the study or section.
+    description : str
+        Introduction displayed below the notebook title.
+    cells : sequence
+        Ordered pairs of Markdown instructions and executable Python source. Only supply trusted
+        examples.
+    """
     doc={"cells":[md("# "+title+"\n\n"+description),code(BOOT)],"metadata":{"kernelspec":{"display_name":"Python 3","language":"python","name":"python3"},"language_info":{"name":"python","version":"3.10"}},"nbformat":4,"nbformat_minor":4}
     for prompt,source in cells: doc["cells"] += [md(prompt),code(source)]
     path=ROOT/"notebooks"/name
@@ -35,6 +75,10 @@ create("09_credit_scorecard.ipynb","Scoring credit en quelques appels","Données
 ("## 1. Partitions, ajustement et validation", """from polystat import DataPartitions,Scorecard
 import pandas as pd
 split=DataPartitions.from_csv(ROOT/'data/credit_train.csv',ROOT/'data/credit_test.csv',ROOT/'data/credit_oot.csv',target='default',id_cols=('id',),time_col='date')
+# Variante Excel avec trois feuilles déjà séparées dans le temps.
+# feuilles = pd.read_excel(ROOT / "data/credit.xlsx", sheet_name=["train", "test", "oot"],
+#                         dtype={"id": "string"}, parse_dates=["date"], engine="openpyxl")
+# split = DataPartitions(**feuilles, target="default", id_cols=("id",), time_col="date")
 card=Scorecard().fit_split(split)
 print(card.summary())
 print(pd.DataFrame({r:card.evaluate_split(r) for r in ('train','test','oot')}))"""),
@@ -55,6 +99,10 @@ create("10_robust_survival_competition.ipynb","Compétition survie robuste","Val
 ("## 1. Modèles et stress configurables", """from polystat import *
 import pandas as pd
 split=DataPartitions.from_csv(ROOT/'data/survival_train.csv',ROOT/'data/survival_test.csv',target=('duration','event'),id_cols=('id',))
+# Variante Parquet. Conserver la durée et l’indicateur de censure séparés.
+# train = pd.read_parquet(ROOT / "data/survie_train.parquet")
+# test = pd.read_parquet(ROOT / "data/survie_test.parquet")
+# split = DataPartitions(train, test, target=("duration", "event"), id_cols=("id",))
 models={'Cox':WeightedCox(),'Pair IPCW':PairwiseRanker(),'Discrete':DiscreteHazard(),'Martingale':MartingaleForest(n_estimators=60)}
 stress=(StressScenario('missing','missing',('measure__marker',)),StressScenario('marginal','marginal',('measure__marker',)),StressScenario('case_mix','case_mix',case_mix_column='patient__age'))
 exp=RobustSurvivalExperiment(SurvivalConfig(outer_folds=3,inner_folds=2,stress_repeats=1),models,stress).fit_split(split)
@@ -71,6 +119,9 @@ create("11_statistical_outputs.ipynb","Sorties statistiques et diagnostics","R-l
 ("## 1. Audit et sélection statistique", """import pandas as pd
 from polystat import DataDiagnostics,InferenceRegression,CoxInference
 train=pd.read_csv(ROOT/'data/credit_train.csv').drop(columns=['id','date'])
+# Variante CSV français avec décimales à virgule.
+# train = pd.read_csv(ROOT / "data/credit_fr.csv", sep=";", decimal=",", encoding="utf-8-sig")
+# train = train.drop(columns=["id", "date"])
 diagnostics=DataDiagnostics(train,'default')
 print(diagnostics.summary())"""),
 ("## 2. Logistique et Cox non pénalisés", """cols=['debt_ratio','delinquencies','tenure_years']
@@ -97,6 +148,10 @@ from novartis import NovartisCompetition, synthetic_novartis
 from polystat import SurvivalConfig
 train,history=synthetic_novartis(90)
 test,test_history=synthetic_novartis(14,test=True,random_state=103)
+# Variante avec les tables locales de la compétition et leurs historiques.
+# from novartis import read_split
+# train, history = read_split(ROOT / "data/competition", "train")
+# test, test_history = read_split(ROOT / "data/competition", "test")
 model=NovartisCompetition(SurvivalConfig(outer_folds=2,inner_folds=2,stress_repeats=1)).fit(train,history)
 print(model.summary())
 predictions = model.predict(test, test_history)
@@ -113,6 +168,12 @@ create("13_marches.ipynb", "Marchés et prévisions",
 ("## 1. Bougies, volumes et indicateurs", """import polystat as ps
 from polystat.demo_data import market_demo
 data = market_demo()
+# Variante hors ligne avec le CSV fourni. Une seule série de séances clôturées, en ordre chronologique.
+# import pandas as pd
+# data = pd.read_csv(ROOT / "data/starter_market.csv", parse_dates=["date"]).sort_values("date")
+# Variante Excel avec les mêmes colonnes date, open, high, low, close et volume.
+# import pandas as pd
+# data = pd.read_excel(ROOT / "data/marche.xlsx", sheet_name="Cours", parse_dates=["date"]).sort_values("date")
 result = ps.analyze_market(data, "Démo synthétique")
 print(result.disclaimer)
 print(*result.observations, sep="\\n")
@@ -136,6 +197,9 @@ print("Put américain", ps.binomial_price(*args, option_type="put", q=.01, ameri
 print("Butterfly", ps.butterfly_spread(100, 90, 100, 110, 1, .03, .20))
 display(ps.option_plot(np.linspace(60, 140, 161), 100, 1, .03, .20, "put", q=.01))"""),
 ("## 2. Cotations, volatilité implicite et interpolation", """quotes = ps.option_demo()
+# Variante locale avec les colonnes S, K, T, C et P. T est en années.
+# import pandas as pd
+# quotes = pd.read_excel(ROOT / "data/cotations.xlsx", sheet_name="Options")
 # Avec l'option yahoo, remplacer la ligne précédente par
 # quotes = ps.option_chain("AAPL", max_expiries=3)
 table = ps.Pricing(data=quotes).calculate_greeks(r=.03)
@@ -163,6 +227,10 @@ create("15_asset_management.ipynb", "Allocation et réplication d’indice",
 ("## 1. Prix synchronisés et estimation", """import polystat as ps
 import pandas as pd
 prices, benchmark = ps.portfolio_demo()
+# Variante CSV avec une colonne de prix par actif et une série d’indice aux mêmes dates.
+# cours = pd.read_csv(ROOT / "data/portefeuille.csv", index_col="date", parse_dates=["date"]).sort_index()
+# benchmark = cours.pop("indice")
+# prices = cours
 portfolio = ps.Portfolio.from_prices(prices, covariance="ledoit_wolf")
 print(portfolio.mu)
 print(portfolio.cov)"""),
@@ -187,6 +255,8 @@ create("16_credit_risk.ipynb", "Risque de crédit à 12 mois",
 ("## 1. Estimer les paramètres sur des périodes distinctes", """import pandas as pd
 import polystat as ps
 data = ps.credit_risk_demo()
+# Variante Parquet avec les mêmes champs, dont year, default, lgd, ead, drawn et limit.
+# data = ps.scan(ROOT / "data/risque.parquet").filter(ps.col("year") <= 2023).collect()
 train = data[data.year < 2022]
 cal = data[data.year == 2022]
 test = data[data.year == 2023]
@@ -242,6 +312,9 @@ import polystat as ps
 sys.path.insert(0, str(ROOT / 'examples'))
 from credit_lifetime import loans_and_macro, baseline_paths, workout_inputs, migration_example
 loans, history, macro = loans_and_macro()
+# Variante Excel. Garder les colonnes et les unités du jeu de démonstration.
+# tables = pd.read_excel(ROOT / "data/credit_cycle.xlsx", sheet_name=["Prets", "Historique", "Scenarios"])
+# loans, history, macro = tables["Prets"], tables["Historique"], tables["Scenarios"]
 decision = ps.ifrs9_stage(loans.dpd, impaired=loans.impaired,
                           initial_pd=loans.initial_risk, current_pd=loans.current_risk,
                           relative_threshold=2.)
@@ -332,6 +405,9 @@ print(footprint.by_group.round(3).to_string())
 print(scores.round(2))
 display(ps.esg_plot(scores))"""),
 ("## 4. Simuler des crues et un changement de prix du carbone", """stress, sites = stress_example(firms, year=2030, price=140., depth_factor=1.5)
+# Variante de sensibilité. Conserver le même horizon et modifier le seul prix du carbone.
+# choc, _ = stress_example(firms, year=2030, price=180., depth_factor=1.5)
+# display(choc.effects.compare(stress.effects))
 print(stress.name, stress.horizon_year, stress.source)
 print(sites[["issuer", "gross_aal", "avoided_aal", "insured_aal", "net_aal"]])
 print(stress.effects.round(4).to_string())
@@ -380,6 +456,9 @@ import polystat as ps
 sys.path.insert(0, str(ROOT/'examples'))
 from risk_study import compare, loss_bridge, climate
 run, result, train, test = compare()
+# Variante de diagnostic hors période sans utiliser les cibles de test.
+# derive = ps.covariate_shift(train, test, columns=run.features_)
+# display(derive)
 print(run.metric_, run.champion_)
 print(run.fold_info_)
 print(run.leaderboard_.round(5))

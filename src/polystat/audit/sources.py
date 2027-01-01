@@ -1,4 +1,5 @@
 """Bounded evidence ingestion and static Python, notebook and Dataiku recipe checks."""
+from ..execution import lazy_option
 import ast
 from dataclasses import dataclass, field
 import hashlib
@@ -16,7 +17,21 @@ MAX_SOURCE = 16*1024*1024
 
 
 def read_table(value, *, max_rows=250000):
-    """Read an audit table from a Polystat backend, records, CSV, Parquet, JSON or Excel."""
+    """Read an audit table from a Polystat backend, records, CSV, Parquet, JSON or Excel.
+
+    Parameters
+    ----------
+    value : object
+        Local audit file, records or table from a supported backend.
+    max_rows : int, default=250000
+        Hard limit on the locally collected result. Exceeding it raises an error instead of
+        sampling.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Locally materialized evidence in original column order subject to the row cap.
+    """
     if isinstance(value,(str,Path)):
         path = Path(value)
         ext = path.suffix.lower()
@@ -37,7 +52,21 @@ def read_table(value, *, max_rows=250000):
 
 @dataclass
 class SourceReview:
-    """Evidence inventory, located findings, observed operations and literal audit declarations."""
+    """Evidence inventory, located findings, observed operations and literal audit declarations.
+
+    Attributes
+    ----------
+    inventory : pandas.DataFrame
+        File identities, content hashes and processing status.
+    findings : pandas.DataFrame
+        Located concerns with identifiers and supporting evidence.
+    operations : pandas.DataFrame
+        Located source operations relevant to the review.
+    declarations : dict
+        Literal audit metadata supplied in the files.
+    locations : pandas.DataFrame
+        Evidence locators by declaration, file, cell and line.
+    """
     inventory: pd.DataFrame
     findings: pd.DataFrame
     operations: pd.DataFrame
@@ -46,7 +75,13 @@ class SourceReview:
 
 
 def _redacted(text):
-    """Keep executable structure, masking comments, strings and sensitive assignments before export."""
+    """Keep executable structure, masking comments, strings and sensitive assignments before export.
+
+    Parameters
+    ----------
+    text : str
+        Source text read for static inspection.
+    """
     lines = text.splitlines()
     hidden = "⟪masqué⟫"
     try:
@@ -65,7 +100,14 @@ def _redacted(text):
 
 
 def _items(inputs):
-    """Yield named bounded files from local paths or in-memory bytes, without following references."""
+    """Yield named bounded files from local paths or in-memory bytes, without following references.
+
+    Parameters
+    ----------
+    inputs : sequence
+        Local evidence files or named in-memory contents, inspected without executing submitted
+        code.
+    """
     if isinstance(inputs,(str,Path,dict)):
         inputs = [inputs]
     for item in inputs:
@@ -81,7 +123,13 @@ def _items(inputs):
 
 
 def _path(node):
-    """Extract qualified call names without evaluating expressions."""
+    """Extract qualified call names without evaluating expressions.
+
+    Parameters
+    ----------
+    node : ast.AST
+        Syntax node representing the referenced object.
+    """
     if isinstance(node,ast.Name):
         return node.id
     if isinstance(node,ast.Attribute):
@@ -92,7 +140,21 @@ def _path(node):
 
 
 def _code(text,cell,issue,operations,declare):
-    """Scan statements, flag opaque notebook magics and record line-specific review leads."""
+    """Scan statements, flag opaque notebook magics and record line-specific review leads.
+
+    Parameters
+    ----------
+    text : str
+        Source text read for static inspection.
+    cell : int
+        Notebook cell locator, omitted for a plain source file.
+    issue : callable
+        Callback recording an inspection finding or declaration.
+    operations : pandas.DataFrame
+        Located source operations relevant to the review.
+    declare : callable
+        Callback recording an inspection finding or declaration.
+    """
     if text.lstrip().startswith("%%"):
         issue(cell,1,"magic","review","Vérifier cette cellule dans son langage d’origine.")
         return False
@@ -160,12 +222,28 @@ def _code(text,cell,issue,operations,declare):
     return True
 
 
+@lazy_option
 def inspect_sources(sources):
     """Analyze .py, .ipynb and .json evidence statically. Include redacted excerpts and locators.
 
     Pass paths or a mapping of file names to bytes/text. Notebook outputs are counted
     and checked for errors only. A JSON manifest, notebook metadata.polystat_audit or
     top-level POLYSTAT_AUDIT dictionary can declare evidence. Conflicts are rejected.
+
+    Parameters
+    ----------
+    sources : sequence
+        Local evidence files or named in-memory contents, inspected without executing submitted
+        code.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+
+    Returns
+    -------
+    SourceReview
+        Source inventory, findings, detected operations, declarations and locators. Static
+        inspection cannot establish that the submitted program ran.
     """
     files,issues,calls,manifest,locations = [],[],[],{},[]
     seen = set()
@@ -179,10 +257,36 @@ def inspect_sources(sources):
         digest = hashlib.sha256(data).hexdigest()
         start = len(issues)
         def issue(cell,line,rule,status,action):
-            """Record a location and guidance, with excerpts resolved after cell parsing."""
+            """Record a location and guidance, with excerpts resolved after cell parsing.
+
+            Parameters
+            ----------
+            cell : int
+                Notebook cell locator, omitted for a plain source file.
+            line : int
+                Line number within the source file or notebook cell.
+            rule : str
+                Identifier of the static check that triggered.
+            status : str
+                Technical outcome to record for the finding.
+            action : str
+                Proposed follow-up for the reviewer.
+            """
             issues.append(dict(file=name,cell=cell,line=line,rule=rule,status=status,action=action))
         def declare(record,cell=0,line=0,pointer="$"):
-            """Accept JSON-compatible evidence only, avoiding ambiguous overrides."""
+            """Accept JSON-compatible evidence only, avoiding ambiguous overrides.
+
+            Parameters
+            ----------
+            record : mapping
+                Extracted literal declaration.
+            cell : int, default=0
+                Notebook cell locator, omitted for a plain source file.
+            line : int, default=0
+                Line number within the source file or notebook cell.
+            pointer : str, default='$'
+                Location of the declaration within a structured document.
+            """
             if not isinstance(record,dict) or not all(isinstance(k,str) for k in record):
                 raise ValueError("Audit metadata must be a mapping.")
             json.dumps(record,allow_nan=False)

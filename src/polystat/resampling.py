@@ -13,7 +13,21 @@ from .uncertainty import _indices, BootstrapResult
 
 
 def _sampler(index,random_state,clusters,block_size,periods):
-    """Sample intact individuals or moving blocks of distinct ordered dates, preserving all rows per date."""
+    """Sample intact individuals or moving blocks of distinct ordered dates, preserving all rows per date.
+
+    Parameters
+    ----------
+    index : pandas.Index
+        Row labels used to align values and restore the output order.
+    random_state : int
+        Seed for reproducible random draws with unchanged data and settings.
+    clusters : array-like
+        One sampling-unit label per row. Resample all rows of a unit together to retain dependence.
+    block_size : int
+        Length of contiguous blocks sampled together to preserve local time dependence.
+    periods : array-like
+        Ordered time labels paired with observations for block resampling.
+    """
     rng = np.random.default_rng(random_state)
     if clusters is not None:
         clusters = aligned(clusters,index,"clusters")
@@ -22,13 +36,33 @@ def _sampler(index,random_state,clusters,block_size,periods):
 
 
 def _check(draws,confidence):
-    """Check requested coverage and minimum simulation count."""
+    """Check requested coverage and minimum simulation count.
+
+    Parameters
+    ----------
+    draws : int
+        Number of attempted replications, including rejected draws.
+    confidence : float
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    """
     if not isinstance(draws,int) or draws<20 or not 0<confidence<1:
         raise ValueError("Use at least twenty replicates and a confidence level in (0,1).")
 
 
 def _summary(point,samples,confidence,draws):
-    """Calculate percentile bounds and valid counts on a common parameter index."""
+    """Calculate percentile bounds and valid counts on a common parameter index.
+
+    Parameters
+    ----------
+    point : object
+        Estimates from the original sample before resampling.
+    samples : pandas.DataFrame
+        Replicate estimates used to derive intervals and assess stability.
+    confidence : float
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    draws : int
+        Number of attempted replications, including rejected draws.
+    """
     tail = (1-confidence)/2
     table = pd.DataFrame(dict(estimate=point,mean=samples.mean(),lower=samples.quantile(tail),
                               upper=samples.quantile(1-tail),se=samples.std(),valid=samples.count(),draws=draws))
@@ -38,7 +72,19 @@ def _summary(point,samples,confidence,draws):
 
 @dataclass
 class PartitionUncertainty:
-    """Summaries, matched replicate values, class-count changes and refits rejected by constraints."""
+    """Summaries, matched replicate values, class-count changes and refits rejected by constraints.
+
+    Attributes
+    ----------
+    summary : pandas.DataFrame
+        Aggregate results across observations.
+    samples : pandas.DataFrame
+        Replicate estimates used to derive intervals and assess stability.
+    counts : pandas.DataFrame
+        Support counts recording the replicates available for each estimate.
+    failures : pandas.DataFrame
+        Record of fits that did not produce usable estimates.
+    """
     summary: pd.DataFrame
     samples: pd.DataFrame
     counts: pd.DataFrame
@@ -53,6 +99,32 @@ def selection_uncertainty(selector,X,y,*,n_resamples=100,clusters=None,block_siz
     observation when no time/group role is configured, preventing duplicated individuals
     entering both sides of the selector's internal validation. For panels supply the
     actual entity key and use a clustered or time-block design.
+
+    Parameters
+    ----------
+    selector : estimator
+        Unfitted selection rule cloned and trained in each replicate.
+    X : pandas.DataFrame
+        Predictor matrix with one row per observation. At scoring time keep the fitted column names
+        and units.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    n_resamples : int, default=100
+        Number of bootstrap samples drawn with replacement.
+    clusters : array-like, optional
+        One sampling-unit label per row. Resample all rows of a unit together to retain dependence.
+    block_size : int, optional
+        Length of contiguous blocks sampled together to preserve local time dependence.
+    periods : array-like, optional
+        Ordered time labels paired with observations for block resampling.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    BootstrapResult
+        Selection frequencies and replicate indicators per original feature. Values near one
+        indicate consistent inclusion under the resampling scheme.
     """
     _check(n_resamples,.95)
     d = as_frame(X)
@@ -94,6 +166,34 @@ def binning_uncertainty(discretizer,X,y,*,n_resamples=200,confidence=.95,cluster
     Measure WoE at a fixed observed representative of each original bin, even
     when bin counts vary. IV is the sum over the current fitted partition.
     Failed fits and counts of usable draws are exposed rather than replaced.
+
+    Parameters
+    ----------
+    discretizer : Discretizer
+        Binning specification refitted in every replicate, including its reference choice.
+    X : pandas.DataFrame
+        Predictor matrix with one row per observation. At scoring time keep the fitted column names
+        and units.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    n_resamples : int, default=200
+        Number of bootstrap samples drawn with replacement.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    clusters : array-like, optional
+        One sampling-unit label per row. Resample all rows of a unit together to retain dependence.
+    block_size : int, optional
+        Length of contiguous blocks sampled together to preserve local time dependence.
+    periods : array-like, optional
+        Ordered time labels paired with observations for block resampling.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    PartitionUncertainty
+        Replicate estimates, intervals, support and fit failures. Check support when different
+        samples yield different numbers of groups.
     """
     _check(n_resamples,confidence)
     d = as_frame(X)
@@ -111,7 +211,13 @@ def binning_uncertainty(discretizer,X,y,*,n_resamples=200,confidence=.95,cluster
                 values = values.sort_values()
             probes[c,label] = values.iloc[len(values)//2]
     def collect(model):
-        """Map one partition to common original class anchors and comparable order statistics."""
+        """Map one partition to common original class anchors and comparable order statistics.
+
+        Parameters
+        ----------
+        model : estimator
+            Model used to compute predictions for the requested sample.
+        """
         from .discretization.rules import assign
         row = {}
         for c,table in model.tables_.items():
@@ -152,6 +258,20 @@ def scenario_uncertainty(parameters,evaluate,*,confidence=.95):
     parameters contains equally weighted draws. evaluate receives a copy of one Series
     and returns a finite scalar or a named vector with a fixed schema. The reported
     range describes the supplied distribution, not a confidence guarantee.
+
+    Parameters
+    ----------
+    parameters : pandas.DataFrame
+        Joint parameter draws, one row per scenario realization.
+    evaluate : callable
+        Function mapping a single parameter draw to named numerical outputs.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+
+    Returns
+    -------
+    BootstrapResult
+        Empirical estimates and dispersion across the supplied joint parameter draws.
     """
     data = as_frame(parameters)
     if len(data)<2 or not 0<confidence<1 or data.isna().any().any():
@@ -178,6 +298,39 @@ def credit_uncertainty(estimator,training,evaluation,*,n_resamples=100,confidenc
     scenario receives (component_predictions, parameter_row) and returns aligned
     PD, LGD and EAD columns. Portfolio EL is recomputed contract by contract.
     Component means and total exposure are returned for every paired draw.
+
+    Parameters
+    ----------
+    estimator : estimator
+        Estimator implementing the fitting and prediction interface required by the study.
+    training : pandas.DataFrame
+        Development observations resampled before each component refit.
+    evaluation : pandas.DataFrame
+        Fixed scoring population used for every replication.
+    n_resamples : int, default=100
+        Number of bootstrap samples drawn with replacement.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+    clusters : array-like, optional
+        One sampling-unit label per row. Resample all rows of a unit together to retain dependence.
+    block_size : int, optional
+        Length of contiguous blocks sampled together to preserve local time dependence.
+    periods : array-like, optional
+        Ordered time labels paired with observations for block resampling.
+    scenario_draws : pandas.DataFrame, optional
+        Joint parameter draws in replicate order. Supply one row per resample when the scenario
+        function uses uncertain parameters.
+    scenario : callable, optional
+        Function of predicted components and a parameter row returning aligned stressed PD, LGD and
+        EAD.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    BootstrapResult
+        Joint draw-level PD, LGD, total EAD and loss diagnostics. Comparing total loss across
+        replicates retains dependence between components.
     """
     from .credit import expected_loss
     _check(n_resamples,confidence)
@@ -188,7 +341,15 @@ def credit_uncertainty(estimator,training,evaluation,*,n_resamples=100,confidenc
         raise ValueError("Supply a book and one joint scenario per draw when using scenario.")
     sample = _sampler(data.index,random_state,clusters,block_size,periods)
     def aggregate(model,draw):
-        """Recompute losses on aligned scenario-adjusted components, ignoring stale EL columns."""
+        """Recompute losses on aligned scenario-adjusted components, ignoring stale EL columns.
+
+        Parameters
+        ----------
+        model : estimator
+            Model used to compute predictions for the requested sample.
+        draw : object
+            Parameter row paired with this refit.
+        """
         output = model.predict(book)
         if draw is not None and scenario is not None:
             output = scenario(output.copy(),params.iloc[draw].copy())

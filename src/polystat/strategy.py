@@ -6,7 +6,23 @@ from .monitoring import covariate_shift
 
 
 def pareto_frontier(table, *, maximize, minimize):
-    """Return all nondominated rows, keeping exact ties. Every criterion must be finite."""
+    """Return all nondominated rows, keeping exact ties. Every criterion must be finite.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    maximize : sequence of str
+        Objective columns for which larger and smaller values respectively are preferred.
+    minimize : sequence of str
+        Objective columns for which larger and smaller values respectively are preferred.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Nondominated rows. No retained alternative is worse on every objective than another retained
+        alternative.
+    """
     columns = list(maximize)+list(minimize)
     if (not columns or len(set(columns))!=len(columns) or not table.index.is_unique or
             not table.columns.is_unique or table.empty):
@@ -20,7 +36,32 @@ def pareto_frontier(table, *, maximize, minimize):
 
 
 def structure(d, features, task, y, *, time=None, group=None, domain=None, history=None):
-    """Profile a training block. Conflicting replicate labels are a noise screen, not an error rate."""
+    """Profile a training block. Conflicting replicate labels are a noise screen, not an error rate.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    features : sequence of str
+        Names of the variables to use, in design order.
+    task : str
+        Statistical problem determining the response format, fitting procedure and metrics.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    time : str, optional
+        Time, grouping, population and longitudinal roles used to diagnose dependence.
+    group : str, optional
+        Time, grouping, population and longitudinal roles used to diagnose dependence.
+    domain : str, optional
+        Time, grouping, population and longitudinal roles used to diagnose dependence.
+    history : str, optional
+        Time, grouping, population and longitudinal roles used to diagnose dependence.
+
+    Returns
+    -------
+    pandas.Series
+        Development-sample diagnostics for choosing candidate methods and split policies.
+    """
     x = d[features]
     n, p = x.shape
     numeric = x.select_dtypes(include="number")
@@ -59,7 +100,20 @@ def structure(d, features, task, y, *, time=None, group=None, domain=None, histo
 
 
 def complexity(fitted, n_features):
-    """Count active weights or tree nodes. Transparency tiers are heuristics, not measured fidelity."""
+    """Count active weights or tree nodes. Transparency tiers are heuristics, not measured fidelity.
+
+    Parameters
+    ----------
+    fitted : estimator
+        Trained candidate for which complexity is estimated.
+    n_features : int
+        Width of the design presented to the estimator.
+
+    Returns
+    -------
+    tuple
+        Estimated size and interpretability proxies for relative candidate comparisons.
+    """
     model = fitted.steps[-1][1] if hasattr(fitted,"steps") else fitted
     if hasattr(model,"coef_"):
         return float(np.count_nonzero(model.coef_)),1.
@@ -78,6 +132,13 @@ def _score_uncertainty(study,source):
 
     Aggregate loss influences by independent entity or date when available.
     Concordance is pairwise, so survival retains the descriptive between-fold error.
+
+    Parameters
+    ----------
+    study : AutoCompetition
+        Candidate study containing common folds, models and comparison metrics.
+    source : object
+        Source sample or score history underlying the comparison.
     """
     clean = study.scores_.loc[study.scores_.scenario.eq("clean")]
     if study.task_=="survival":
@@ -111,7 +172,24 @@ def _score_uncertainty(study,source):
 
 
 def compare_strategies(study, records, deployment, source):
-    """Rank fold-level solutions and choose a normalized minimax compromise if explicitly requested."""
+    """Rank fold-level solutions and choose a normalized minimax compromise if explicitly requested.
+
+    Parameters
+    ----------
+    study : AutoCompetition
+        Candidate study containing common folds, models and comparison metrics.
+    records : object
+        Validation measurements for the competing procedures.
+    deployment : pandas.DataFrame
+        Representative sample of the destination population.
+    source : object
+        Source sample or score history underlying the comparison.
+
+    Returns
+    -------
+    str
+        Winning candidate identifier under the configured objective or Pareto rule.
+    """
     measured = pd.DataFrame(records).groupby("model").mean(numeric_only=True)
     table = study.leaderboard_[["clean","stressed","worst","dispersion"]].join(measured)
     table["uncertainty"] = _score_uncertainty(study,source)

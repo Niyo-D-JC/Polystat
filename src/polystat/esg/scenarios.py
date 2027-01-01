@@ -8,7 +8,22 @@ from .data import _fields, _numeric
 
 
 def damage_curve(intensity, knots, fractions):
-    """Piecewise linear vulnerability curve. Refuse extrapolation beyond known intensities."""
+    """Piecewise linear vulnerability curve. Refuse extrapolation beyond known intensities.
+
+    Parameters
+    ----------
+    intensity : float or array-like
+        Physical severity of each event in the same units as the curve knots.
+    knots : array-like
+        Increasing intensity levels defining the interpolation grid.
+    fractions : array-like
+        Damage ratios in [0, 1] corresponding to the knots.
+
+    Returns
+    -------
+    float or array-like
+        Fraction of asset value damaged at each requested physical intensity.
+    """
     x, y, z = (np.asarray(a, float) for a in (knots, fractions, intensity))
     if (x.ndim != 1 or len(x) < 2 or x.shape != y.shape or not np.isfinite([x, y]).all()
             or (np.diff(x) <= 0).any() or (np.diff(y) < 0).any() or y[0] < 0 or y[-1] > 1
@@ -26,6 +41,37 @@ def physical_risk(data, *, id_col, site_col, hazard_col, value_col, probability_
 
     One annual event per site/peril, fixed conditional damage. Use separate rows
     only for additive losses. The policy cap applies to the payout per event.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    site_col : str
+        Physical location identifier linking assets to hazard observations.
+    hazard_col : str
+        Hazard type selecting the applicable vulnerability curve.
+    value_col : str
+        Value at risk in monetary units before the shock.
+    probability_col : str
+        Annual occurrence or exceedance probability, expressed as a fraction.
+    damage_col : str
+        Fraction of asset value destroyed by the event before mitigation.
+    adaptation_col : str, optional
+        Fraction of damage avoided through protective measures.
+    insured_col : str, optional
+        Share of eligible loss covered by insurance.
+    deductible_col : str, optional
+        Uninsured first-loss amount in the asset currency.
+    limit_col : str, optional
+        Upper bound on insurance compensation in currency units.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Physical loss, mitigation and insurance amounts by exposure under the specified hazard
+        assumptions.
     """
     optional = [adaptation_col, insured_col, deductible_col, limit_col]
     keys = [id_col, site_col, hazard_col]
@@ -37,6 +83,15 @@ def physical_risk(data, *, id_col, site_col, hazard_col, value_col, probability_
     def amount(key, default=0., high=None):
         """Resolve a physical-risk input or its default and check nonnegative values against the
         permitted maximum.
+
+        Parameters
+        ----------
+        key : str
+            Source field to read and validate.
+        default : float, default=0.0
+            Fallback value for an omitted optional input.
+        high : float, optional
+            Largest allowed observation on the original scale.
         """
         return default if key is None else _numeric(data[key], low=0, high=high)
 
@@ -57,6 +112,19 @@ def exceedance_aal(probabilities, losses):
 
     Use annual aggregate loss quantiles, ordered by increasing exceedance
     probability from zero to one. Piecewise linear interpolation between knots.
+
+    Parameters
+    ----------
+    probabilities : array-like
+        Annual exceedance probabilities paired with the loss levels.
+    losses : array-like
+        Monetary losses at the corresponding return periods.
+
+    Returns
+    -------
+    float
+        Expected annual loss from the area under the loss-exceedance curve, in monetary units per
+        year.
     """
     if (isinstance(probabilities, pd.Series) and isinstance(losses, pd.Series)
             and not probabilities.index.equals(losses.index)):
@@ -75,6 +143,25 @@ class ClimateSensitivity:
 
     Positive sensitivities imply deterioration for positive net costs. Default zero
     means that the channel is switched off. Spread sensitivity is in basis points.
+
+    Attributes
+    ----------
+    pd_log_odds : float | str, default=0.0
+        Increase in default log odds per unit of incremental cost divided by revenue.
+    lgd : float | str, default=0.0
+        Additive increase in the corresponding decimal risk parameter per unit cost ratio.
+    ccf : float | str, default=0.0
+        Additive increase in the corresponding decimal risk parameter per unit cost ratio.
+    log_ead : float | str, default=0.0
+        Change in log exposure per unit cost ratio.
+    log_recovery : float | str, default=0.0
+        Sensitivity of the reduction in log recoveries to the incremental cost ratio.
+    log_spot : float | str, default=0.0
+        Sensitivity of the reduction in log equity value to the incremental cost ratio.
+    spread_bps : float | str, default=0.0
+        Credit-spread widening in basis points per unit cost ratio.
+    volatility : float | str, default=0.0
+        Additive annual volatility shift in decimal units per unit cost ratio.
     """
     pd_log_odds: float | str = 0.
     lgd: float | str = 0.
@@ -90,6 +177,17 @@ class ClimateSensitivity:
 class ClimateStress:
     """Hold exposure-level climate shocks and aggregated impacts for reuse by risk and valuation
     modules.
+
+    Attributes
+    ----------
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+    horizon_year : int
+        Calendar year to which the shock applies.
+    source : str
+        Scenario origin, version or assumption identifier retained for traceability.
+    effects : pandas.DataFrame
+        Annual cost ratios and translated credit and market shocks indexed by issuer.
     """
     name: str
     horizon_year: int
@@ -97,7 +195,18 @@ class ClimateStress:
     effects: pd.DataFrame
 
     def align(self, issuers):
-        """One-to-many join preserving position order. Never fill gaps with zero shocks."""
+        """One-to-many join preserving position order. Never fill gaps with zero shocks.
+
+        Parameters
+        ----------
+        issuers : array-like
+            Issuer keys in the exact row order required by the receiving portfolio.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Issuer effects in the order of the requested exposure keys, including repeated issuers.
+        """
         ids = pd.Index(issuers)
         missing = ids.difference(self.effects.index, sort=False)
         if ids.hasnans or not self.effects.index.is_unique or len(missing):
@@ -115,6 +224,51 @@ def climate_stress(data, *, name, horizon_year, source, sensitivity, id_col, rev
     Prices per tonne and sensitivities can be scalars or names of issuer-specific
     columns. Omitted channels are off, missing observations in active channels fail.
     Carbon uses covered tonnes, not attributed portfolio emissions.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+    horizon_year : int
+        Calendar year to which the shock applies.
+    source : str
+        Scenario origin, version or assumption identifier retained for traceability.
+    sensitivity : ClimateSensitivity
+        Translation coefficients per unit incremental cost relative to revenue.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    revenue_col : str
+        Annual issuer revenue in the currency used for costs and exposure.
+    emissions_col : str, optional
+        Annual covered issuer emissions in tonnes of CO2 equivalent.
+    carbon_price : float or str, optional
+        Scenario and reference currency costs per tonne respectively.
+    base_price : float or str, optional
+        Scenario and reference currency costs per tonne respectively.
+    abatement_col : str, optional
+        Fraction of covered emissions avoided under the scenario.
+    pass_through_col : str, optional
+        Fraction of additional carbon costs passed to customers.
+    transition_cost_col : str, optional
+        Additional annual transition spending in revenue currency.
+    physical_col : str, optional
+        Annual physical loss under the scenario and baseline respectively.
+    base_physical_col : str, optional
+        Annual physical loss under the scenario and baseline respectively.
+    chronic_cost_col : str, optional
+        Annual cost of persistent physical changes.
+    social_cost_col : str, optional
+        Incremental annual cost assigned to social risk.
+    governance_cost_col : str, optional
+        Incremental annual cost assigned to governance risk.
+
+    Returns
+    -------
+    ClimateStress
+        Annual cost changes and risk shocks keyed by issuer. Review the horizon, source and response
+        coefficients before applying them to a portfolio.
     """
     if (not isinstance(sensitivity, ClimateSensitivity) or not isinstance(horizon_year, (int, np.integer))
             or not 1 <= horizon_year <= 9999 or not all(isinstance(s, str) and s.strip() for s in (name, source))):
@@ -135,7 +289,17 @@ def climate_stress(data, *, name, horizon_year, source, sensitivity, id_col, rev
     out = pd.DataFrame(index=frame.index)
 
     def column(key, low=None, high=None):
-        """Read a mapped climate input column and enforce the requested numeric bounds."""
+        """Read a mapped climate input column and enforce the requested numeric bounds.
+
+        Parameters
+        ----------
+        key : str
+            Source field to read and validate.
+        low : float, optional
+            Smallest allowed observation on the original scale.
+        high : float, optional
+            Largest allowed observation on the original scale.
+        """
         if key is None:
             return 0.
         if key not in frame:
@@ -143,7 +307,15 @@ def climate_stress(data, *, name, horizon_year, source, sensitivity, id_col, rev
         return _numeric(frame[key], low=low, high=high)
 
     def parameter(x, low=None):
-        """Resolve a scalar or exposure-level sensitivity and enforce its optional lower limit."""
+        """Resolve a scalar or exposure-level sensitivity and enforce its optional lower limit.
+
+        Parameters
+        ----------
+        x : float or str
+            Scalar assumption or field name providing a value for each issuer.
+        low : float, optional
+            Smallest allowed observation on the original scale.
+        """
         if isinstance(x, str):
             return column(x, low)
         if not np.isscalar(x) or not np.isfinite(x) or (low is not None and x < low):

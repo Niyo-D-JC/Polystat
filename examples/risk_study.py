@@ -7,6 +7,14 @@ import polystat as ps
 
 
 def populations():
+    """Create chronological credit cohorts with a change in coverage and missingness.
+
+    Returns
+    -------
+    tuple
+        Pre-2022 development sample, 2022 reference sample and 2023 monitoring population in that
+        order.
+    """
     d = ps.credit_risk_demo(5400)
     d["facility"] = np.arange(len(d))
     later = d.year == 2023
@@ -16,11 +24,22 @@ def populations():
 
 
 def compare():
+    """Compare PD estimators, calibrate homogeneous groups and validate frozen scores.
+
+    Returns
+    -------
+    tuple
+        Competition study, independent validation result, development observations and final test
+        observations.
+    """
     train, ref, test = populations()
     fields = ["usage", "overdue", "segment", "coverage"]
     run = ps.AutoCompetition("default", features=fields, time_col="year", folds=3,
                              adapt=True, repeats=2)
     run.fit(train, deployment=ref[fields])
+    # Diagnostic complémentaire sans utiliser les défauts de la période de test.
+    # derive = ps.lazy.covariate_shift(train, test, columns=fields, bins=10)
+    # print(derive.collect())
     for frame in (ref, test):
         frame["risk"] = run.predict(frame)
     scale = ps.HomogeneousClasses("pd", min_events=5).fit(ref.risk, ref.default)
@@ -31,6 +50,13 @@ def compare():
 
 
 def loss_bridge():
+    """Reconcile a simulated change in credit losses between two portfolio snapshots.
+
+    Returns
+    -------
+    Attribution
+        Signed contributions by contract and driver including changes in portfolio composition.
+    """
     opening = pd.DataFrame(dict(key=list("ABCD"), pd=[.04, .02, .01, .08], lgd=[.4, .6, .35, .3],
                                 ead=[2e6, 1e6, 2e6, 5e5]))
     closing = pd.DataFrame(dict(key=list("ACDE"), pd=[.07, .015, .07, .025], lgd=[.42, .3, .32, .35],
@@ -41,6 +67,13 @@ def loss_bridge():
 
 
 def climate():
+    """Evaluate the financial transmission of synthetic climate scenarios.
+
+    Returns
+    -------
+    tuple
+        Portfolio stress results and issuer-level accounting impacts across scenarios.
+    """
     firms = pd.DataFrame(dict(id=["A", "B"], sector=["Metal", "Power"], sales=[5e7, 9e7],
         tons=[35000, 80000], passed=[.35, .4], cost=[100000, 170000], profit=[6e6, 12e6],
         debt=[1.2e7, 2.4e7], interest=[1e6, 3e6], risk=[.02, .04], net=[250000, 330000], base=[1e5, 2e5]))
@@ -71,6 +104,14 @@ def climate():
 
 
 def risk_report():
+    """Assemble model comparison, loss attribution and climate sensitivity in a single review.
+
+    Returns
+    -------
+    tuple
+        RiskReport, fitted competition and the development and evaluation samples used in the
+        demonstration.
+    """
     study, validation, train, test = compare()
     stress, accounts = climate()
     report = ps.RiskReport.from_validation(validation, title="Polystat | Revue de portefeuille",
@@ -84,6 +125,18 @@ def risk_report():
 
 
 def build(root):
+    """Export the local study and verify predictions after saving and restoring a revision.
+
+    Parameters
+    ----------
+    root : str or Path
+        Local project or competition directory containing the required input files.
+
+    Returns
+    -------
+    dict
+        Report paths keyed by format. The demonstration also creates a local registry revision.
+    """
     report, study, train, test = risk_report()
     paths = report.bundle(Path(root)/"reports", "Polystat_Risques")
     store = ps.WorkRegistry(Path(root)/".polystat")
@@ -92,6 +145,10 @@ def build(root):
                          parameters={"features": study.features_, "seed": study.random_state,
                                      "champion": study.champion_}, artifacts={p.name: p for p in paths.values()})
     restored = store.load("credit-demo", version, trusted=True)
+    # Comparer deux versions locales après avoir relevé leurs identifiants dans l’historique.
+    # historique = store.history("credit-demo")
+    # if len(historique) >= 2:
+    #     print(store.compare("credit-demo", *historique.revision.tail(2)))
     np.testing.assert_allclose(study.predict(test), restored.predict(test))
     return paths
 

@@ -1,4 +1,5 @@
 """Optional Dataiku DSS recipe adapter. No Dataiku import at package import time."""
+from ..execution import lazy_option
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
@@ -9,7 +10,15 @@ from .sources import MAX_SOURCE
 
 
 def _resolve(value,kind):
-    """Resolve DSS dataset or folder names lazily, or use supplied API objects."""
+    """Resolve DSS dataset or folder names lazily, or use supplied API objects.
+
+    Parameters
+    ----------
+    value : str or DSS object
+        Flow object name or a previously resolved DSS handle.
+    kind : str
+        Category identifying the object or evidence type.
+    """
     if not isinstance(value,str):
         return value
     try:
@@ -20,7 +29,16 @@ def _resolve(value,kind):
 
 
 def _dataset(dataset,max_rows):
-    """Read bounded DSS batches without silently sampling or truncating the evaluation table."""
+    """Read bounded DSS batches without silently sampling or truncating the evaluation table.
+
+    Parameters
+    ----------
+    dataset : str or DSS object
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    max_rows : int
+        Hard limit on the locally collected result. Exceeding it raises an error instead of
+        sampling.
+    """
     node = _resolve(dataset,"Dataset")
     frames,total = [],0
     for frame in node.iter_dataframes(chunksize=min(max_rows+1,10000)):
@@ -34,7 +52,15 @@ def _dataset(dataset,max_rows):
 
 
 def _sources(folder,paths):
-    """Read only explicitly named evidence from a possibly remote, non-seekable managed folder."""
+    """Read only explicitly named evidence from a possibly remote, non-seekable managed folder.
+
+    Parameters
+    ----------
+    folder : str or DSS object
+        Managed folder identifier or DSS folder handle with the required access.
+    paths : sequence
+        Explicit paths inside the evidence folder. Only the listed files are read.
+    """
     node = _resolve(folder,"Folder")
     evidence = {}
     if isinstance(paths,str):
@@ -56,7 +82,15 @@ def _sources(folder,paths):
 
 
 def _write(dataset,frame):
-    """Serialize heterogeneous audit evidence and interval bounds to DSS-compatible strings."""
+    """Serialize heterogeneous audit evidence and interval bounds to DSS-compatible strings.
+
+    Parameters
+    ----------
+    dataset : str or DSS object
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    """
     copy = frame.copy()
     for c in ("value","target","limit","reported_target","reported_limit"):
         if c in copy:
@@ -65,6 +99,7 @@ def _write(dataset,frame):
     _resolve(dataset,"Dataset").write_with_schema(copy)
 
 
+@lazy_option
 def audit_dataiku(audit,*,validation=None,development=None,population=None,exercises=None,
                   evidence_folder=None,paths=(),findings_output=None,backtests_output=None,
                   report_folder=None,report_path="audit.html",max_rows=250000,**options):
@@ -73,6 +108,45 @@ def audit_dataiku(audit,*,validation=None,development=None,population=None,exerc
     All outputs are opt-in. Writing with schema replaces the specified output dataset.
     Use separate DSS input and output nodes. Submitted code is read as evidence only.
     report_folder is a managed folder, possibly on remote storage.
+
+    Parameters
+    ----------
+    audit : ModelAudit
+        Audit configuration defining roles, tolerances and policies.
+    validation : str or DSS object, optional
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    development : str or DSS object, optional
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    population : str or DSS object, optional
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    exercises : str or DSS object, optional
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    evidence_folder : str or DSS object, optional
+        Managed folder identifier or DSS folder handle with the required access.
+    paths : sequence, default=()
+        Explicit paths inside the evidence folder. Only the listed files are read.
+    findings_output : str or DSS object, optional
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    backtests_output : str or DSS object, optional
+        Named DSS dataset or dataset handle for the corresponding Flow input or output.
+    report_folder : str or DSS object, optional
+        Managed folder identifier or DSS folder handle with the required access.
+    report_path : str, default='audit.html'
+        Relative destination of the exported HTML in the report folder.
+    max_rows : int, default=250000
+        Hard limit on the locally collected result. Exceeding it raises an error instead of
+        sampling.
+    lazy : bool, default=False
+        Pass True to return a deferred plan. Call collect() to execute it and obtain the result
+        described below.
+    **options : dict
+        Additional keyword arguments for ModelAudit.run.
+
+    Returns
+    -------
+    AuditResult
+        Computed review, including evidence and threshold checks. Only explicitly configured output
+        destinations receive data.
     """
     if not isinstance(max_rows,int) or not 1<=max_rows<=250000:
         raise ValueError("Choose a local budget between 1 and 250000 rows.")

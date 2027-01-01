@@ -14,6 +14,7 @@ from starter_notebooks import build
 
 
 def main():
+    """Regenerate the synthetic starter examples and verify their independent execution."""
     os.environ["PYTHONPATH"] = str(ROOT / "src") + os.pathsep + os.getenv("PYTHONPATH", "")
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     passed = []

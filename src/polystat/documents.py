@@ -14,6 +14,13 @@ NAVY, TEAL, SKY, PALE, INK, WHITE = "122F49", "00766B", "D6E6F0", "F0F6FA", "183
 def _excerpt(page, rows=8):
     """Extract a compact table preview with no more than the requested number of rows for paginated
     reports.
+
+    Parameters
+    ----------
+    page : ReportPage
+        Report section being condensed for the chosen document format.
+    rows : int, default=8
+        Maximum number of displayed records.
     """
     data = page.display.iloc[:rows, :6]
     header = [str(c) for c in data]
@@ -22,19 +29,40 @@ def _excerpt(page, rows=8):
 
 
 def _note(page, n):
-    """Describe the size of the displayed excerpt relative to the page's full diagnostic table."""
+    """Describe the size of the displayed excerpt relative to the page's full diagnostic table.
+
+    Parameters
+    ----------
+    page : ReportPage
+        Report section being condensed for the chosen document format.
+    n : int
+        Number of observations.
+    """
     return f"Synthèse · {n} lignes sur {len(page.display)}    /    Détail dans les éditions HTML et Excel"
 
 
 def _excel(report, path):
     """Write report pages and their full tables to the target Excel workbook, preserving numeric
     cells.
+
+    Parameters
+    ----------
+    report : RiskReport
+        Prepared sections to render in document order.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
     """
     with pd.ExcelWriter(path, engine="xlsxwriter", engine_kwargs={"options":{
             "strings_to_urls": False, "strings_to_formulas": False}}) as writer:
         w = writer.book
         def style(**kwargs):
-            """Create a workbook-owned cell format from the supplied presentation settings."""
+            """Create a workbook-owned cell format from the supplied presentation settings.
+
+            Parameters
+            ----------
+            **kwargs : dict
+                Named arguments forwarded to the underlying operation.
+            """
             return w.add_format(dict(font_name="Calibri", valign="vcenter", **kwargs))
         title = style(font_size=17, bold=True, font_color=WHITE, bg_color=NAVY)
         head = style(font_size=11, bold=True, font_color=WHITE, bg_color=TEAL)
@@ -104,7 +132,15 @@ def _excel(report, path):
 
 
 def _word(report, path):
-    """Render the risk review as a Word document with page headings, key facts and table excerpts."""
+    """Render the risk review as a Word document with page headings, key facts and table excerpts.
+
+    Parameters
+    ----------
+    report : RiskReport
+        Prepared sections to render in document order.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    """
     from docx import Document
     from docx.shared import Pt, Cm, RGBColor
     from docx.oxml import OxmlElement
@@ -152,7 +188,15 @@ def _word(report, path):
 
 
 def _pdf(report, path):
-    """Build a paginated PDF risk review from the report's facts, narrative and diagnostic excerpts."""
+    """Build a paginated PDF risk review from the report's facts, narrative and diagnostic excerpts.
+
+    Parameters
+    ----------
+    report : RiskReport
+        Prepared sections to render in document order.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    """
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
@@ -163,11 +207,30 @@ def _pdf(report, path):
     def para(text, size=10, color=INK, bold=False):
         """Create a styled PDF paragraph with escaped text and the requested type size, color and
         emphasis.
+
+        Parameters
+        ----------
+        text : str
+            Text content to typeset.
+        size : float, default=10
+            Font size in points.
+        color : str, default=INK
+            Foreground or background color used by the renderer.
+        bold : bool, default=False
+            Use a bold font for emphasis.
         """
         return Paragraph(escape(str(text)), ParagraphStyle("body", fontName="Helvetica-Bold" if bold else "Helvetica",
                          textColor=rgb(color), fontSize=size, leading=size*1.28))
     def frame(c, doc):
-        """Draw recurring page furniture and pagination on the supplied PDF canvas."""
+        """Draw recurring page furniture and pagination on the supplied PDF canvas.
+
+        Parameters
+        ----------
+        c : object
+            PDF canvas being drawn.
+        doc : object
+            PDF document holding page size and current position.
+        """
         c.setFillColor(rgb(NAVY))
         c.rect(0, height-47, width, 47, stroke=0, fill=1)
         c.setFont("Helvetica-Bold", 11)
@@ -208,7 +271,15 @@ def _pdf(report, path):
 
 
 def _slides(report, path):
-    """Render the risk report as editable PowerPoint slides containing highlights and compact tables."""
+    """Render the risk report as editable PowerPoint slides containing highlights and compact tables.
+
+    Parameters
+    ----------
+    report : RiskReport
+        Prepared sections to render in document order.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+    """
     from pptx import Presentation
     from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
@@ -219,6 +290,27 @@ def _slides(report, path):
     def box(x, y, w, h, text, size, color=INK, bg=WHITE, bold=False):
         """Position a styled editable text box using slide coordinates and the supplied foreground
         and background colors.
+
+        Parameters
+        ----------
+        x : float
+            Box position or extent in the coordinate system of the slide.
+        y : float
+            Box position or extent in the coordinate system of the slide.
+        w : float
+            Box position or extent in the coordinate system of the slide.
+        h : float
+            Box position or extent in the coordinate system of the slide.
+        text : str
+            Text content to typeset.
+        size : float
+            Font size in points.
+        color : str, default=INK
+            Foreground or background color used by the renderer.
+        bg : str, default=WHITE
+            Foreground or background color used by the renderer.
+        bold : bool, default=False
+            Use a bold font for emphasis.
         """
         shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
         shape.fill.solid()

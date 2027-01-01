@@ -12,7 +12,19 @@ COLORS = [BLUE, TEAL, GOLD, ROSE, "#7656a7", "#3682af", "#895231"]
 
 
 def _style(fig, title, height=390, legend=False):
-    """Apply shared Plotly typography, height and legend settings and return the configured figure."""
+    """Apply shared Plotly typography, height and legend settings and return the configured figure.
+
+    Parameters
+    ----------
+    fig : object
+        Plotly figure to style.
+    title : str
+        Heading shown above the result.
+    height : int, default=390
+        Figure height in pixels.
+    legend : bool, default=False
+        Display trace labels in a legend.
+    """
     fig.update_layout(
         template="none", title=dict(text=title, x=.04, font_size=16),
         colorway=COLORS, height=height, showlegend=legend,
@@ -27,7 +39,20 @@ def _style(fig, title, height=390, legend=False):
 
 
 def missingness(profile_table, top=20):
-    """Return an interactive plot of the largest missing fractions in a predictor profile."""
+    """Return an interactive plot of the largest missing fractions in a predictor profile.
+
+    Parameters
+    ----------
+    profile_table : pandas.DataFrame
+        Per-variable counts and missing fractions produced by profile.
+    top : int, default=20
+        Maximum number of ranked entries to display.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     z = profile_table.nlargest(top, "missing_fraction").sort_values("missing_fraction")
     fig = go.Figure(go.Bar(x=z.missing_fraction, y=z.index.astype(str), orientation="h",
                            marker_color=TEAL, texttemplate="%{x:.1%}", textposition="outside",
@@ -37,7 +62,20 @@ def missingness(profile_table, top=20):
 
 
 def importance_plot(table, top=15):
-    """Show the leading predictor importance estimates in an interactive Plotly figure."""
+    """Show the leading predictor importance estimates in an interactive Plotly figure.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    top : int, default=15
+        Maximum number of ranked entries to display.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     z = table.head(top).sort_values("mean_drop")
     fig = go.Figure(go.Bar(x=z.mean_drop, y=z.feature.astype(str), orientation="h",
                            marker_color=np.where(z.mean_drop >= 0, TEAL, ROSE).tolist(),
@@ -49,7 +87,25 @@ def importance_plot(table, top=15):
 
 
 def _intervals(z, point, low, high, reference, title, label):
-    """Plot labeled point estimates with asymmetric confidence limits and a reference line."""
+    """Plot labeled point estimates with asymmetric confidence limits and a reference line.
+
+    Parameters
+    ----------
+    z : pandas.DataFrame
+        Estimate table with lower and upper confidence limits.
+    point : str
+        Estimate, lower-limit and upper-limit field names respectively.
+    low : str
+        Estimate, lower-limit and upper-limit field names respectively.
+    high : str
+        Estimate, lower-limit and upper-limit field names respectively.
+    reference : float
+        Null-effect coordinate shown as a reference line.
+    title : str
+        Heading shown above the result.
+    label : str
+        Human-readable identifier used in tables and diagnostic messages.
+    """
     x = z[point]
     fig = go.Figure(go.Scatter(
         x=x, y=z.index.astype(str), mode="markers",
@@ -64,7 +120,22 @@ def _intervals(z, point, low, high, reference, title, label):
 
 
 def coefficient_plot(table, top=18, odds=False):
-    """Plot fitted coefficients and interval estimates on the raw or exponentiated odds scale."""
+    """Plot fitted coefficients and interval estimates on the raw or exponentiated odds scale.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    top : int, default=18
+        Maximum number of ranked entries to display.
+    odds : bool, default=False
+        Show exponentiated coefficients and confidence limits on the odds-ratio scale.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     z = table.loc[table.estimate.abs().nlargest(top).index].sort_values("estimate")
     if odds:
         fig = _intervals(z, "odds_ratio", "OR_lower", "OR_upper", 1, "Coefficient intervals", "Odds ratio (log scale)")
@@ -73,7 +144,18 @@ def coefficient_plot(table, top=18, odds=False):
 
 
 def survival_bootstrap_plot(table):
-    """Compare concordance point estimates and bootstrap limits interactively."""
+    """Compare concordance point estimates and bootstrap limits interactively.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     return _intervals(table.sort_values("score"), "score", "CI_lower", "CI_upper", .5,
                       "Conditional bootstrap", "C-index")
 
@@ -81,6 +163,18 @@ def survival_bootstrap_plot(table):
 def roc_pr_plot(y, p):
     """Build linked ROC and precision–recall panels for binary outcomes and predicted event
     probabilities.
+
+    Parameters
+    ----------
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    p : array-like
+        Event probabilities in observation order. Larger values indicate higher risk.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
     """
     fpr, tpr, _ = roc_curve(y, p)
     precision, recall, _ = precision_recall_curve(y, p)
@@ -97,7 +191,22 @@ def roc_pr_plot(y, p):
 
 
 def bin_plot(table, bin_col, title="Risk grade profile"):
-    """Display risk-bin support and event rates with their available uncertainty bounds."""
+    """Display risk-bin support and event rates with their available uncertainty bounds.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    bin_col : str
+        Name of the group or grade field on the categorical axis.
+    title : str, default='Risk grade profile'
+        Heading shown above the result.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     z = table
     x = z[bin_col].astype(str)
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=.09)
@@ -113,7 +222,20 @@ def bin_plot(table, bin_col, title="Risk grade profile"):
 
 
 def stability_plot(table, bin_col):
-    """Plot changes in observed risk by bin and evaluation period."""
+    """Plot changes in observed risk by bin and evaluation period.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    bin_col : str
+        Name of the group or grade field on the categorical axis.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure()
     for label, z in table.groupby(bin_col, sort=True):
         z = z.sort_values("period")
@@ -124,7 +246,18 @@ def stability_plot(table, bin_col):
 
 
 def stress_heatmap(table):
-    """Display a scenario-by-model score matrix with interactive cell values."""
+    """Display a scenario-by-model score matrix with interactive cell values.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure(go.Heatmap(
         x=table.columns.astype(str), y=table.index.astype(str), z=table.to_numpy(float),
         colorscale="YlGnBu", zmin=.4, zmax=max(.8, np.nanmax(table.to_numpy(float))),
@@ -136,7 +269,20 @@ def stress_heatmap(table):
 
 
 def ale_plot(table, feature):
-    """Show the accumulated local effect curve for a selected predictor."""
+    """Show the accumulated local effect curve for a selected predictor.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Input table with the labels used to locate columns.
+    feature : str
+        Original predictor whose marginal influence is summarized.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure(go.Scatter(x=table.value, y=table.ALE, mode="lines+markers", name="ALE", line_color=TEAL))
     fig.update_xaxes(title=feature)
     fig.update_yaxes(title="Centered effect")
@@ -146,6 +292,21 @@ def ale_plot(table, feature):
 def km_by_risk(y, risk, groups=4):
     """Stratify paired duration/event observations by risk quantiles and plot Kaplan–Meier survival
     estimates.
+
+    Parameters
+    ----------
+    y : 2D array-like
+        Two columns in order, positive follow-up duration and event flag (1 observed, 0
+        right-censored).
+    risk : array-like
+        Predicted risk in outcome order. Higher values indicate earlier events.
+    groups : int, default=4
+        Number of risk strata used to display the survival curves.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
     """
     t, e = survival_target(y)
     z = pd.qcut(np.asarray(risk), groups, duplicates="drop")

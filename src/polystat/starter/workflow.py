@@ -20,6 +20,21 @@ from ..monitoring import covariate_shift
 class StarterSplit:
     """Store independent development, calibration and validation blocks with inner fold positions and
     an audit of retained samples.
+
+    Attributes
+    ----------
+    development : pandas.DataFrame
+        Sample used to estimate the model, kept separate from independent validation.
+    calibration : pandas.DataFrame
+        Held-out rows used for recalibration or uncertainty estimation.
+    validation : pandas.DataFrame
+        Held-out observations used to evaluate a frozen model.
+    cv : list
+        Cross-validation settings for the development sample.
+    folds : int
+        Number of validation splits recorded in the starter plan.
+    audit : pandas.DataFrame
+        Split sizes and evidence of temporal or group separation.
     """
     development: pd.DataFrame
     calibration: pd.DataFrame
@@ -30,7 +45,23 @@ class StarterSplit:
 
 
 def prepare_starter(data, plan, *, scoring=False):
-    """Preserve original row IDs. Only apply cohort restrictions to labelled rows."""
+    """Preserve original row IDs. Only apply cohort restrictions to labelled rows.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    scoring : bool, default=False
+        Accept a scoring table without requiring unavailable outcomes.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Observations checked against the declared training or scoring roles.
+    """
     d = data.copy()
     needed = set(plan.features)
     if plan.id_col:
@@ -95,6 +126,14 @@ def prepare_starter(data, plan, *, scoring=False):
 def _partition(d, plan):
     """Return positional indices for three nonempty samples after time, outcome availability, domain
     and entity exclusions.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
     """
     ids = np.arange(len(d))
     seed = plan.random_state
@@ -127,7 +166,13 @@ def _partition(d, plan):
         a, b = ab[train], ab[cal]
     else:
         def strata(ix):
-            """Return labels for stratified sampling only when observed class sizes permit a holdout."""
+            """Return labels for stratified sampling only when observed class sizes permit a holdout.
+
+            Parameters
+            ----------
+            ix : array-like
+                Candidate row indices for the split.
+            """
             if plan.task in ("binary", "multiclass", "survival"):
                 labels = d[plan.outcomes[-1]].iloc[ix]
                 if labels.value_counts().min() >= 2 and labels.nunique() <= len(ix)//5:
@@ -145,7 +190,22 @@ def _partition(d, plan):
 
 
 def starter_split(data, plan):
-    """Split before profiling. Reserve calibration and final validation outside all candidate folds."""
+    """Split before profiling. Reserve calibration and final validation outside all candidate folds.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+
+    Returns
+    -------
+    StarterSplit
+        Development, calibration and validation samples with the split audit and cross-validation
+        settings.
+    """
     a, b, c = _partition(data, plan)
     parts = []
     audit = []
@@ -198,7 +258,26 @@ def starter_split(data, plan):
 
 
 def stability_audit(split, plan, *, max_psi=None, max_missing_change=None):
-    """Out-of-fold shift, association sign changes and multiplicity-adjusted tests."""
+    """Out-of-fold shift, association sign changes and multiplicity-adjusted tests.
+
+    Parameters
+    ----------
+    split : StarterSplit
+        Aligned development, calibration and validation samples.
+    plan : StarterPlan
+        Declared column roles, task settings and validation rules inferred or supplied before
+        execution.
+    max_psi : float, optional
+        Review threshold on the population stability index relative to development.
+    max_missing_change : float, optional
+        Maximum absolute change in the missing fraction. A value of 0.05 allows five percentage
+        points.
+
+    Returns
+    -------
+    tuple
+        Predictor summary ordered by worst PSI and the underlying population-specific diagnostics.
+    """
     max_psi = plan.max_psi if max_psi is None else max_psi
     max_missing_change = plan.max_missing_change if max_missing_change is None else max_missing_change
     if not np.isfinite([max_psi, max_missing_change]).all() or min(max_psi, max_missing_change) < 0:
@@ -235,7 +314,30 @@ def stability_audit(split, plan, *, max_psi=None, max_missing_change=None):
 
 def submission_frame(ids, scores, *, id_col="id", prediction_col="prediction", template=None,
                      labels=None, class_columns=None):
-    """Validate keys, dimensions and probability columns. Match the exact template order."""
+    """Validate keys, dimensions and probability columns. Match the exact template order.
+
+    Parameters
+    ----------
+    ids : array-like
+        Row identifiers paired with predictions before any submission reordering.
+    scores : array-like
+        Model outputs in the order of the corresponding observations.
+    id_col : str, default='id'
+        Unique observation or entity key used to align records across tables.
+    prediction_col : str, default='prediction'
+        Destination field for one prediction or risk score.
+    template : pandas.DataFrame, optional
+        Required submission layout. Match identifiers before assigning prediction values.
+    labels : sequence, optional
+        Fitted class labels in prediction-column order.
+    class_columns : mapping, optional
+        Submission column name for each class label.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Predictions matched to the expected identifiers, column names and row order.
+    """
     keys = pd.Index(ids, name=id_col)
     values = np.asarray(scores, float)
     if (keys.empty or keys.hasnans or not keys.is_unique or values.ndim not in (1, 2)
@@ -271,7 +373,20 @@ def submission_frame(ids, scores, *, id_col="id", prediction_col="prediction", t
 
 
 def write_submission(frame, path):
-    """Write a complete CSV atomically after checking the prediction contract."""
+    """Write a complete CSV atomically after checking the prediction contract.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    path : str or Path
+        Local file location, resolved from the working directory when relative.
+
+    Returns
+    -------
+    str or Path
+        Destination of the validated submission CSV.
+    """
     out = Path(path)
     if out.suffix.lower() != ".csv" or frame.empty or frame.isna().any().any():
         raise ValueError("Soumission CSV complète attendue.")

@@ -8,6 +8,25 @@ def default_target(data, *, reference_col, default_date_col, observed_until_col,
 
     An event observed within the window resolves the target even if follow-up ends
     early. A loan already in default at reference is outside the performing cohort.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    reference_col : str
+        Date at which a performing exposure enters the cohort.
+    default_date_col : str
+        Date of entry into default.
+    observed_until_col : str
+        Last date of reliable follow-up, used to detect right censoring.
+    months : int, default=12
+        Horizon in whole calendar months.
+
+    Returns
+    -------
+    pandas.Series
+        Nullable binary label. One indicates default within the horizon. An incomplete event-free
+        follow-up remains missing.
     """
     if not isinstance(months, (int, np.integer)) or months <= 0:
         raise ValueError("months must be a positive integer.")
@@ -25,7 +44,27 @@ def default_target(data, *, reference_col, default_date_col, observed_until_col,
 
 
 def default_rates(data, *, cohort_col, default_col, segment_col=None, id_col=None):
-    """Return cohort rates and their equally weighted and pooled means per segment."""
+    """Return cohort rates and their equally weighted and pooled means per segment.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    cohort_col : str
+        Entry date or vintage defining the denominator of each default rate.
+    default_col : str
+        Realized default flag, 1 for default and 0 for no default.
+    segment_col : str, optional
+        Population segment used for separate estimates and comparisons.
+    id_col : str, optional
+        Unique observation or entity key used to align records across tables.
+
+    Returns
+    -------
+    tuple
+        Cohort-specific rates and pooled totals with their counts. Compare rates only at matching
+        performance horizons.
+    """
     fields = [c for c in (cohort_col, default_col, segment_col, id_col) if c is not None]
     if (len(set(fields)) != len(fields) or data.empty or not data.columns.is_unique
             or not set(fields).issubset(data) or data[fields].isna().any().any()

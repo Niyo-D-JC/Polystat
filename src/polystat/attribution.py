@@ -14,6 +14,17 @@ from .data import as_frame
 class Attribution:
     """Represent a reconciled change between two valuations with contributions by driver and
     observation.
+
+    Attributes
+    ----------
+    detail : pandas.DataFrame
+        Row-level contributions underlying the aggregate results.
+    drivers : list
+        Driver names labeling the components of the change in value.
+    method : str
+        Attribution algorithm controlling how interactions are allocated among drivers.
+    standard_errors : pandas.DataFrame
+        Simulation error of each estimated contribution when sampling permutations.
     """
     detail: pd.DataFrame
     drivers: list
@@ -22,11 +33,28 @@ class Attribution:
 
     @property
     def totals(self):
-        """Aggregate each driver's signed contribution across the reconciled population."""
+        """Aggregate each driver's signed contribution across the reconciled population.
+
+        Returns
+        -------
+        pandas.Series
+            Signed portfolio change attributed to each driver.
+        """
         return self.detail.sum()
 
     def by_group(self, groups):
-        """Sum contributions by the supplied observation groups for a segmented reconciliation."""
+        """Sum contributions by the supplied observation groups for a segmented reconciliation.
+
+        Parameters
+        ----------
+        groups : array-like
+            Group identifier for each row, keeping dependent observations together.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Contributions summed within groups, in the same units as the valuation.
+        """
         if not isinstance(groups, pd.Series) or not groups.index.is_unique:
             raise ValueError("Provide a Series indexed by identifier.")
         keys = groups.reindex(self.detail.index)
@@ -35,7 +63,13 @@ class Attribution:
         return self.detail.groupby(keys, observed=True).sum()
 
     def plot(self):
-        """Build an interactive chart of each driver's contribution to the valuation change."""
+        """Build an interactive chart of each driver's contribution to the valuation change.
+
+        Returns
+        -------
+        plotly.graph_objects.Figure
+            Interactive figure ready for notebook display or export as HTML.
+        """
         import plotly.graph_objects as go
         from .visuals import _style
         keys = ["opening", "entries", "exits", *self.drivers, "closing"]
@@ -52,6 +86,31 @@ def financial_attribution(before, after, *, id_col, factors, value, method="shap
 
     factors maps each driver to a non-overlapping collection of fields. The
     vectorized valuation function must act independently on each indexed row.
+
+    Parameters
+    ----------
+    before : pandas.DataFrame
+        Starting and ending snapshots linked by stable position identifiers.
+    after : pandas.DataFrame
+        Starting and ending snapshots linked by stable position identifiers.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    factors : mapping
+        Driver labels mapped to the input columns that must change together.
+    value : callable
+        Valuation function returning one amount per row in input order.
+    method : str, default='shapley'
+        Attribution algorithm controlling how interactions are allocated among drivers.
+    permutations : int, default=500
+        Number of random permutations used to approximate the statistic.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    Attribution
+        Position-level changes reconciled to total value change. A positive contribution increases
+        the reported value.
     """
     if method not in ("sequential", "shapley", "sampled"):
         raise ValueError("Expected sequential, shapley or sampled.")
@@ -75,6 +134,11 @@ def financial_attribution(before, after, *, id_col, factors, value, method="shap
     def evaluate(frame):
         """Evaluate the user valuation on one hybrid input table and check the returned observation
         count.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
         """
         if frame.empty:
             return pd.Series(index=frame.index, dtype=float)
@@ -98,7 +162,15 @@ def financial_attribution(before, after, *, id_col, factors, value, method="shap
     final = out.loc[same, "closing"].to_numpy()
 
     def replace(frame, j):
-        """Substitute the ending values for all fields belonging to driver j."""
+        """Substitute the ending values for all fields belonging to driver j.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows under analysis, indexed in observation order.
+        j : int
+            Position of the driver to replace in this hybrid portfolio.
+        """
         for c in groups[j]:
             frame[c] = right[c]
 
@@ -146,6 +218,25 @@ def ifrs9_attribution(before, after, *, method="shapley", permutations=100, rand
     Each snapshot is (contracts, paths, weights) in ifrs9_ecl's canonical schema.
     Require a common month/scenario grid for surviving contracts. Stage 3 changes
     require usable counterfactual receipts and performing inputs on both dates.
+
+    Parameters
+    ----------
+    before : mapping
+        Contract, scenario and probability inputs for the corresponding ECL calculation.
+    after : mapping
+        Contract, scenario and probability inputs for the corresponding ECL calculation.
+    method : str, default='shapley'
+        Attribution algorithm controlling how interactions are allocated among drivers.
+    permutations : int, default=100
+        Number of random permutations used to approximate the statistic.
+    random_state : int, default=102
+        Seed for reproducible random draws with unchanged data and settings.
+
+    Returns
+    -------
+    Attribution
+        Position-level changes reconciled to total value change. A positive contribution increases
+        the reported value.
     """
     from .credit import ifrs9_ecl
     snapshots = []
@@ -176,14 +267,28 @@ def ifrs9_attribution(before, after, *, method="shapley", permutations=100, rand
                 raise ValueError("Missing counterfactual gross balance.")
 
     def indicators(index, value):
-        """Build aligned indicator data for the requested portfolio index and scenario value."""
+        """Build aligned indicator data for the requested portfolio index and scenario value.
+
+        Parameters
+        ----------
+        index : pandas.Index
+            Row labels used to align values and restore the output order.
+        value : scalar
+            Indicator setting applied to every position in the snapshot.
+        """
         frame = pd.DataFrame(index=index)
         for name in fields:
             frame[name] = value
         return frame.reset_index()
 
     def reprice(flags):
-        """Recompute expected losses for the selected combination of initial and final risk drivers."""
+        """Recompute expected losses for the selected combination of initial and final risk drivers.
+
+        Parameters
+        ----------
+        flags : pandas.DataFrame
+            Indicators selecting the starting or ending assumption for each driver.
+        """
         row = flags.iloc[0]
         if not row.any():
             return initial.loc[flags.index]

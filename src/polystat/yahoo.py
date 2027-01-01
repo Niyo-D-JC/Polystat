@@ -14,7 +14,13 @@ def _provider():
 
 
 def _tickers(symbols):
-    """Normalize a symbol or iterable of symbols into a validated list of market identifiers."""
+    """Normalize a symbol or iterable of symbols into a validated list of market identifiers.
+
+    Parameters
+    ----------
+    symbols : sequence
+        Asset tickers requested from the market provider.
+    """
     names = [symbols] if isinstance(symbols, str) else list(symbols)
     names = [s.strip().upper() for s in names]
     if not names or not all(names) or len(set(names)) != len(names):
@@ -23,7 +29,24 @@ def _tickers(symbols):
 
 
 def download_prices(symbols, start, end=None, *, adjusted=True):
-    """Yahoo closing prices in the requested order. End date is exclusive."""
+    """Yahoo closing prices in the requested order. End date is exclusive.
+
+    Parameters
+    ----------
+    symbols : sequence
+        Asset tickers requested from the market provider.
+    start : date-like
+        Beginning and end of the price request respectively.
+    end : date-like, optional
+        Beginning and end of the price request respectively.
+    adjusted : bool, default=True
+        Adjust price history for corporate actions when supported by the provider.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Dated market prices with a column for each requested instrument.
+    """
     names = _tickers(symbols)
     df = _provider().download(names, start=start, end=end, progress=False, auto_adjust=adjusted,
                               group_by="column", threads=False, multi_level_index=True)
@@ -46,7 +69,24 @@ def download_prices(symbols, start, end=None, *, adjusted=True):
 
 
 def option_chain(ticker, *, expiries=None, max_expiries=None, day_count=365.25):
-    """Fetch a current snapshot with raw bids, asks, last prices and volumes."""
+    """Fetch a current snapshot with raw bids, asks, last prices and volumes.
+
+    Parameters
+    ----------
+    ticker : str
+        Underlying symbol for the option chain.
+    expiries : sequence, optional
+        Specific expiration dates to retrieve.
+    max_expiries : int, optional
+        Cap on the number of option maturities requested.
+    day_count : float, default=365.25
+        Days per year used to convert days to expiry into a year fraction.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Observed option quotations for the selected expirations and underlying symbol.
+    """
     if not np.isfinite(day_count) or day_count <= 0:
         raise ValueError("day_count must be positive.")
     if max_expiries is not None and (not isinstance(max_expiries, int) or max_expiries < 1):

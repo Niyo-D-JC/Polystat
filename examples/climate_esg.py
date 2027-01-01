@@ -8,6 +8,13 @@ import polystat as ps
 
 
 def grade_example():
+    """Compare observed and predicted loss across risk pools on a later synthetic cohort.
+
+    Returns
+    -------
+    tuple
+        Fitted model, held-out rows, pool validation results and a Somers D uncertainty interval.
+    """
     data = ps.credit_risk_demo(12000)
     model = ps.CreditRiskModel(
         ["overdue", "usage", "coverage", "segment"], default_col="default", lgd_col="lgd",
@@ -19,11 +26,20 @@ def grade_example():
     checks = model.validate_classes(test, subgroup_cols=["segment"],
                                     tolerances={"pd": .05, "lgd": .1, "ccf": .1, "ead": 5000})
     default = test[test.default == 1]
+    # Variante pour évaluer la discrimination LGD en pondérant les paires par les expositions.
+    # print(ps.somers_d(default.lgd, model.predict(default).lgd, weights=default.ead))
     interval = ps.somers_interval(default.lgd, model.predict(default).lgd, n_resamples=500)
     return model, test, checks, interval
 
 
 def companies():
+    """Construct a reporting-date ESG snapshot matched to the simulated investment universe.
+
+    Returns
+    -------
+    tuple
+        Historical prices, issuer snapshot, attributed emissions and multidimensional ESG scores.
+    """
     prices, _ = ps.portfolio_demo()
     firms = pd.DataFrame({
         "company": prices.columns, "sector": ["Industrie", "Services", "Industrie", "Services"],
@@ -37,6 +53,9 @@ def companies():
         "heat_cost": [40000, 10000, 70000, 10000], "social_cost": [20000, 0, 25000, 0],
         "governance_cost": [0, 0, 85000, 0], "beta": [8, 4, 10, 5],
     })
+    # Variante locale. Vérifier séparément la période couverte et la date réelle de publication.
+    # firms = pd.read_excel("esg.xlsx", sheet_name="Emetteurs", parse_dates=["period", "released"])
+    # firms = firms.rename(columns={"emetteur": "company", "secteur": "sector", "scope_1": "direct"})
     point = ps.esg_snapshot(firms, id_col="company", period_col="period", published_col="released",
                             as_of="2025-06-30", max_age_days=365)
     footprint = ps.carbon_footprint(
@@ -44,6 +63,8 @@ def companies():
         value_col="value", scope1_col="direct", scope2_col="purchased", scope3_col="upstream",
         group_col="sector", quality_col="quality")
     point["intensity"] = footprint.detail.intensity_12
+    # Couverture de chaque périmètre, avant toute imputation des émissions absentes.
+    # print(ps.esg_coverage(point.exposure, point, ["direct", "purchased", "upstream"]))
     scores = ps.esg_scores(point, [
         ps.ESGIndicator("intensity", "E", 600, 0),
         ps.ESGIndicator("accidents", "S", 8, 0),
@@ -53,6 +74,25 @@ def companies():
 
 
 def stress_example(firms, year=2030, price=140., depth_factor=1.5):
+    """Combine a carbon price change with increased flood depth at the simulated facilities.
+
+    Parameters
+    ----------
+    firms : pandas.DataFrame
+        Issuer snapshot returned by companies, indexed to the holdings being stressed.
+    year : int, default=2030
+        Calendar year of the hypothetical shock.
+    price : float, default=140.0
+        Scenario carbon price in currency units per tonne of covered emissions.
+    depth_factor : float, default=1.5
+        Multiplier on baseline flood depth. A value of 1.5 increases depth by half before applying
+        the damage curve.
+
+    Returns
+    -------
+    tuple
+        Issuer-level ClimateStress for the stated horizon and site-level monetary loss estimates.
+    """
     sites = pd.DataFrame({
         "owner": firms.index, "location": ["Nord", "Est", "Sud", "Ouest"], "peril": "Crue",
         "replacement": [2e7, 1e7, 3e7, 8e6], "chance": [.05, .02, .08, .02],
@@ -61,6 +101,18 @@ def stress_example(firms, year=2030, price=140., depth_factor=1.5):
     })
 
     def losses(factor):
+        """Translate a water-depth multiplier into damage and insurance outcomes.
+
+        Parameters
+        ----------
+        factor : float
+            Water-depth multiple. A value of one reproduces the baseline hazard.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Physical loss by site on the same currency basis as asset values.
+        """
         damage = ps.damage_curve(sites.water_m*factor, [0, .5, 1, 2, 3], [0, .05, .18, .5, .85])
         return ps.physical_risk(
             sites.assign(loss=damage), id_col="owner", site_col="location", hazard_col="peril",
@@ -83,6 +135,18 @@ def stress_example(firms, year=2030, price=140., depth_factor=1.5):
 
 
 def build(path):
+    """Demonstrate how a common climate shock propagates through credit and market exposures.
+
+    Parameters
+    ----------
+    path : str or Path
+        Destination file. Use a new name to preserve an earlier report or submission.
+
+    Returns
+    -------
+    str or Path
+        Local HTML dashboard containing the scenario assumptions and impact estimates.
+    """
     model, test, checks, ci = grade_example()
     summary = pd.DataFrame({k.upper(): v.summary for k, v in checks.items()}).T.rename_axis("Paramètre")
     report = ps.Dashboard("Polystat | Crédit, climat et ESG",

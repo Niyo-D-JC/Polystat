@@ -14,21 +14,55 @@ from .sources import read_table
 
 
 def present(value):
-    """Treat blank strings and missing scalars as missing evidence."""
+    """Treat blank strings and missing scalars as missing evidence.
+
+    Parameters
+    ----------
+    value : scalar
+        Observed value to classify without rounding.
+
+    Returns
+    -------
+    bool
+        True when the field contains usable evidence according to the blank-value checks.
+    """
     if isinstance(value,(dict,list,tuple)):
         return bool(value)
     return value is not None and not pd.isna(value) and bool(str(value).strip())
 
 
 def status(value,limit,*,critical=False):
-    """Map a measured excess to a technical result while retaining missing diagnostics."""
+    """Map a measured excess to a technical result while retaining missing diagnostics.
+
+    Parameters
+    ----------
+    value : scalar
+        Observed value to classify without rounding.
+    limit : float or array-like
+        Outer policy bound beyond which the check fails.
+    critical : bool, default=False
+        Mark an excess as fail when true or watch when false.
+
+    Returns
+    -------
+    str
+        Technical outcome. An unmeasurable check remains unavailable.
+    """
     if pd.isna(value):
         return "unavailable"
     return ("fail" if critical else "watch") if value>limit else "pass"
 
 
 def audit_design(result,design):
-    """Check that the purpose, sample, outcome, assumptions and implementation are documented."""
+    """Check that the purpose, sample, outcome, assumptions and implementation are documented.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    design : mapping
+        Declared scope, methodology, assumptions and implementation rationale.
+    """
     rows = []
     for key in ("purpose","population","outcome","horizon","method","assumptions","limitations","version"):
         value = design.get(key)
@@ -42,7 +76,17 @@ def audit_design(result,design):
 
 
 def _rebuild(d,operation,sources):
-    """Recreate a declared transformation using a closed set of operations and no Python evaluation."""
+    """Recreate a declared transformation using a closed set of operations and no Python evaluation.
+
+    Parameters
+    ----------
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    operation : str
+        Declared transformation selected from the supported operations.
+    sources : sequence of str
+        Fields used to reconstruct the derived variable, in operand order.
+    """
     arities = {"identity":1,"log1p":1,"ratio":2,"sum":2,"difference":2,"product":2}
     if operation not in arities or len(sources)!=arities[operation] or not set(sources)<=set(d):
         return None
@@ -59,7 +103,19 @@ def _rebuild(d,operation,sources):
 
 
 def audit_features(result,audit,samples,variables):
-    """Reconstruct declared variables, test empirical direction and check time availability on both samples."""
+    """Reconstruct declared variables, test empirical direction and check time availability on both samples.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    audit : ModelAudit
+        Audit configuration defining roles, tolerances and policies.
+    samples : mapping
+        Submitted sample names mapped to their observations.
+    variables : str or mapping
+        Declared predictors with source fields, construction rules and availability evidence.
+    """
     rows,proxies,signs = [],[],[]
     if set(variables)-set(audit.features):
         raise ValueError("The variable dictionary must describe final features only.")
@@ -129,7 +185,17 @@ def audit_features(result,audit,samples,variables):
 
 
 def audit_dependence(result,audit,data):
-    """Compute pairwise Pearson and Spearman coefficients and complete-case VIF on the final design."""
+    """Compute pairwise Pearson and Spearman coefficients and complete-case VIF on the final design.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    audit : ModelAudit
+        Audit configuration defining roles, tolerances and policies.
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    """
     if data is not None:
         numeric = data[audit.features].select_dtypes(include=["number","bool"]).astype(float).replace(
             [np.inf,-np.inf],np.nan)
@@ -154,7 +220,19 @@ def audit_dependence(result,audit,data):
 
 
 def audit_population(result,audit,development,population):
-    """Compare the modeling sample with the intended population using distribution and coverage shifts."""
+    """Compare the modeling sample with the intended population using distribution and coverage shifts.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    audit : ModelAudit
+        Audit configuration defining roles, tolerances and policies.
+    development : pandas.DataFrame
+        Sample used to estimate the model, kept separate from independent validation.
+    population : pandas.DataFrame
+        Target population against which sample representativeness is measured.
+    """
     features = list(audit.features)
     if audit.segment and audit.segment not in features:
         features.append(audit.segment)
@@ -179,7 +257,19 @@ def audit_population(result,audit,development,population):
 
 
 def audit_fit(result,audit,development,validation):
-    """Compare weighted training and independent losses to the same training-only constant."""
+    """Compare weighted training and independent losses to the same training-only constant.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    audit : ModelAudit
+        Audit configuration defining roles, tolerances and policies.
+    development : pandas.DataFrame
+        Sample used to estimate the model, kept separate from independent validation.
+    validation : pandas.DataFrame
+        Held-out observations used to evaluate a frozen model.
+    """
     rows = []
     for label,d in (("Développement",development),("Validation",validation)):
         if d is None or d.empty or not {audit.observed,audit.predicted}<=set(d):
@@ -207,7 +297,23 @@ def audit_fit(result,audit,development,validation):
 
 
 def audit_explanations(result,audit,d,dev,model,contributions):
-    """Reconcile submitted additive explanations or estimate local Shapley effects against a real reference row."""
+    """Reconcile submitted additive explanations or estimate local Shapley effects against a real reference row.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    audit : ModelAudit
+        Audit configuration defining roles, tolerances and policies.
+    d : pandas.DataFrame
+        Rows under analysis, indexed in observation order.
+    dev : pandas.DataFrame
+        Development observations defining the explanation baseline.
+    model : estimator
+        Model used to compute predictions for the requested sample.
+    contributions : pandas.DataFrame
+        Submitted feature effects aligned to validation records for reconciliation.
+    """
     residual = np.nan
     if contributions is not None and d is not None and audit.predicted in d:
         table = read_table(contributions)
@@ -242,7 +348,17 @@ def audit_explanations(result,audit,d,dev,model,contributions):
 
 
 def audit_regulations(result,regulations,as_of):
-    """Cross-reference supplied requirements with dated evidence. No automated compliance opinion."""
+    """Cross-reference supplied requirements with dated evidence. No automated compliance opinion.
+
+    Parameters
+    ----------
+    result : AuditResult
+        Evidence accumulator to which controls and supporting tables are added.
+    regulations : str or mapping
+        Dated obligations and evidence references supplied by the reviewer.
+    as_of : date-like
+        Information cutoff. Exclude data that became available after this date.
+    """
     rows = []
     controls = {r["id"]:r["status"] for r in result.records}
     evidence = {k for k,t in result.tables.items() if not t.empty}

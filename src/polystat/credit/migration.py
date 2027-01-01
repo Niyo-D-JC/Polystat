@@ -12,7 +12,23 @@ from .ifrs9 import _check_columns
 
 
 def calibrate_ttc(pd_scores, target_rate, *, weights=1.):
-    """Shift log odds to match a representative long-run rate, keeping ranking."""
+    """Shift log odds to match a representative long-run rate, keeping ranking.
+
+    Parameters
+    ----------
+    pd_scores : array-like
+        Uncalibrated one-year probabilities strictly between zero and one.
+    target_rate : float
+        Desired weighted long-run default rate on the calibration population.
+    weights : float or array-like, default=1.0
+        Nonnegative calibration weights. A scalar gives all rows the same influence.
+
+    Returns
+    -------
+    float or array-like
+        Recalibrated probabilities whose weighted mean matches the long-run target while preserving
+        the original ordering.
+    """
     index, (p, w) = _inputs(pd_scores, weights)
     if (p.ndim != 1 or ((p <= 0) | (p >= 1)).any() or not 0 < target_rate < 1
             or (w < 0).any() or w.sum() <= 0):
@@ -25,7 +41,20 @@ def calibrate_ttc(pd_scores, target_rate, *, weights=1.):
 
 
 def _cycle_probability(probability, factor, correlation, inverse):
-    """Compute default probability conditional on the cycle factor and asset correlation."""
+    """Compute default probability conditional on the cycle factor and asset correlation.
+
+    Parameters
+    ----------
+    probability : float or array-like
+        Probability of default as a fraction between 0 and 1.
+    factor : float or array-like
+        Systematic credit-cycle factor in standard normal units. A positive value indicates
+        favorable conditions.
+    correlation : float or array-like
+        Asset correlation in [0, 1), controlling sensitivity to the common factor.
+    inverse : bool
+        Reverse the conditional transformation to recover a through-the-cycle estimate.
+    """
     index, (p, z, rho) = _inputs(probability, factor, correlation)
     if ((p < 0) | (p > 1) | (rho < 0) | (rho >= 1)).any():
         raise ValueError("PD must be in [0,1] and asset correlation in [0,1).")
@@ -36,12 +65,44 @@ def _cycle_probability(probability, factor, correlation, inverse):
 
 
 def ttc_to_pit(ttc_pd, factor, correlation):
-    """One-factor Gaussian conditioning. Positive systematic factors are favourable."""
+    """One-factor Gaussian conditioning. Positive systematic factors are favourable.
+
+    Parameters
+    ----------
+    ttc_pd : float or array-like
+        Through-the-cycle probability before conditioning on the systematic factor.
+    factor : float or array-like
+        Systematic credit-cycle factor in standard normal units. A positive value indicates
+        favorable conditions.
+    correlation : float or array-like
+        Asset correlation in [0, 1), controlling sensitivity to the common factor.
+
+    Returns
+    -------
+    float or array-like
+        Conditional probabilities after applying the common cycle factor.
+    """
     return _cycle_probability(ttc_pd, factor, correlation, False)
 
 
 def pit_to_ttc(pit_pd, factor, correlation):
-    """Invert the Gaussian conditioning given a known factor and correlation."""
+    """Invert the Gaussian conditioning given a known factor and correlation.
+
+    Parameters
+    ----------
+    pit_pd : float or array-like
+        Point-in-time probability conditional on the supplied economic factor.
+    factor : float or array-like
+        Systematic credit-cycle factor in standard normal units. A positive value indicates
+        favorable conditions.
+    correlation : float or array-like
+        Asset correlation in [0, 1), controlling sensitivity to the common factor.
+
+    Returns
+    -------
+    float or array-like
+        Implied long-run probabilities with the supplied cycle effect removed.
+    """
     return _cycle_probability(pit_pd, factor, correlation, True)
 
 
@@ -50,9 +111,37 @@ class MacroPDModel(BaseEstimator):
 
     A change of log odds relative to a user-provided reference transfers the
     fitted cycle response to a different baseline PD, preserving its risk ordering.
+
+    Parameters
+    ----------
+    features : sequence of str
+        Names of the variables to use, in design order.
+    C : float, default=1.0
+        Inverse strength of the logistic regularization. A smaller positive value increases
+        shrinkage.
+
+    Attributes
+    ----------
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    coef_ : array-like
+        Coefficients in fitted design order, including transformed variables.
+    intercept_ : float
+        Constant term in the fitted macroeconomic log-odds equation.
+    center_ : array-like
+        Reference levels used for macroeconomic predictors.
     """
     def __init__(self, features, *, C=1.):
-        """Select numeric macro predictors and positive inverse logistic penalty strength C."""
+        """Select numeric macro predictors and positive inverse logistic penalty strength C.
+
+        Parameters
+        ----------
+        features : sequence of str
+            Names of the variables to use, in design order.
+        C : float, default=1.0
+            Inverse strength of the logistic regularization. A smaller positive value increases
+            shrinkage.
+        """
         self.features = features
         self.C = C
 
@@ -62,6 +151,20 @@ class MacroPDModel(BaseEstimator):
         defaults_col and count_col must hold integer counts with defaults between
         zero and population size. Each macro feature must vary over the reference
         history. Retain training scaling and coefficients for scenario projection.
+
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            Input observations. Column roles refer to names in this table.
+        defaults_col : str
+            Number of observed defaults for the period or cohort.
+        count_col : str
+            Number at risk, including the observed defaults.
+
+        Returns
+        -------
+        MacroPDModel
+            This instance with the updated state, suitable for chaining subsequent calls.
         """
         cols = list(self.features)
         _check_columns(data, [*cols, defaults_col, count_col])
@@ -89,7 +192,22 @@ class MacroPDModel(BaseEstimator):
         return self
 
     def predict(self, scenarios, *, baseline_pd=None, reference=None):
-        """Return absolute cohort PD or shift a baseline relative to reference macro levels."""
+        """Return absolute cohort PD or shift a baseline relative to reference macro levels.
+
+        Parameters
+        ----------
+        scenarios : pandas.DataFrame
+            Macroeconomic predictor levels in fitted feature order, one row per scenario.
+        baseline_pd : float or array-like, optional
+            Starting probability to shift by the difference in macroeconomic log odds.
+        reference : mapping, optional
+            Macro levels corresponding to the baseline probability.
+
+        Returns
+        -------
+        pandas.Series
+            Point-in-time probabilities indexed by the supplied scenario rows.
+        """
         check_is_fitted(self, "coef_")
         _check_columns(scenarios, self.columns_)
         x = scenarios[self.columns_].to_numpy(float)
@@ -114,6 +232,26 @@ def rating_pairs(data, *, id_col, date_col, rating_col, months=12, default_state
     """Pair snapshots exactly N calendar months apart, with optional first-default absorption.
 
     The horizon must be observed. An intervening default is retained even after a cure.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    id_col : str
+        Unique observation or entity key used to align records across tables.
+    date_col : str
+        Date associated with each record.
+    rating_col : str
+        Ordered or named rating recorded on each observation date.
+    months : int, default=12
+        Horizon in whole calendar months.
+    default_state : scalar, optional
+        Label of the absorbing default grade.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Starting and ending grades for identifiers observed at the requested spacing.
     """
     _check_columns(data, [id_col, date_col, rating_col])
     if not isinstance(months, (int, np.integer)) or months <= 0:
@@ -139,6 +277,31 @@ def transition_matrix(data, *, from_col, to_col, default_state, states=None, wei
 
     Use first-default data. Cures must be treated separately. With empty='identity',
     an unobserved starting grade is explicitly assumed to remain unchanged.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    from_col : str
+        Rating at the start of the transition.
+    to_col : str
+        Rating at the end of the transition.
+    default_state : scalar
+        Label of the absorbing default grade.
+    states : sequence, optional
+        Complete ordered set of grades determining matrix row and column order.
+    weight_col : str, optional
+        Nonnegative weight attached to each observation.
+    smoothing : float, default=0.0
+        Pseudo-count added to avoid unstable estimates in sparse cells.
+    empty : str, default='raise'
+        Choose raise to reject an unobserved starting grade or identity to keep it unchanged.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Conditional probabilities by starting grade in rows and destination in columns. Each row
+        sums to one and default is absorbing.
     """
     fields = [from_col, to_col] + ([] if weight_col is None else [weight_col])
     _check_columns(data, fields)
@@ -168,7 +331,29 @@ def transition_matrix(data, *, from_col, to_col, default_state, states=None, wei
 
 
 def transition_pd(matrix, periods, *, default_state):
-    """Cumulative first-default probabilities from one matrix or a dated sequence."""
+    """Cumulative first-default probabilities from one matrix or a dated sequence.
+
+    Parameters
+    ----------
+    matrix : 2D array-like
+        One row-stochastic transition matrix or one per period. Rows are starting grades.
+    periods : int
+        Number of successive migration periods over which to accumulate default probability.
+    default_state : scalar
+        Label of the absorbing default grade.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Default probability by initial grade and forecast period from the successive transition
+        products.
+
+    Notes
+    -----
+    Read each row as an initial grade. The column at step k is the cumulative probability of
+    reaching absorbing default through that step. Differences of adjacent columns give unconditional
+    incremental default probabilities.
+    """
     if not isinstance(periods, (int, np.integer)) or periods < 1:
         raise ValueError("Positive integer number of periods required.")
     matrices = [matrix] * periods if isinstance(matrix, pd.DataFrame) else list(matrix)

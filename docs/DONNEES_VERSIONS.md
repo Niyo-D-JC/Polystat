@@ -4,6 +4,8 @@
 
 ## Choisir une source
 
+Le [mode lazy](LAZY.md) permet de préparer une lecture, une sélection, un filtrage, une agrégation ou une prédiction par lots avant de lancer les calculs.
+
 Les fonctions du nouveau parcours acceptent un DataFrame pandas, un DataFrame ou
 LazyFrame Polars, une relation DuckDB, une requête `SQLSource` ou un DataFrame Spark.
 Le noyau statistique existant reste compatible avec pandas. Utiliser `as_frame` pour les

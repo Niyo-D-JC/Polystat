@@ -6,6 +6,23 @@ import pandas as pd
 class DataPartitions:
     """Keep development, test and optional out-of-time samples with a shared predictor and response
     specification.
+
+    Attributes
+    ----------
+    train : pandas.DataFrame
+        Development rows used to estimate parameters and transformations.
+    test : pandas.DataFrame | None, optional
+        Separate observations reserved for evaluation or scoring.
+    oot : pandas.DataFrame | None, optional
+        Later out-of-time holdout excluded from model fitting.
+    target : str | tuple, default='target'
+        Response field or ordered pair of duration and event fields.
+    id_cols : tuple, default=()
+        Record identifiers excluded from the model predictors.
+    time_col : str | None, optional
+        Observation timestamp used for chronological ordering.
+    exclude : tuple, default=()
+        Columns to keep out of the predictor set, including post-decision information.
     """
     train:pd.DataFrame
     test:pd.DataFrame|None=None
@@ -35,6 +52,17 @@ class DataPartitions:
     def xy(self,role="train"):
         """Extract predictors and the available response for the named partition in the stored row
         order.
+
+        Parameters
+        ----------
+        role : str, default='train'
+            Name of the partition to access.
+
+        Returns
+        -------
+        tuple
+            Predictor table excluding structural keys and target columns, paired with the
+            corresponding response.
         """
         if role not in ("train","test","oot"): raise ValueError("Unknown partition.")
         f=getattr(self,role)
@@ -45,5 +73,21 @@ class DataPartitions:
     def from_csv(cls,train,test=None,oot=None,**kwargs):
         """Read the supplied CSV partitions and construct a validated split with the requested field
         mappings.
+
+        Parameters
+        ----------
+        train : str or Path
+            Local CSV for the corresponding training, test or out-of-time partition.
+        test : str or Path, optional
+            Local CSV for the corresponding training, test or out-of-time partition.
+        oot : str or Path, optional
+            Local CSV for the corresponding training, test or out-of-time partition.
+        **kwargs : dict
+            Partition metadata such as target names, identifier fields, timestamp and exclusions.
+
+        Returns
+        -------
+        DataPartitions
+            Loaded, checked partitions with common response and identifier roles.
         """
         return cls(pd.read_csv(train),pd.read_csv(test) if test is not None else None,pd.read_csv(oot) if oot is not None else None,**kwargs)

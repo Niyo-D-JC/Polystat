@@ -25,6 +25,22 @@ class MarketDataError(RuntimeError):
 class MarketSnapshot:
     """Bundle the latest market observations, source metadata and quotation status for one
     instrument.
+
+    Attributes
+    ----------
+    analysis : MarketAnalysis
+        Daily indicators, forecasts and out-of-sample diagnostics for one instrument.
+    chart : pandas.DataFrame
+        Display bars at the selected interval, separate from the daily estimation history.
+    provider : str
+        External quote source, kraken or twelve. Fetching requires network access.
+    interval : int
+        Chart interval in minutes, one of 1, 5, 15, 30, 60, 240 or 1440. Estimation uses daily
+        closes.
+    received : pandas.Timestamp
+        Local receipt timestamp of the most recent quote.
+    status : str
+        Data freshness or connection information to display.
     """
     analysis: MarketAnalysis
     chart: pd.DataFrame
@@ -35,7 +51,13 @@ class MarketSnapshot:
 
     @property
     def symbol(self):
-        """Return the instrument identifier attached to the current snapshot."""
+        """Return the instrument identifier attached to the current snapshot.
+
+        Returns
+        -------
+        str
+            Symbol of the associated daily analysis.
+        """
         return self.analysis.symbol
 
 
@@ -47,6 +69,15 @@ def _now():
 def _request(url, params, headers=None):
     """Request a provider payload with explicit query parameters and optional HTTP headers, reporting
     transport or response failures.
+
+    Parameters
+    ----------
+    url : str
+        Provider endpoint to contact.
+    params : mapping
+        Query parameters sent with the request.
+    headers : mapping, optional
+        HTTP request headers.
     """
     request = Request(url+"?"+urlencode(params), headers=headers or {})
     try:
@@ -62,7 +93,16 @@ def _request(url, params, headers=None):
 
 
 def _kraken(symbol, interval):
-    """Retrieve and normalize Kraken candlesticks for a symbol at the requested bar interval."""
+    """Retrieve and normalize Kraken candlesticks for a symbol at the requested bar interval.
+
+    Parameters
+    ----------
+    symbol : str
+        Instrument identifier used for the series and display labels.
+    interval : int
+        Chart interval in minutes, one of 1, 5, 15, 30, 60, 240 or 1440. Estimation uses daily
+        closes.
+    """
     if not re.fullmatch(r"[A-Z0-9]+/[A-Z0-9]+", symbol):
         raise ValueError("Paire Kraken attendue, par exemple BTC/USD.")
     pair = symbol.replace("BTC", "XBT").replace("/", "")
@@ -79,7 +119,18 @@ def _kraken(symbol, interval):
 
 
 def _twelve(symbol, interval, api_key):
-    """Fetch Twelve Data bars using the caller's API key and convert them to a market snapshot."""
+    """Fetch Twelve Data bars using the caller's API key and convert them to a market snapshot.
+
+    Parameters
+    ----------
+    symbol : str
+        Instrument identifier used for the series and display labels.
+    interval : int
+        Chart interval in minutes, one of 1, 5, 15, 30, 60, 240 or 1440. Estimation uses daily
+        closes.
+    api_key : str
+        Provider credential, supplied privately when required.
+    """
     key = api_key or os.getenv("TWELVE_DATA_API_KEY")
     if not key:
         raise MarketDataError("Définir TWELVE_DATA_API_KEY pour Twelve Data.")
@@ -109,7 +160,25 @@ def _twelve(symbol, interval, api_key):
 
 
 def fetch_market(symbol="BTC/USD", *, provider="kraken", interval=15, api_key=None):
-    """Fetch a chart and separately model only confirmed daily closes."""
+    """Fetch a chart and separately model only confirmed daily closes.
+
+    Parameters
+    ----------
+    symbol : str, default='BTC/USD'
+        Instrument identifier used for the series and display labels.
+    provider : str, default='kraken'
+        External quote source, kraken or twelve. Fetching requires network access.
+    interval : int, default=15
+        Chart interval in minutes, one of 1, 5, 15, 30, 60, 240 or 1440. Estimation uses daily
+        closes.
+    api_key : str, optional
+        Provider credential, supplied privately when required.
+
+    Returns
+    -------
+    MarketSnapshot
+        Latest display bars and separately computed analysis of confirmed daily closes.
+    """
     symbol = symbol.strip().upper()
     if interval not in INTERVALS or not symbol or len(symbol) > 60:
         raise ValueError("Symbole ou intervalle invalide.")
@@ -143,7 +212,15 @@ def fetch_market(symbol="BTC/USD", *, provider="kraken", interval=15, api_key=No
 
 
 def _merge(snapshot, candle):
-    """Kraken sends cumulative OHLCV for the interval. Replace, never sum."""
+    """Kraken sends cumulative OHLCV for the interval. Replace, never sum.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    candle : object
+        New intraday bar to append or merge by timestamp.
+    """
     t = pd.Timestamp(candle["interval_begin"]).tz_convert("UTC")
     last = snapshot.chart.index[-1]
     if t < last:
@@ -158,7 +235,13 @@ def _merge(snapshot, candle):
 
 
 def _socket(snapshot):
-    """Consume live socket updates associated with the starting market snapshot."""
+    """Consume live socket updates associated with the starting market snapshot.
+
+    Parameters
+    ----------
+    snapshot : MarketSnapshot
+        Last chart and daily analysis received for the instrument.
+    """
     with connect("wss://ws.kraken.com/v2", open_timeout=10, close_timeout=3) as ws:
         ws.send(json.dumps({"method":"subscribe", "params":{"channel":"ohlc",
                             "interval":snapshot.interval, "symbol":[snapshot.symbol], "snapshot":True}}))
@@ -178,7 +261,28 @@ def _socket(snapshot):
 
 
 def watch_market(symbol="BTC/USD", *, provider="kraken", interval=15, api_key=None, refresh=60):
-    """Yield a REST snapshot then stream trade updates or poll Twelve Data."""
+    """Yield a REST snapshot then stream trade updates or poll Twelve Data.
+
+    Parameters
+    ----------
+    symbol : str, default='BTC/USD'
+        Instrument identifier used for the series and display labels.
+    provider : str, default='kraken'
+        External quote source, kraken or twelve. Fetching requires network access.
+    interval : int, default=15
+        Chart interval in minutes, one of 1, 5, 15, 30, 60, 240 or 1440. Estimation uses daily
+        closes.
+    api_key : str, optional
+        Provider credential, supplied privately when required.
+    refresh : float, default=60
+        Seconds between provider polls, at least 15 for watch_market.
+
+    Yields
+    ------
+    MarketSnapshot
+        Updated chart bars and analysis for the requested instrument. Close the iterator when
+        streaming is no longer needed.
+    """
     if refresh < 15:
         raise ValueError("Le délai de lecture REST doit être d’au moins 15 secondes.")
     while True:

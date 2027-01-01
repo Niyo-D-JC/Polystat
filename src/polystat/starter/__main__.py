@@ -9,6 +9,11 @@ import json
 def main(args=None):
     """Parse dataset paths, role mappings and optional JSON settings. Generate an unexecuted notebook
     and print its location.
+
+    Parameters
+    ----------
+    args : sequence, optional
+        Positional arguments forwarded in the order received.
     """
     cli = argparse.ArgumentParser(description="Générer un notebook Polystat à partir de données locales.")
     cli.add_argument("data", help="CSV, TSV, Parquet ou JSON table")

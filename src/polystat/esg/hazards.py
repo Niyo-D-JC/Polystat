@@ -14,6 +14,15 @@ from .scenarios import damage_curve, exceedance_aal
 class HazardResult:
     """Collect physical-hazard estimates and the position-level diagnostics used for portfolio
     aggregation.
+
+    Attributes
+    ----------
+    curves : pandas.DataFrame
+        Loss by hazard intensity or exceedance probability before aggregation.
+    sites : pandas.DataFrame
+        Located exposures with issuer, asset class, region and protection terms.
+    issuers : pandas.DataFrame
+        Physical losses aggregated across sites by issuer.
     """
     curves: pd.DataFrame
     sites: pd.DataFrame
@@ -28,6 +37,51 @@ def hazard_portfolio(sites, hazards, vulnerability, *, issuer_col, site_col, reg
     vulnerability[(peril, asset_type)] = (intensity_knots, damage_fractions).
     Probability 0 denotes the supplied maximum loss, 1 the minimum. Aggregate
     expectations only for additive, non-overlapping damage components.
+
+    Parameters
+    ----------
+    sites : pandas.DataFrame
+        Located exposures with issuer, asset class, region and protection terms.
+    hazards : pandas.DataFrame
+        Hazard intensities and exceedance probabilities by location and scenario.
+    vulnerability : mapping
+        Map each (hazard type, asset type) pair to ordered intensity knots and corresponding damage
+        fractions.
+    issuer_col : str
+        Key matching each position to an issuer in the scenario.
+    site_col : str
+        Physical location identifier linking assets to hazard observations.
+    region_col : str
+        Spatial key matching a site to the hazard estimates.
+    value_col : str
+        Value at risk in monetary units before the shock.
+    asset_col : str
+        Asset type selecting the damage relationship.
+    hazard_col : str
+        Hazard type selecting the applicable vulnerability curve.
+    scenario_col : str
+        Scenario identifier linking paths and assumptions.
+    year_col : str
+        Calendar year identifying the scenario horizon.
+    probability_col : str
+        Annual occurrence or exceedance probability, expressed as a fraction.
+    intensity_col : str
+        Physical severity in the units of the corresponding vulnerability curve.
+    source_col : str
+        Data provenance identifying the scenario or hazard provider.
+    adaptation_col : str, optional
+        Fraction of damage avoided through protective measures.
+    insured_col : str, optional
+        Share of eligible loss covered by insurance.
+    deductible_col : str, optional
+        Uninsured first-loss amount in the asset currency.
+    limit_col : str, optional
+        Upper bound on insurance compensation in currency units.
+
+    Returns
+    -------
+    HazardResult
+        Exceedance curves and annual loss estimates at site and issuer level, in asset currency.
     """
     s, h = as_frame(sites), as_frame(hazards)
     site_keys = [issuer_col, site_col, region_col, asset_col]
@@ -43,6 +97,13 @@ def hazard_portfolio(sites, hazards, vulnerability, *, issuer_col, site_col, reg
     def amount(col, maximum=None):
         """Read and validate a nonnegative amount from the current exposure row with an optional
         upper bound.
+
+        Parameters
+        ----------
+        col : str
+            Source field to read and validate.
+        maximum : float, optional
+            Largest allowed observation on the original scale.
         """
         return _numeric(s[col], low=0, high=maximum) if col is not None else 0.
     positions = pd.DataFrame(dict(issuer=s[issuer_col], site=s[site_col], region=s[region_col],
@@ -87,6 +148,28 @@ def collateral_stress(data, *, ead_col, value_col, damage_col, recovery_rate_col
 
     Use a scenario-specific event loss and recoverable insurance payment, never
     annual expected damage. All recoveries are net present values at default.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Input observations. Column roles refer to names in this table.
+    ead_col : str
+        Exposure at default in monetary units.
+    value_col : str
+        Value at risk in monetary units before the shock.
+    damage_col : str
+        Fraction of asset value destroyed by the event before mitigation.
+    recovery_rate_col : str
+        Share of surviving collateral value recoverable after realization costs.
+    other_recovery_col : str, optional
+        Recovery amount from sources other than this collateral.
+    insurance_col : str, optional
+        Insurance proceeds in the same monetary units as the collateral.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Original and residual collateral values and the resulting recovery or loss impact.
     """
     d = as_frame(data)
     _fields(d, [c for c in (ead_col, value_col, damage_col, recovery_rate_col,

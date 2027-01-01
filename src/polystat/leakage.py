@@ -6,7 +6,22 @@ from .data import as_frame
 
 
 def aligned(value, index, name):
-    """Return a positional Series only after checking size, dimensionality and pandas alignment."""
+    """Return a positional Series only after checking size, dimensionality and pandas alignment.
+
+    Parameters
+    ----------
+    value : array-like
+        Observation-level inputs to align with the reference index.
+    index : pandas.Index
+        Row labels used to align values and restore the output order.
+    name : str
+        Human-readable identifier used in tables and diagnostic messages.
+
+    Returns
+    -------
+    pandas.Series
+        Values on the reference index in the required row order.
+    """
     if isinstance(value, pd.Series) and not value.index.equals(index):
         raise ValueError(f"{name} must have the same index and order as X.")
     if np.ndim(value) != 1 or len(value) != len(index):
@@ -21,6 +36,24 @@ def leakage_audit(X, y, *, availability=None, decision_time=None):
     availability. Dates require decision_time. Missing dates count as unavailable.
     A perfect outcome proxy is a reason to quarantine a feature pending provenance review,
     not proof of when the field was collected.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        Predictor rows in outcome order. Preserve field names and units across fitting, validation
+        and scoring.
+    y : array-like
+        Response in the same row order as X. Exclude it from the predictors.
+    availability : mapping, optional
+        Availability dates by predictor for comparison with the decision cutoff.
+    decision_time : array-like, optional
+        Latest information timestamp admissible for each decision.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Potential leakage evidence per predictor. Investigate availability and construction before
+        exclusion.
     """
     d = as_frame(X)
     target = aligned(y, d.index, "target")

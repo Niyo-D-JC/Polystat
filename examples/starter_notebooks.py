@@ -8,8 +8,27 @@ import polystat as ps
 
 
 def build():
+    """Generate editable starter notebooks for three independent synthetic problems.
+
+    Yields
+    ------
+    str or Path
+        Local path of each credit, market and survival notebook. Iteration also refreshes the
+        synthetic scoring inputs.
+    """
     data = ROOT / "data"
     books = ROOT / "notebooks"
+    # Variante Excel pour un seul jeu de développement. Adapter feuille, cible et rôles.
+    # import pandas as pd
+    # train = pd.read_excel(data / "credit.xlsx", sheet_name="Train", dtype={"id": "string"})
+    # yield ps.starter_notebook(train, books / "credit_excel.ipynb", target="default", parameter="pd",
+    #                           id_col="id", time_col="date", features=["income", "balance", "sector"])
+    # Variante CSV avec séparateur point-virgule et montants déjà en notation décimale à point.
+    # yield ps.starter_notebook(data / "credit_fr.csv", books / "credit_csv.ipynb", sep=";",
+    #                           target="default", parameter="pd", id_col="id", time_col="date")
+    # Variante sans cible. Les trois colonnes sont utilisées pour la segmentation.
+    # yield ps.starter_notebook(data / "credit_train.csv", books / "segments.ipynb", task="clustering",
+    #                           features=["income", "balance", "tenure_years"], id_col="id", k=4)
     # This synthetic holdout also contains realised labels. Only the inputs
     # available at scoring time are passed to the notebook.
     scoring = ps.read_starter_data(data / "credit_test.csv").drop(columns="default")

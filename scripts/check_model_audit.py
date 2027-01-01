@@ -8,10 +8,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build():
-    """Create an independent model audit with deliberately inconsistent declared exercises."""
+    """Create an independent model audit with deliberately inconsistent declared exercises.
+
+    Returns
+    -------
+    nbformat.NotebookNode
+        Unexecuted demonstration containing the authored Markdown and Python cells.
+    """
     book = nbformat.v4.new_notebook()
     def section(title,notes,code):
-        """Add a reproducible check and explain the expected conclusion in French."""
+        """Add a reproducible check and explain the expected conclusion in French.
+
+        Parameters
+        ----------
+        title : str
+            Displayed title of the study or section.
+        notes : str
+            Review instructions shown immediately before the code.
+        code : str
+            Trusted example code to insert into the notebook, without executing it here.
+        """
         book.cells.extend([nbformat.v4.new_markdown_cell(title+"\n\n"+notes),
                            nbformat.v4.new_code_cell(code.strip())])
     section("# Audit de modèle et backtesting",
@@ -47,11 +63,18 @@ assert "lead" in evidence.findings.rule.to_list()
         "les clés et les sorties finales. Le rapprochement des scores utilise une tolérance absolue.",
         """
 policy = pd.read_csv(examples / "audit_policy.csv")
+# Variante Excel pour la politique de seuils, avec les mêmes colonnes que le CSV.
+# policy = pd.read_excel(examples / "politique.xlsx", sheet_name="Seuils")
 display(policy)
 audit = ps.ModelAudit(parameter="pd", observed="default", predicted="score",
     period="year", id_col="id", segment="segment", decision_col="decision", maturity_col="mature",
     features=["usage","overdue","coverage"], expected_periods=[2021,2022,2023],
     rules=policy, tolerance=1e-8)
+# Variante avec résultats soumis en CSV. Remplacer l’appel à audit.run ci-dessous.
+# Garder uniquement le script dans sources pour éviter une seconde déclaration des exercices.
+# result = audit.run(validation, development=dev, population=population, model=model,
+#                    sources=[examples / "audit_model.py"], submitted=examples / "audit_exercises.csv",
+#                    as_of="2024-12-31", n_resamples=60)
 result = audit.run(validation, development=dev, population=population, as_of="2024-12-31",
     sources=sources, model=model, n_resamples=60,
     actions={"thresholds":{"owner":"Pilotage", "disposition":"en analyse"},

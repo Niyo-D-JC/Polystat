@@ -16,14 +16,28 @@ MODELS = SARIMAX_FAMILY | JOINT | CONDITIONAL | {"naive", "seasonal_naive", "dri
 
 
 def _orders(values, size):
-    """Check that orders contain exactly the required number of nonnegative integers."""
+    """Check that orders contain exactly the required number of nonnegative integers.
+
+    Parameters
+    ----------
+    values : sequence
+        Integer model orders to check against the required length.
+    size : int
+        Required length of the order specification.
+    """
     if len(values) != size or any(type(i) is not int or i < 0 for i in values):
         raise ValueError(f"Ordre attendu avec {size} entiers non négatifs.")
     return tuple(values)
 
 
 def _coefficients(result):
-    """Extract coefficient, standard error and asymptotic significance where the estimator reports them."""
+    """Extract coefficient, standard error and asymptotic significance where the estimator reports them.
+
+    Parameters
+    ----------
+    result : object
+        Fitted econometric model exposing coefficients and standard errors.
+    """
     names = getattr(result, "param_names", None)
     if names is None:
         names = getattr(result.model, "exog_names", None)
@@ -46,17 +60,112 @@ class TimeSeriesModel:
     to ARIMAX/SARIMAX/ECM. ECM estimates a constant long-run regression followed
     by a short-run equation in differences with the prior equilibrium error.
     Establish the order of integration and economic specification separately.
+
+    Parameters
+    ----------
+    model : str, default='arima'
+        Mean-equation family, for example arima, sarimax, ecm, var or vecm.
+    order : sequence, default=(1, 1, 1)
+        Nonseasonal (p, d, q) orders for autoregression, differencing and moving average.
+    seasonal_order : sequence, optional
+        Seasonal (P, D, Q, s) orders and observations per season.
+    season : int, default=7
+        Number of observations in one complete seasonal cycle.
+    lags : int, default=1
+        Number of lagged observations. VAR uses levels while the error-correction models use lagged
+        differences.
+    rank : int or str, default=1
+        Number of cointegrating relations, or auto for trace-test selection in a vector error
+        correction model.
+    trend : str, optional
+        Deterministic terms to include, such as a constant or time trend.
+    maxiter : int, default=200
+        Upper bound on numerical optimization iterations.
+    order_grid : sequence, optional
+        Candidate nonseasonal orders evaluated for automatic model selection.
+    driver_lags : int, default=1
+        Number of lagged terms for each explanatory series in the ARDL equation.
+
+    Attributes
+    ----------
+    values_ : array-like
+        Ordered response history used for fitting and forecast initialization.
+    drivers_ : object
+        Aligned exogenous observations retained for conditional or joint forecasts.
+    columns_ : sequence
+        Fitted input names in the order expected at transformation or prediction time.
+    tables_ : dict
+        Named diagnostic tables obtained during fitting.
+    aic_ : float
+        Penalized likelihood criteria. Compare smaller values only for compatible likelihoods and
+        estimation samples.
+    bic_ : float
+        Penalized likelihood criteria. Compare smaller values only for compatible likelihoods and
+        estimation samples.
+    df_ : int
+        Estimated model degrees of freedom for residual diagnostics.
+    result_ : object
+        Backend estimation result where the chosen family exposes one.
+    residuals_ : array-like
+        Differences between observed and fitted values on the estimation sample.
+    order_ : sequence
+        Fitted nonseasonal and seasonal orders respectively for ARIMA-family models.
+    seasonal_order_ : sequence
+        Fitted nonseasonal and seasonal orders respectively for ARIMA-family models.
+    equilibrium_ : array-like
+        Long-run regression coefficients for the equilibrium error used in the ECM.
+    system_ : 2D array-like
+        Historical target and drivers assembled for multivariate estimation.
     """
     def __init__(self, model="arima", *, order=(1,1,1), seasonal_order=None, season=7,
                  lags=1, rank=1, trend=None, maxiter=200, order_grid=None, driver_lags=1):
-        """Configure a model, deterministic term and optional bounded auto_arima order search."""
+        """Configure a model, deterministic term and optional bounded auto_arima order search.
+
+        Parameters
+        ----------
+        model : str, default='arima'
+            Mean-equation family, for example arima, sarimax, ecm, var or vecm.
+        order : sequence, default=(1, 1, 1)
+            Nonseasonal (p, d, q) orders for autoregression, differencing and moving average.
+        seasonal_order : sequence, optional
+            Seasonal (P, D, Q, s) orders and observations per season.
+        season : int, default=7
+            Number of observations in one complete seasonal cycle.
+        lags : int, default=1
+            Number of lagged observations. VAR uses levels while the error-correction models use
+            lagged differences.
+        rank : int or str, default=1
+            Number of cointegrating relations, or auto for trace-test selection in a vector error
+            correction model.
+        trend : str, optional
+            Deterministic terms to include, such as a constant or time trend.
+        maxiter : int, default=200
+            Upper bound on numerical optimization iterations.
+        order_grid : sequence, optional
+            Candidate nonseasonal orders evaluated for automatic model selection.
+        driver_lags : int, default=1
+            Number of lagged terms for each explanatory series in the ARDL equation.
+        """
         self.model, self.order, self.seasonal_order = model.lower(), order, seasonal_order
         self.season, self.lags, self.rank = season, lags, rank
         self.trend, self.maxiter, self.order_grid = trend, maxiter, order_grid
         self.driver_lags = driver_lags
 
     def fit(self, y, exog=None):
-        """Fit on known outcomes and matched observed drivers. Return self with tables_ and residuals_."""
+        """Fit on known outcomes and matched observed drivers. Return self with tables_ and residuals_.
+
+        Parameters
+        ----------
+        y : array-like
+            Ordered response values in levels or in the transformation chosen before fitting.
+        exog : 2D array-like, optional
+            Historical explanatory series, in the same time order and length as the target.
+
+        Returns
+        -------
+        TimeSeriesModel
+            This instance with the updated state, suitable for chaining subsequent calls.
+        """
         self.__dict__.pop("residuals_", None)
         model = self.model
         if model not in MODELS or type(self.season) is not int or self.season < 1 or type(self.lags) is not int or self.lags < 0:
@@ -233,6 +342,17 @@ class TimeSeriesModel:
         impulse responses times the corresponding future innovation variances.
         This treats external scenarios and parameters as fixed, with mutually
         uncorrelated innovations. The first impulse has unit weight.
+
+        Parameters
+        ----------
+        innovation_variance : array-like
+            Expected future shock variance by step, in squared response units.
+
+        Returns
+        -------
+        pandas.Series
+            Forecast variance by horizon in squared response units, propagating each innovation
+            through the estimated mean equation.
         """
         values = np.asarray(innovation_variance, float)
         if (self.model not in SARIMAX_FAMILY or not hasattr(self, "residuals_") or values.ndim != 1
@@ -249,6 +369,34 @@ class TimeSeriesModel:
 
         Conditional fits require one complete scenario row per step, in the
         original column order. Unknown external paths are never fetched.
+
+        Parameters
+        ----------
+        steps : int, default=1
+            Number of consecutive future observations requested.
+        future_exog : 2D array-like, optional
+            Assumed future driver path in the fitted column order, one row per requested step.
+        confidence : float, default=0.95
+            Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Response predictions by step, with model-based limits where available. Conditional
+            intervals hold supplied driver paths fixed.
+
+        Raises
+        ------
+        ValueError
+            If the model has not been fitted, the horizon or confidence is invalid, or the required
+            future driver path is missing or incompatible.
+
+        Notes
+        -----
+        Horizon 1 denotes the next observation on the fitted sampling grid. A five-step forecast is
+        five observations ahead, which may differ from five calendar days. With exogenous
+        regressors, supplying the subsequently observed driver values changes the information set
+        and can bias a historical forecast evaluation.
         """
         if not hasattr(self,"residuals_") or type(steps) is not int or steps < 1 or not 0 < confidence < 1:
             raise ValueError("Modèle ajusté, horizon positif et confiance valide requis.")

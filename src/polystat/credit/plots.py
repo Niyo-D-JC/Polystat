@@ -9,7 +9,24 @@ from .exposure import _inputs, expected_loss
 
 
 def pd_calibration_plot(grades, observed, predicted, confidence=.95):
-    """Compare mean PD to observed defaults with two-sided Wilson intervals."""
+    """Compare mean PD to observed defaults with two-sided Wilson intervals.
+
+    Parameters
+    ----------
+    grades : array-like
+        Risk grade assigned to each observation, aligned with the outcomes.
+    observed : array-like
+        Realized outcomes in the same order and units as the predictions.
+    predicted : array-like
+        Model estimates paired row by row with the observed outcomes.
+    confidence : float, default=0.95
+        Confidence level as a fraction in (0, 1). A value of 0.95 requests 95% confidence.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     if not 0 < confidence < 1:
         raise ValueError("Invalid confidence.")
     index, (y, p) = _inputs(observed, predicted)
@@ -32,7 +49,18 @@ def pd_calibration_plot(grades, observed, predicted, confidence=.95):
 
 
 def moc_plot(report):
-    """Show the three additive contributions on their original scale."""
+    """Show the three additive contributions on their original scale.
+
+    Parameters
+    ----------
+    report : pandas.DataFrame
+        Segment-level estimates and components returned by margin_of_conservatism.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     if report.parameter.nunique() != 1:
         raise ValueError("Plot one risk parameter at a time.")
     fig = go.Figure()
@@ -48,7 +76,26 @@ def moc_plot(report):
 
 
 def credit_loss_plot(probability, lgd, ead, *, pd_shifts=None, lgd_shifts=None):
-    """Portfolio EL surface under additive PD and LGD shocks, keeping EAD fixed."""
+    """Portfolio EL surface under additive PD and LGD shocks, keeping EAD fixed.
+
+    Parameters
+    ----------
+    probability : float or array-like
+        Baseline PD in decimal units on the same horizon as the LGD and EAD assumptions.
+    lgd : float or array-like
+        Loss per unit of exposure conditional on default, in decimal form.
+    ead : float or array-like
+        Exposure at default in currency units, on the same basis as related cash flows.
+    pd_shifts : array-like, optional
+        Additive shocks in decimal units to the indicated risk component.
+    lgd_shifts : array-like, optional
+        Additive shocks in decimal units to the indicated risk component.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     _, (p, severity, exposure) = _inputs(probability, lgd, ead)
     expected_loss(p, severity, exposure)
     grids = []
@@ -70,7 +117,18 @@ def credit_loss_plot(probability, lgd, ead, *, pd_shifts=None, lgd_shifts=None):
 
 
 def ecl_plot(result):
-    """Unweighted conditional scenario losses split by stage, before the final floor."""
+    """Unweighted conditional scenario losses split by stage, before the final floor.
+
+    Parameters
+    ----------
+    result : ECLResult
+        Scenario-weighted expected losses and their detailed paths.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     split = result.scenarios.groupby(["scenario", "stage"], sort=False).loss.sum().unstack(fill_value=0)
     fig = go.Figure()
     for stage in sorted(split.columns):
@@ -82,7 +140,18 @@ def ecl_plot(result):
 
 
 def transition_plot(matrix):
-    """Render a rating matrix in its declared grade order."""
+    """Render a rating matrix in its declared grade order.
+
+    Parameters
+    ----------
+    matrix : pandas.DataFrame
+        Transition probabilities by starting grade in rows and ending grade in columns.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     fig = go.Figure(go.Heatmap(
         x=matrix.columns.astype(str), y=matrix.index.astype(str), z=matrix.to_numpy(float),
         zmin=0., zmax=1., colorscale=["#edf6f6", "#087e72", "#172c45"],
@@ -94,7 +163,20 @@ def transition_plot(matrix):
 
 
 def rwa_plot(irb, standard):
-    """Compare two sets of RWA with exactly the same facility index."""
+    """Compare two sets of RWA with exactly the same facility index.
+
+    Parameters
+    ----------
+    irb : pandas.DataFrame
+        Position-level results from the internal and standardized RWA approaches respectively.
+    standard : pandas.DataFrame
+        Position-level results from the internal and standardized RWA approaches respectively.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     if not irb.index.equals(standard.index) or not irb.index.is_unique:
         raise ValueError("Use the same unique facility index in both approaches.")
     fig = go.Figure()
@@ -107,7 +189,18 @@ def rwa_plot(irb, standard):
 
 
 def class_validation_plot(validation):
-    """Compare frozen grade estimates with observed outcomes and uncertainty."""
+    """Compare frozen grade estimates with observed outcomes and uncertainty.
+
+    Parameters
+    ----------
+    validation : ClassValidation
+        Pool-level estimates and tests returned by HomogeneousClasses.validate.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        Interactive figure ready for notebook display or export as HTML.
+    """
     z = validation.classes
     fig = go.Figure()
     fig.add_scatter(x=z.index, y=z.estimate, name="Calibration", mode="lines+markers")
