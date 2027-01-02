@@ -1,4 +1,6 @@
 """Analysis of one symbol. Daily bars passed to analyze_market must be closed."""
+from ..acceleration.runtime import accelerated
+from ..acceleration.kernels import ewma
 from dataclasses import dataclass
 
 import numpy as np
@@ -67,9 +69,10 @@ def _wilder(series, n=14):
         return pd.Series(np.nan, index=series.index)
     seed = valid.iloc[n-1:].copy()
     seed.iloc[0] = valid.iloc[:n].mean()
-    return seed.ewm(alpha=1/n, adjust=False).mean().reindex(series.index)
+    return pd.Series(ewma(seed.to_numpy(), 1.-1./n), index=seed.index).reindex(series.index)
 
 
+@accelerated
 def market_indicators(frame):
     """Past-only indicators, also suitable for intraday candles.
 
@@ -230,6 +233,7 @@ class MarketAnalysis:
                            *self.observations, self.forecasts.to_string(index=False)])
 
 
+@accelerated
 def analyze_market(frame, symbol="Série", *, calendar="sessions", include_history=False):
     """Analyze daily closed OHLC[V] bars, oldest first. No data fetching.
 

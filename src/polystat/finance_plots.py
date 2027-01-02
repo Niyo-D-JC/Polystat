@@ -1,4 +1,5 @@
 """Interactive pricing and allocation figures for notebooks and Dashboard."""
+from .acceleration.kernels import product as _product
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -136,7 +137,7 @@ def bond_sensitivity_plot(cashflows):
         Interactive figure ready for notebook display or export as HTML.
     """
     shifts = np.arange(-200.,201.,5.)
-    prices = np.exp(-np.outer(shifts/10000, cashflows.time)) @ cashflows.pv.to_numpy()
+    prices = _product(np.exp(-np.outer(shifts/10000, cashflows.time)), cashflows.pv.to_numpy())
     fig = go.Figure(go.Scatter(x=shifts,y=prices,mode="lines",name="Prix"))
     fig.update_xaxes(title="Choc parallèle en points de base")
     fig.update_yaxes(title="Prix de l’obligation")

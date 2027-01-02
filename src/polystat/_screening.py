@@ -1,4 +1,5 @@
 """Fold-local encodings, sparse regression and shadow-feature screening."""
+from .acceleration.kernels import product as _product
 import numpy as np
 import pandas as pd
 from scipy.special import expit
@@ -83,21 +84,33 @@ def sparse_fit(X, y, binary, strength, ratio, blocks=None, iterations=180):
     m = np.column_stack([np.ones(len(X)), X])
     l2 = strength*(1-ratio)
     # The smaller Gram matrix gives a global curvature bound for both likelihoods.
-    gram = m.T@m if m.shape[1] <= len(m) else m@m.T
+    gram = _product(m.T, m) if m.shape[1] <= len(m) else _product(m, m.T)
     step = 1/(np.linalg.eigvalsh(gram)[-1]/len(y)*(.25 if binary else 1.) + l2)
     beta = np.zeros(m.shape[1])
     v = beta.copy()
+    threshold = step*strength*ratio
+    if blocks is not None:
+        sizes = np.asarray([len(ix) for ix in blocks])
+        indices = np.concatenate(blocks).astype(int)+1
+        group = np.repeat(np.arange(len(blocks)), sizes)
+        group_thresholds = threshold*np.sqrt(sizes)
+    if not binary and m.shape[1] < len(m):
+        # A fixed quadratic loss admits a precomputed gradient for every iteration.
+        target = _product(m.T, y)
     for i in range(iterations):
-        z = m@v
-        u = v-step*(m.T@((expit(z) if binary else z)-y)/len(y))
+        if not binary and m.shape[1] < len(m):
+            gradient = _product(gram, v)-target
+        else:
+            z = _product(m, v)
+            gradient = _product(m.T, (expit(z) if binary else z)-y)
+        u = v-step*(gradient/len(y))
         u[1:] -= step*l2*v[1:]
-        threshold = step*strength*ratio
         if blocks is None:
             u[1:] = np.sign(u[1:])*np.maximum(abs(u[1:])-threshold, 0)
         else:
-            for ix in blocks:
-                coeff = u[1+ix]
-                u[1+ix] *= max(0., 1-threshold*np.sqrt(len(ix))/max(np.linalg.norm(coeff),1e-15))
+            lengths = np.sqrt(np.bincount(group,weights=u[indices]**2,minlength=len(blocks)))
+            factors = np.maximum(0., 1-group_thresholds/np.maximum(lengths,1e-15))
+            u[indices] *= factors[group]
         if np.max(abs(u-beta)) < 1e-7:
             beta = u
             break
@@ -320,7 +333,7 @@ def associations(d,y,binary,discrimination,collinearity):
                 data = numeric.fillna(numeric.median()).fillna(0)
                 v = data[c].to_numpy()
                 m = np.column_stack([np.ones(len(d)),data.drop(columns=c)])
-                rss = np.sum((v-m@np.linalg.lstsq(m,v,rcond=None)[0])**2)
+                rss = np.sum((v-_product(m, np.linalg.lstsq(m,v,rcond=None)[0]))**2)
                 tss = np.sum((v-v.mean())**2)
                 item["vif"] = tss/rss if rss > 1e-12*tss else np.inf
             for other in list(d)[:i]:

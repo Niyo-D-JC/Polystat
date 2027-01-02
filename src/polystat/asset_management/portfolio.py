@@ -1,4 +1,6 @@
 """Portfolio construction on synchronized simple returns, with explicit annualization."""
+from ..acceleration.kernels import product as _product
+from ..acceleration.runtime import accelerated
 from ..progress import track
 from dataclasses import dataclass
 
@@ -207,12 +209,12 @@ def _solve(fun, initial, bounds, mu, target=None, jac=None):
     """
     constraints = [dict(type="eq",fun=lambda w:w.sum()-1, jac=lambda w:np.ones_like(w))]
     if target is not None:
-        constraints.append(dict(type="ineq", fun=lambda w:mu@w-target, jac=lambda w:mu))
+        constraints.append(dict(type="ineq", fun=lambda w:_product(mu, w)-target, jac=lambda w:mu))
     result = minimize(fun, initial, jac=jac, method="SLSQP", bounds=bounds, constraints=constraints,
                       options={"ftol":1e-12, "maxiter":1000})
     w = result.x
     if (not result.success or not np.isfinite(result.fun) or abs(w.sum()-1) > 1e-7
-            or (target is not None and mu@w < target-1e-7)
+            or (target is not None and _product(mu, w) < target-1e-7)
             or any((lo is not None and x < lo-1e-7) or (hi is not None and x > hi+1e-7)
                    for x,(lo,hi) in zip(w,bounds))):
         raise RuntimeError(f"Allocation failed: {result.message}")
@@ -425,6 +427,7 @@ class Portfolio:
         obj.returns = obj.periods_per_year = None
         return obj
 
+    @accelerated
     def evaluate(self, weights, *, risk_free=0.):
         """Return an Allocation for aligned weights using risk_free as an annual decimal rate. Zero
         volatility makes Sharpe undefined.
@@ -445,14 +448,15 @@ class Portfolio:
         if not np.isfinite(risk_free):
             raise ValueError("Invalid risk-free rate.")
         w = _align(weights, self.mu.index)
-        ret = float(w @ self.mu)
-        component = w*(self.cov.to_numpy() @ w)
+        ret = float(_product(w, self.mu))
+        component = w*(_product(self.cov.to_numpy(), w))
         var = float(component.sum())
         vol = np.sqrt(max(var,0.))
         return Allocation(pd.Series(w,self.mu.index,name="weight"), ret, float(vol),
                           float((ret-risk_free)/vol) if vol else np.nan,
                           pd.Series(component/var if var > 0 else np.nan, self.mu.index, name="risk_share"))
 
+    @accelerated
     def optimize(self, method="min_variance", *, target_return=None, bounds=(0.,1.),
                  risk_free=0., confidence=.95):
         """Budget = 1. Optional target is a minimum return. Shorting must be explicit.
@@ -488,12 +492,12 @@ class Portfolio:
             w0 = _feasible(mu, limits, target_return)
         if method == "min_variance":
             a = a/max(np.diag(a).max(),1e-14)
-            w = _solve(lambda x:x@a@x, w0, limits, mu, target_return, jac=lambda x:2*a@x)
+            w = _solve(lambda x:_product(_product(x, a), x), w0, limits, mu, target_return, jac=lambda x:_product(2*a, x))
         elif method == "max_sharpe":
             excess = mu-risk_free
-            if excess@w0 <= 0:
+            if _product(excess, w0) <= 0:
                 w0 = _feasible(mu, limits, target_return, maximize=True)
-            if excess@w0 <= 0:
+            if _product(excess, w0) <= 0:
                 raise ValueError("No feasible portfolio with positive expected excess return.")
             def objective(x):
                 """Return negative excess return per unit of volatility for minimization.
@@ -503,7 +507,7 @@ class Portfolio:
                 x : array-like
                     Candidate asset weights in covariance matrix order.
                 """
-                return -(excess@x)/np.sqrt(max(x@a@x,1e-20))
+                return -(_product(excess, x))/np.sqrt(max(_product(_product(x, a), x),1e-20))
             def gradient(x):
                 """Differentiate the negative Sharpe ratio with respect to each risky asset weight.
 
@@ -512,10 +516,11 @@ class Portfolio:
                 x : array-like
                     Candidate asset weights in covariance matrix order.
                 """
-                vol = np.sqrt(max(x@a@x,1e-20))
-                return -excess/vol + (excess@x)*(a@x)/vol**3
+                marginal = _product(a, x)
+                vol = np.sqrt(max(_product(x, marginal),1e-20))
+                return -excess/vol + _product(excess, x)*marginal/vol**3
             w = _solve(objective, w0, limits, mu, target_return, gradient)
-            if w@a@w <= 1e-16:
+            if _product(_product(w, a), w) <= 1e-16:
                 raise ValueError("Sharpe ratio undefined at zero volatility.")
         elif method == "risk_parity":
             if any(lo is None or lo < 0 for lo,_ in limits) or np.any(np.diag(a) <= 0):
@@ -529,10 +534,10 @@ class Portfolio:
                 x : array-like
                     Candidate asset weights in covariance matrix order.
                 """
-                marginal = a@x
-                return np.sum((x*marginal/max(x@marginal,1e-20)-1/n)**2)
+                marginal = _product(a, x)
+                return np.sum((x*marginal/max(_product(x, marginal),1e-20)-1/n)**2)
             w = _solve(objective, w0, limits, mu, target_return)
-            if w@a@w <= 1e-16:
+            if _product(_product(w, a), w) <= 1e-16:
                 raise ValueError("Risk contributions undefined at zero volatility.")
         elif method == "min_cvar":
             if self.returns is None:
@@ -565,7 +570,7 @@ class Portfolio:
             raise ValueError("At least two frontier points required.")
         low = self.optimize(bounds=bounds).expected_return
         mu = self.mu.to_numpy()
-        high = mu @ _feasible(mu, _bounds(bounds, self.mu.index), maximize=True)
+        high = _product(mu, _feasible(mu, _bounds(bounds, self.mu.index), maximize=True))
         rows = []
         for target in track(np.linspace(low, high, points), "Frontière efficiente"):
             result = self.optimize(bounds=bounds, target_return=target, risk_free=risk_free)
@@ -707,7 +712,7 @@ class Management:
         if self.portfolio is None:
             self.get_parameters()
         w = _align(weights,self.portfolio.mu.index)
-        return float(w@self.sigma@w)
+        return float(_product(_product(w, self.sigma), w))
 
     @staticmethod
     def weight_sum_constraint(weights):
@@ -743,7 +748,7 @@ class Management:
         """
         if self.portfolio is None:
             self.get_parameters()
-        return float(np.asarray(weights)@self.mu-mu_target)
+        return float(_product(np.asarray(weights), self.mu)-mu_target)
 
     def efficient_portfolio(self, mu_target, range_=(0.,1.)):
         """Find the minimum-variance portfolio meeting the annual return target under the specified

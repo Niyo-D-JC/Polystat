@@ -1,4 +1,5 @@
 """Likelihood models for counts and ordered responses, plus conformal quantiles."""
+from ..acceleration.kernels import product as _product
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -52,7 +53,7 @@ def _fit_counts(x, y, exposure, nb):
         params : array-like
             Trial model coefficients and distribution-specific parameters.
         """
-        eta = design@params[:design.shape[1]]+np.log(exposure)
+        eta = _product(design, params[:design.shape[1]])+np.log(exposure)
         if nb:
             r = np.exp(params[-1])
             base = np.logaddexp(np.log(r), eta)
@@ -102,8 +103,8 @@ def count(s):
     s.tables["comparison"] = pd.DataFrame([{k:v for k, v in fit.items() if k != "coef"} for fit in fits.values()],
                                          index=list(fits))
     s.tables["coefficients"] = pd.DataFrame({"beta":beta}, index=["intercept", *s.fitted["encoder"].get_feature_names_out()])
-    rate = np.exp(beta[0]+z@beta[1:])
-    predicted = np.exp(beta[0]+v@beta[1:])*_exposure(b, exposure)
+    rate = np.exp(beta[0]+_product(z, beta[1:]))
+    predicted = np.exp(beta[0]+_product(v, beta[1:]))*_exposure(b, exposure)
     return s.result(target, dict(expected=rate*_exposure(target, exposure), rate=rate),
                     model=best, poisson_deviance=mean_poisson_deviance(b[s.y], predicted),
                     validation_events=b[s.y].sum(), expected_events=predicted.sum())
@@ -154,7 +155,7 @@ def ordinal(s):
         matrix : 2D array-like
             Encoded predictors, one row per case.
         """
-        cumulative = expit(thresholds(p)[None, :]-(matrix@p[m:])[:, None])
+        cumulative = expit(thresholds(p)[None, :]-(_product(matrix, p[m:]))[:, None])
         return np.diff(cumulative, axis=1, prepend=0., append=1.)
 
     def objective(p):

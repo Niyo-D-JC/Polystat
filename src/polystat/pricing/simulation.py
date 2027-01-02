@@ -1,4 +1,7 @@
 """Risk-neutral Monte Carlo with independent batches and optional antithetic pairs."""
+from ..acceleration.kernels import product as _product
+from ..acceleration.kernels import paths as _gbm_paths
+from ..acceleration.runtime import accelerated
 from ..progress import track
 from dataclasses import dataclass
 
@@ -53,14 +56,10 @@ def _paths(gen, S, times, r, sigma, q, count, paired):
     noise = gen.standard_normal((len(dt), count))
     if paired:
         noise = np.concatenate([noise, -noise], axis=1)
-    noise *= (sigma*np.sqrt(dt))[:, None]
-    noise += ((r-q-.5*sigma**2)*dt)[:, None]
-    np.cumsum(noise, axis=0, out=noise)
-    np.exp(noise, out=noise)
-    noise *= S
-    return np.vstack([np.full(noise.shape[1], S), noise])
+    return _gbm_paths(noise, sigma*np.sqrt(dt), (r-q-.5*sigma**2)*dt, S)
 
 
+@accelerated
 def simulate_black_scholes(S0, T, r, sigma, n_paths=1000, n_steps=100, seed=None, *, q=0.):
     """Return exact GBM samples of shape (n_steps+1, n_paths), including spot.
 
@@ -184,7 +183,7 @@ def geometric_asian(S, K, T, r, sigma, option_type="call", *, q=0., window=None,
     t = grid[first:]
     # In the covariance sum, t[i] is the minimum in 2*(n-i)-1 pairs.
     coefficients = 2*np.arange(len(t), 0, -1)-1
-    variance = sigma**2 * (coefficients @ t)/len(t)**2
+    variance = sigma**2 * (_product(coefficients, t))/len(t)**2
     mean = np.log(S)+(r-q-.5*sigma**2)*t.mean()
     expected = np.exp(mean+.5*variance)
     if variance == 0:
@@ -194,6 +193,7 @@ def geometric_asian(S, K, T, r, sigma, option_type="call", *, q=0., window=None,
     return float(np.exp(-r*T)*sign*(expected*ndtr(sign*d1)-K*ndtr(sign*d2)))
 
 
+@accelerated
 def monte_carlo(S, K, T, r, sigma, option_type="call", *, q=0., product="european",
                 n_paths=20000, n_steps=64, seed=DEFAULT_RANDOM_STATE, antithetic=True,
                 window=None, barrier=None, barrier_type="up-and-out", confidence=.95,
@@ -369,6 +369,7 @@ def finite_greeks(price_fn, S, K, T, r, sigma, *, relative_step=.005, **kwargs):
                 rho=(value(rate=r+dr)-value(rate=r-dr))/(2*dr))
 
 
+@accelerated
 def asian_option_monte_carlo(S0, K, T, r, sigma, n_paths, n_steps, delta, option_type="call",
                              seed=None, *, q=0.):
     """Detailed sample for the original notebook. Prefer monte_carlo for large batches.
@@ -415,6 +416,7 @@ def asian_option_monte_carlo(S0, K, T, r, sigma, n_paths, n_steps, delta, option
     return np.exp(-r*T)*payoff.mean(), paths, averages, (paths[-1]-K).mean()
 
 
+@accelerated
 def barrier_option(S0, K, T, r, sigma, n_paths, n_steps, barrier, option_type="call",
                    barrier_type="up-and-out", seed=None, *, q=0.):
     """Price a discretely monitored barrier call or put by seeded simulation. Specify the barrier

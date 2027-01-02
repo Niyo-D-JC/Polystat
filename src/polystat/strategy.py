@@ -1,4 +1,5 @@
 """Descriptive competition diagnostics and explicit, direction-aware Pareto selection."""
+from .acceleration.kernels import product as _product
 import numpy as np
 import pandas as pd
 
@@ -167,7 +168,7 @@ def _score_uncertainty(study,source):
                 continue
             influence = influence.groupby(rows[unit].to_numpy(),observed=True).sum()
         n = len(influence)
-        errors[model] = np.sqrt((influence@influence)*n/(n-1)) if n>1 else np.nan
+        errors[model] = np.sqrt((_product(influence, influence))*n/(n-1)) if n>1 else np.nan
     return pd.Series(errors)
 
 

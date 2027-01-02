@@ -1,4 +1,6 @@
 """Rank discrimination for binary and continuous targets, including tied values."""
+from ..acceleration.kernels import rank_plan, rank_score
+from ..acceleration.runtime import accelerated, _OPTIONS
 from ..progress import track
 import numpy as np
 import pandas as pd
@@ -56,33 +58,10 @@ def _weighted_d(y, x, w):
     w : array-like
         Nonnegative case weights with positive total. Pair (i, j) has mass w[i] times w[j].
     """
-    order = np.argsort(y, kind="stable")
-    y, x, w = y[order], x[order], w[order]
-    levels, codes = np.unique(x, return_inverse=True)
-    tree = np.zeros(len(levels) + 1)
-    mass = np.zeros(len(levels))
-    total = numerator = denominator = 0.
-    left = 0
-    for right in np.r_[np.flatnonzero(y[1:] != y[:-1]) + 1, len(y)]:
-        for i in range(left, right):
-            k = codes[i]
-            less = 0.
-            while k:
-                less += tree[k]
-                k -= k & -k
-            numerator += w[i] * (2 * less + mass[codes[i]] - total)
-            denominator += w[i] * total
-        for i in range(left, right):
-            mass[codes[i]] += w[i]
-            total += w[i]
-            k = codes[i] + 1
-            while k < len(tree):
-                tree[k] += w[i]
-                k += k & -k
-        left = right
-    return np.clip(numerator / denominator, -1., 1.) if denominator > 0 else np.nan
+    return rank_score(rank_plan(y, x), w)
 
 
+@accelerated
 def somers_d(observed, predicted, *, weights=None, condition_on="observed"):
     """Measure whether higher scores correctly rank larger observed outcomes.
 
@@ -136,7 +115,8 @@ def somers_d(observed, predicted, *, weights=None, condition_on="observed"):
         y, x = x, y
     elif condition_on != "observed":
         raise ValueError("condition_on must be observed or predicted.")
-    if weights is not None and not np.all(w == w[0]):
+    if (_OPTIONS.get().engine not in ("python", "auto", "blas")
+            or (weights is not None and not np.all(w == w[0]))):
         return float(_weighted_d(y, x, w))
     available = _untied(y)
     if not available:
@@ -152,6 +132,7 @@ def somers_d(observed, predicted, *, weights=None, condition_on="observed"):
     return float(np.clip(tau * np.sqrt(ordered / available), -1., 1.))
 
 
+@accelerated
 def somers_interval(observed, predicted, *, weights=None, clusters=None, condition_on="observed",
                     confidence=.95, n_resamples=1000, random_state=DEFAULT_RANDOM_STATE):
     """Percentile interval on fixed predictions. Resample whole clusters when supplied.
@@ -217,8 +198,24 @@ def somers_interval(observed, predicted, *, weights=None, clusters=None, conditi
             raise ValueError("Need at least two clusters.")
     rng = np.random.default_rng(random_state)
     draws = np.full(n_resamples, np.nan)
+    # Repeated draws of a row have identical conditioning values. Their mutual
+    # comparisons are excluded, so multiplying its weight by its count is exact.
+    # Keep SciPy's specialized path for ordinary unweighted CPU samples.
+    reuse = (weights is not None or _OPTIONS.get().engine not in ("python", "auto", "blas"))
+    if reuse:
+        plan = rank_plan(y, x) if condition_on == "observed" else rank_plan(x, y)
+        if clusters is not None:
+            row_group = np.empty(len(y), dtype=int)
+            for j, rows in enumerate(groups):
+                row_group[rows] = j
     for i in track(range(n_resamples), "D de Somers"):
         ix = rng.integers(units, size=units)
+        if reuse:
+            counts = np.bincount(ix,minlength=units)
+            sampled = w*(counts if clusters is None else counts[row_group])
+            if sampled.max() > 0:
+                draws[i] = rank_score(plan, sampled/sampled.max())
+            continue
         if clusters is not None:
             ix = np.concatenate([groups[j] for j in ix])
         if w[ix].max() > 0:

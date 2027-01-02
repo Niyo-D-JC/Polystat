@@ -1,4 +1,5 @@
 """Cross-fitted treatment contrasts, finite empirical control and constrained decisions."""
+from ..acceleration.kernels import product as _product
 import numpy as np
 import pandas as pd
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -168,4 +169,4 @@ def optimization(s):
         raise ValueError(result.message)
     amount = result.x
     return s.result(d, dict(quantity=amount, cost=amount*cost, value=amount*value),
-                    objective=value@amount, spent=cost@amount, remaining=budget-cost@amount)
+                    objective=_product(value, amount), spent=_product(cost, amount), remaining=budget-_product(cost, amount))

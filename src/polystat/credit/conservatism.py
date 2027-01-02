@@ -1,4 +1,6 @@
 """Transparent additive uncertainty analysis for a segment's arithmetic mean."""
+from ..acceleration.kernels import gather
+from ..acceleration.runtime import accelerated
 from ..progress import track
 from collections.abc import Mapping
 
@@ -64,10 +66,11 @@ def _bootstrap_upper(values, groups, confidence, n_resamples, generator):
     block = max(1, 250000 // n)
     for start in track(range(0, n_resamples, block), "Marges par bootstrap"):
         sample = generator.integers(n, size=(min(block, n_resamples - start), n))
-        draws[start:start+block] = totals[sample].sum(axis=1) / sizes[sample].sum(axis=1)
+        draws[start:start+block] = gather(totals, sample) / (n if groups is None else gather(sizes, sample))
     return np.quantile(draws, confidence), n
 
 
+@accelerated
 def margin_of_conservatism(values, *, parameter, segments=None, category_a=0., category_b=0.,
                            adjustment=0., confidence=.95, method="auto", clusters=None,
                            n_resamples=2000, random_state=DEFAULT_RANDOM_STATE):

@@ -1,4 +1,5 @@
 """Guarded, explicit covariate-only domain adaptation; no assertion of transportability."""
+from .acceleration.kernels import product as _product
 from .progress import track
 import numpy as np
 import pandas as pd
@@ -28,7 +29,7 @@ def effective_sample_size(w):
     """
     w=finite(w,1)
     if (w<0).any() or w.sum()<=0: raise ValueError("Invalid weights.")
-    return float(w.sum()**2/(w@w))
+    return float(w.sum()**2/(_product(w, w)))
 
 def domain_audit(source,target,columns=None):
     """Compare source and destination predictors for distribution shift and support on the selected

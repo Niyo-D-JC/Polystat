@@ -516,15 +516,19 @@ class DataImputer(TransformerMixin, BaseEstimator):
         work = self._initial(d, True)
         self.chain_ = []
         iterations = self.max_iter if "iterative" in self.methods_.values() else 1
+        # Column eligibility and masks are fixed by the training sample. Predictions
+        # still run sequentially so each step sees the preceding imputed values.
+        eligible = []
+        for c in order:
+            cols = list(predictors[c]) if c in predictors else [v for v in self.columns_ if v != c]
+            if c in cols or len(set(cols)) != len(cols) or set(cols)-set(self.columns_):
+                raise ValueError("Les covariables doivent être distinctes, autorisées et exclure la variable imputée.")
+            observed = ~missing[c]
+            if cols and observed.sum() >= 3 and d[c].nunique() >= 2:
+                eligible.append((c, cols, observed))
         for iteration in track(range(iterations), "Imputation conditionnelle"):
-            for c in order:
+            for c, cols, observed in eligible:
                 if iteration and self.methods_[c] != "iterative":
-                    continue
-                cols = list(predictors.get(c, [v for v in self.columns_ if v != c]))
-                if c in cols or len(set(cols)) != len(cols) or set(cols)-set(self.columns_):
-                    raise ValueError("Les covariables doivent être distinctes, autorisées et exclure la variable imputée.")
-                observed = ~missing[c]
-                if not cols or observed.sum() < 3 or d[c].nunique() < 2:
                     continue
                 step = self._fit_predictor(c, cols, work, observed)
                 self.chain_.append(step)

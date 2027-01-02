@@ -1,4 +1,6 @@
 """Portfolio-level ESG constraints and issuer-level scenario contributions."""
+from ..acceleration.kernels import product as _product
+from ..acceleration.runtime import accelerated
 import numpy as np
 import pandas as pd
 from scipy.optimize import linprog, minimize
@@ -29,6 +31,7 @@ def stress_portfolio(weights, stress):
     return pd.DataFrame({"weight": w, "return": ret, "contribution": w*ret})
 
 
+@accelerated
 def optimize_esg(portfolio, intensity, *, carbon_budget, scores=None, min_esg=None,
                  excluded=None, max_weight=1., target_return=None, benchmark=None):
     """Long-only minimum variance (or minimum tracking variance to a benchmark).
@@ -112,11 +115,11 @@ def optimize_esg(portfolio, intensity, *, carbon_budget, scores=None, min_esg=No
     cov = portfolio.cov.to_numpy()
     cov = cov / max(np.abs(cov).max(), 1e-12)
     constraints = [dict(type="eq", fun=lambda w: w.sum()-1, jac=lambda w: np.ones(n)),
-                   dict(type="ineq", fun=lambda w: b-A@w, jac=lambda w: -A)]
-    fit = minimize(lambda w: (w-ref)@cov@(w-ref), solution.x,
-                   jac=lambda w: 2*cov@(w-ref), method="SLSQP",
+                   dict(type="ineq", fun=lambda w: b-_product(A, w), jac=lambda w: -A)]
+    fit = minimize(lambda w: _product(_product(w-ref, cov), w-ref), solution.x,
+                   jac=lambda w: _product(2*cov, w-ref), method="SLSQP",
                    bounds=bounds, constraints=constraints, options={"ftol": 1e-12, "maxiter": 1000})
-    if (not fit.success or not np.isfinite(fit.x).all() or (A@fit.x > b+1e-9).any()
+    if (not fit.success or not np.isfinite(fit.x).all() or (_product(A, fit.x) > b+1e-9).any()
             or (fit.x < -1e-9).any() or (fit.x > (1-blocked)*max_weight+1e-9).any()):
         raise RuntimeError(f"ESG optimization failed. {fit.message}")
     return portfolio.evaluate(fit.x)

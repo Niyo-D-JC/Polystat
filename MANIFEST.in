@@ -1,0 +1,4 @@
+include docs/acceleration.md
+include examples/acceleration.py
+include scripts/benchmark_acceleration.py
+include scripts/check_acceleration_builds.py

@@ -1,4 +1,7 @@
 """Censor-aware pair ranking, weighted Cox, kernels, discrete hazards and stability."""
+from .acceleration.kernels import product as _product
+from .acceleration.kernels import rank_plan, rank_score
+from .acceleration.runtime import accelerated
 from .progress import track
 import numpy as np
 import pandas as pd
@@ -47,6 +50,7 @@ class ComparablePairs:
             Indices comparable with the selected observed event under the follow-up tie convention.
         """
         return np.flatnonzero((self.t>self.t[i])|((self.t==self.t[i])&~self.e))
+    @accelerated
     def score(self,risk,weights=None):
         """Compute the weighted fraction of comparable pairs ranked correctly. Earlier observed
         events require higher risk and equal risks receive half credit.
@@ -66,41 +70,8 @@ class ComparablePairs:
         """
         r=finite(risk,1); w=np.ones(self.n) if weights is None else finite(weights,1)
         if len(r)!=self.n or len(w)!=self.n or (w<0).any(): raise ValueError("Invalid prediction/weights.")
-        # Weighted Fenwick tree over score ranks: exact O(n log n) comparable-pair sum.
-        # At a time tie, add censors first, score all events, then insert those events.
-        ranks=np.searchsorted(np.unique(r),r)+1; tree=np.zeros(int(ranks.max())+1)
-        def add(k,value):
-            """Accumulate the weight of an observation at risk rank k in the prefix-sum tree.
+        return rank_score(rank_plan(-self.t, r, self.e), w)
 
-            Parameters
-            ----------
-            k : int
-                Rank index in the cumulative frequency tree.
-            value : float
-                Weight increment at the specified rank.
-            """
-            while k<len(tree): tree[k]+=value; k+=k&-k
-        def prefix(k):
-            """Retrieve cumulative weight through rank k from the current risk-set tree.
-
-            Parameters
-            ----------
-            k : int
-                Rank index in the cumulative frequency tree.
-            """
-            total=0.
-            while k>0: total+=tree[k]; k-=k&-k
-            return total
-        order=np.argsort(-self.t,kind="stable"); times=self.t[order]; starts=np.r_[0,np.flatnonzero(times[1:]!=times[:-1])+1]; ends=np.r_[starts[1:],len(order)]
-        num=den=total=0.
-        for a,b in zip(starts,ends):
-            ix=order[a:b]; cens=ix[~self.e[ix]]; events=ix[self.e[ix]]
-            for j in cens: add(int(ranks[j]),w[j]); total+=w[j]
-            for i in events:
-                k=int(ranks[i]); less=prefix(k-1); equal=prefix(k)-less
-                num+=w[i]*(less+.5*equal); den+=w[i]*total
-            for i in events: add(int(ranks[i]),w[i]); total+=w[i]
-        return float(num/den) if den>0 else np.nan
     def pairs(self,max_pairs=250000,random_state=DEFAULT_RANDOM_STATE):
         """Enumerate or reproducibly sample comparable event pairs up to the requested maximum.
 
@@ -117,21 +88,33 @@ class ComparablePairs:
             Paired row indices, earlier event first, optionally sampled up to the requested cap.
         """
         if max_pairs<1: raise ValueError("max_pairs must be positive.")
-        # Counts can be obtained from sorted observed times without pair materialization.
-        # Uniformly sample pair indices globally; enumerate one event row at a time.
+        # Each eligible risk set is a suffix when events precede censors at equal times.
         ts=np.sort(self.t); cens=np.sort(self.t[~self.e]); ev_t=self.t[self.events]
         sizes=(self.n-np.searchsorted(ts,ev_t,"right")+np.searchsorted(cens,ev_t,"right")-np.searchsorted(cens,ev_t,"left")).astype(np.int64)
         total=int(sizes.sum())
         if not total: raise ValueError("No comparable pairs.")
-        if total<=max_pairs:
-            return np.repeat(self.events,sizes),np.concatenate([self.after(i) for i in self.events if len(self.after(i))])
-        selected=np.sort(rng(random_state).choice(total,max_pairs,replace=False)); cumulative=np.cumsum(sizes)
-        rows=np.searchsorted(cumulative,selected,side="right"); starts=np.r_[0,cumulative[:-1]]
-        ii=self.events[rows]; jj=np.empty(len(rows),int)
-        for k in np.unique(rows):
-            mask=rows==k; jj[mask]=self.after(self.events[k])[selected[mask]-starts[k]]
-        return ii,jj
+        selected = (np.arange(total) if total <= max_pairs else
+                    np.sort(rng(random_state).choice(total,max_pairs,replace=False)))
+        cumulative = np.cumsum(sizes)
+        rows = np.searchsorted(cumulative,selected,side="right")
+        # Select the kth original row in each suffix. Stable binary partitions preserve
+        # the previous pair order and seeded samples in O((n + selected) log n) time.
+        kth = selected-(cumulative[rows]-sizes[rows])
+        order = np.lexsort((~self.e, self.t))
+        lo = self.n-sizes[rows]
+        hi = np.full_like(lo, self.n)
+        for bit in range((self.n-1).bit_length()-1,-1,-1):
+            low = (order & (1 << bit)) == 0
+            prefix = np.r_[0,np.cumsum(low)]
+            below = prefix[hi]-prefix[lo]
+            take_high = kth >= below
+            kth -= np.where(take_high,below,0)
+            lo = np.where(take_high, prefix[-1]+lo-prefix[lo], prefix[lo])
+            hi = np.where(take_high, prefix[-1]+hi-prefix[hi], prefix[hi])
+            order = np.concatenate((order[low],order[~low]))
+        return self.events[rows],order[lo]
 
+@accelerated
 def concordance(y,risk):
     """Return Harrell-style concordance for positive durations and binary event flags. Larger risks
     predict earlier events.
@@ -151,6 +134,7 @@ def concordance(y,risk):
         indicates no usable pair.
     """
     return ComparablePairs(y).score(risk)
+@accelerated
 def stratified_concordance(y,risk,domain,return_details=False):
     """Compute concordance within domains and average valid strata equally. Request details to
     inspect individual domain scores.
@@ -232,7 +216,7 @@ def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
     order=np.argsort(-t,kind="stable"); A=Z[order]; ts=t[order]; es=e[order]; w=w[order]; we=w*es; den=we.sum()
     ends=np.r_[np.flatnonzero(ts[1:]!=ts[:-1])+1,len(ts)]-1
     d=np.add.reduceat(we,np.r_[0,ends[:-1]+1]); active=d>0; ends_active=ends[active]; d=d[active]
-    target=A.T@we
+    target=_product(A.T, we)
     def objective(beta):
         """Evaluate the negative weighted partial log likelihood and its penalized gradient at beta.
 
@@ -241,20 +225,20 @@ def weighted_cox_fit(Z,y,weights=None,alpha=.5,max_iter=300):
         beta : array-like
             Trial log-risk coefficients in design-column order.
         """
-        eta=A@beta; terms=eta+np.log(w); shift=terms.max(); exp=np.exp(terms-shift)
+        eta=_product(A, beta); terms=eta+np.log(w); shift=terms.max(); exp=np.exp(terms-shift)
         risk=np.cumsum(exp)[ends_active]
         if (risk<1e-250).any():
             # Stable fallback for extreme scores.
             lse=[]; means=[]
             for j in ends_active:
-                a=terms[:j+1]; u=logsumexp(a); lse.append(u); means.append(np.exp(a-u)@A[:j+1])
+                a=terms[:j+1]; u=logsumexp(a); lse.append(u); means.append(_product(np.exp(a-u), A[:j+1]))
             lse=np.asarray(lse); means=np.asarray(means)
         else:
             lse=np.log(risk)+shift; means=np.cumsum(exp[:,None]*A,axis=0)[ends_active]/risk[:,None]
-        return float((d@lse-we@eta)/den+.5*alpha*(beta@beta)),(d@means-target)/den+alpha*beta
+        return float((_product(d, lse)-_product(we, eta))/den+.5*alpha*(_product(beta, beta))),(_product(d, means)-target)/den+alpha*beta
     fit=minimize(objective,np.zeros(Z.shape[1]),method="L-BFGS-B",jac=True,options={"maxiter":max_iter,"ftol":1e-10,"gtol":1e-6})
     if not fit.success and np.linalg.norm(fit.jac)>1e-4: raise RuntimeError(f"Cox did not converge: {fit.message}")
-    beta=fit.x; logden=np.logaddexp.accumulate(A@beta+np.log(w))[ends_active]; timeline=ts[ends_active][::-1]
+    beta=fit.x; logden=np.logaddexp.accumulate(_product(A, beta)+np.log(w))[ends_active]; timeline=ts[ends_active][::-1]
     hazard=np.cumsum(np.exp(np.log(d)-logden)[::-1])
     return beta,timeline,hazard
 
@@ -298,8 +282,8 @@ def pairwise_fit(Z,y,alpha=.35,ipcw=False,max_pairs=250000,random_state=DEFAULT_
         beta : array-like
             Trial log-risk coefficients in design-column order.
         """
-        z=Z@beta; diff=z[j]-z[i]; g=w*expit(diff); grad=np.bincount(j,weights=g,minlength=p.n)-np.bincount(i,weights=g,minlength=p.n)
-        return float(w@np.logaddexp(0,diff)+.5*alpha*(beta@beta)),Z.T@grad+alpha*beta
+        z=_product(Z, beta); diff=z[j]-z[i]; g=w*expit(diff); grad=np.bincount(j,weights=g,minlength=p.n)-np.bincount(i,weights=g,minlength=p.n)
+        return float(_product(w, np.logaddexp(0,diff))+.5*alpha*(_product(beta, beta))),_product(Z.T, grad)+alpha*beta
     opt=minimize(objective,np.zeros(Z.shape[1]),method="L-BFGS-B",jac=True,options={"maxiter":max_iter,"ftol":1e-10})
     if not opt.success and np.linalg.norm(opt.jac)>1e-4: raise RuntimeError(f"Pairwise fit failed: {opt.message}")
     return opt.x
@@ -352,6 +336,7 @@ class WeightedCox(BaseEstimator):
             Upper bound on numerical optimization iterations.
         """
         self.alpha=alpha; self.columns=columns; self.prefixes=prefixes; self.gaussian=gaussian; self.max_iter=max_iter
+    @accelerated
     def fit(self,X,y,sample_weight=None):
         """Estimate preprocessing, weighted Cox coefficients and the training baseline cumulative
         hazard from duration/event rows. Return self.
@@ -389,7 +374,7 @@ class WeightedCox(BaseEstimator):
             Linear predictor on the log relative-hazard scale. Exponentiating a difference gives the
             fitted hazard ratio.
         """
-        return self.pre_.transform(X)@self.coef_
+        return _product(self.pre_.transform(X), self.coef_)
     predict_risk=predict
     def predict_survival(self,X,times):
         """Return one survival probability per row and requested follow-up time using the fitted
@@ -473,6 +458,7 @@ class PairwiseRanker(BaseEstimator):
             Seed for reproducible random draws with unchanged data and settings.
         """
         self.alpha=alpha; self.ipcw=ipcw; self.columns=columns; self.prefixes=prefixes; self.max_pairs=max_pairs; self.random_state=random_state
+    @accelerated
     def fit(self,X,y):
         """Fit the preprocessing schema and penalized pairwise model on training outcomes and return
         self.
@@ -509,7 +495,7 @@ class PairwiseRanker(BaseEstimator):
             Relative risk scores with larger values indicating earlier predicted events. The scale
             is model dependent.
         """
-        return self.pre_.transform(X)@self.coef_
+        return _product(self.pre_.transform(X), self.coef_)
 
 class StableCox(BaseEstimator):
     """Subsample preprocessing and sign agreement aligned by name.
@@ -618,7 +604,7 @@ class StableCox(BaseEstimator):
             Linear predictor on the log relative-hazard scale. Exponentiating a difference gives the
             fitted hazard ratio.
         """
-        return self.pre_.transform(X)@self.coef_
+        return _product(self.pre_.transform(X), self.coef_)
     def summary(self):
         """Report feature support, subsample sign agreement and coefficients. Agreement measures
         stability rather than statistical significance.
@@ -658,7 +644,7 @@ def multimodal_kernel(A,B,groups,weights=None,gamma=.35):
     if not active or min(active.values())<0 or sum(active.values())<=0 or gamma<=0: raise ValueError("Invalid kernel weights.")
     K=np.zeros((len(A),len(B)))
     for k,w in active.items():
-        a=A[:,groups[k]]; b=B[:,groups[k]]; p=a.shape[1]; linear=a@b.T/p; radial=np.exp(-gamma*cdist(a,b,"sqeuclidean")/p)
+        a=A[:,groups[k]]; b=B[:,groups[k]]; p=a.shape[1]; linear=_product(a, b.T)/p; radial=np.exp(-gamma*cdist(a,b,"sqeuclidean")/p)
         K+=w/sum(active.values())*(.65*(linear+.25*linear**2)+.35*radial)
     return K
 
@@ -715,6 +701,7 @@ class KernelRanker(BaseEstimator):
             Names of the variables to use, in design order.
         """
         self.alpha=alpha; self.loss=loss; self.weights=weights; self.max_samples=max_samples; self.random_state=random_state; self.columns=columns
+    @accelerated
     def fit(self,X,y):
         """Learn preprocessing, kernel centering and dual risk coefficients on the selected training
         observations.
@@ -743,7 +730,7 @@ class KernelRanker(BaseEstimator):
         if self.loss=="cox": beta=weighted_cox_fit(Phi,y,alpha=self.alpha)[0]
         elif self.loss=="pairwise": beta=pairwise_fit(Phi,y,self.alpha,True,random_state=self.random_state)
         else: raise ValueError("Unknown kernel loss.")
-        self.dual_=(v/s)@beta; return self
+        self.dual_=_product(v/s, beta); return self
     def predict(self,X):
         """Compute scores against the training kernel basis using frozen training centering
         constants.
@@ -761,7 +748,7 @@ class KernelRanker(BaseEstimator):
             is model dependent.
         """
         K=multimodal_kernel(self.pre_.transform(X),self.Z_,self.pre_.groups_,self.weights)
-        return (K-K.mean(1,keepdims=True)-self.colmean_[None,:]+self.grand_)@self.dual_
+        return _product(K-K.mean(1,keepdims=True)-self.colmean_[None,:]+self.grand_, self.dual_)
 
 class DiscreteHazard(BaseEstimator):
     """Logistic hazard with time-bin intercepts, optional time interaction, negative RMST risk.
@@ -883,7 +870,7 @@ class DiscreteHazard(BaseEstimator):
             value indicates shorter estimated survival.
         """
         s=self._surv(X); before=np.c_[np.ones(len(s)),s[:,:-1]]
-        return -.5*(before+s)@np.diff(np.r_[0,self.edges_])
+        return _product(-.5*(before+s), np.diff(np.r_[0,self.edges_]))
     def predict_survival(self,X,times):
         """Evaluate each fitted discrete survival curve at the requested time points.
 
@@ -1122,6 +1109,7 @@ class CoxInference(BaseEstimator):
             Upper bound on numerical optimization iterations.
         """
         self.confidence=confidence; self.max_iter=max_iter
+    @accelerated
     def fit(self,X,y):
         """Estimate proportional-hazards coefficients, uncertainty and baseline cumulative hazard
         from a complete numeric design.
@@ -1145,11 +1133,45 @@ class CoxInference(BaseEstimator):
         A=finite(X,2); t,e=survival_target(y); n,p=A.shape
         if n!=len(t) or e.sum()<=p or np.linalg.matrix_rank(A-A.mean(0))<p or not 0<self.confidence<1: raise ValueError("Full-rank numeric predictors, no intercept, sufficient events required.")
         b,self.timeline_,self.baseline_hazard_=weighted_cox_fit(A,y,alpha=0,max_iter=self.max_iter)
-        score=A@b; ll=0.; null=0.; info=np.zeros((p,p)); residual=[]; times=[]
-        for u in self.timeline_:
-            risk=t>=u; at=(t==u)&e; d=at.sum(); Z=A[risk]; eta=score[risk]; lse=logsumexp(eta); w=np.exp(eta-lse); mean=w@Z
-            centered=Z-mean; info+=d*(centered.T@(centered*w[:,None])); ll+=score[at].sum()-d*lse; null-=d*np.log(risk.sum())
-            residual.extend(A[at]-mean); times.extend([u]*d)
+        score = _product(A, b)
+        order = np.argsort(-t, kind="stable")
+        # Breslow ties share one denominator. Accumulate risk-set moments once,
+        # then rearrange the second-moment sum into two dense matrix products.
+        event_rows = np.flatnonzero(e)
+        event_rows = event_rows[np.argsort(t[event_rows], kind="stable")]
+        times = t[event_rows]
+        _, group, counts = np.unique(times, return_inverse=True, return_counts=True)
+        ends = np.searchsorted(-t[order], -self.timeline_, side="right")-1
+        weight = np.exp(score[order]-score.max())
+        risk = np.cumsum(weight)[ends]
+        null = -float(_product(counts.astype(float), np.log(ends+1)))
+        if np.all(risk >= 1e-250):
+            centered = A-A.mean(axis=0)
+            design = centered[order]
+            means = np.cumsum(design*weight[:,None],axis=0)[ends]/risk[:,None]
+            increments = np.zeros(n)
+            increments[ends] = counts/risk
+            exposure = weight*np.cumsum(increments[::-1])[::-1]
+            info = (_product(design.T, design*exposure[:,None])
+                    - _product(means.T, means*counts[:,None]))
+            info = (info+info.T)*.5
+            ll = float(score[e].sum()-_product(counts.astype(float), np.log(risk)+score.max()))
+            residual = centered[event_rows]-means[group]
+        else:
+            # A global shift may underflow in sparse late risk sets.
+            info = np.zeros((p,p))
+            ll = float(score[e].sum())
+            means = []
+            for end, count in zip(ends, counts):
+                ix = order[:end+1]
+                lse = logsumexp(score[ix])
+                w = np.exp(score[ix]-lse)
+                mean = _product(w, A[ix])
+                delta = A[ix]-mean
+                info += count*_product(delta.T, delta*w[:,None])
+                ll -= count*lse
+                means.append(mean)
+            residual = A[event_rows]-np.asarray(means)[group]
         if np.linalg.cond(info)>1e10 or np.max(abs(b))>30: raise RuntimeError("Ill-conditioned Cox MLE; possible monotone likelihood.")
         self.coef_=b; self.cov_=np.linalg.inv(info); se=np.sqrt(np.diag(self.cov_)); z=b/se; pv=2*norm.sf(abs(z)); q=norm.ppf((1+self.confidence)/2)
         names=list(X.columns) if hasattr(X,"columns") else [f"x{i}" for i in range(p)]
@@ -1172,7 +1194,7 @@ class CoxInference(BaseEstimator):
             Linear predictor on the log relative-hazard scale. Exponentiating a difference gives the
             fitted hazard ratio.
         """
-        return finite(X,2)@self.coef_
+        return _product(finite(X,2), self.coef_)
     def predict_survival(self,X,times):
         """Use the fitted baseline cumulative hazard at each requested time to return
         subject-specific survival curves.

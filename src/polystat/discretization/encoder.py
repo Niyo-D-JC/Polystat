@@ -1,5 +1,6 @@
 """Scikit-learn transformer for supervised and unsupervised predictor discretization."""
 from ..execution import lazy_option
+from ..acceleration.runtime import accelerated
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -251,7 +252,7 @@ class Discretizer(TransformerMixin, BaseEstimator):
                 isinstance(choice,str) and choice not in ("manual","lowest","highest","first","auto")):
             raise ValueError(f"Référence explicite requise pour {name}.")
 
-    @lazy_option
+    @accelerated
     def fit(self, X, y=None):
         """Learn cuts, level maps, references and statistics from aligned training pairs only.
 
@@ -266,9 +267,6 @@ class Discretizer(TransformerMixin, BaseEstimator):
         y : array-like, optional
             Training outcome only. Use binary 0/1 for PD or observed quantitative outcomes for loss
             and exposure. Omit only when the rule and constraints do not require a response.
-        lazy : bool, default=False
-            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
-            described below.
 
         Returns
         -------

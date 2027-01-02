@@ -1,4 +1,5 @@
 """Candidate boundaries, conditional permutation tests and constrained interval pooling."""
+from ..acceleration.kernels import contrast
 import numpy as np
 from scipy import stats
 from scipy.special import xlogy
@@ -100,19 +101,22 @@ def _recursive(x, y, cfg, rng):
             exceed = 0
             if cfg["categorical"]:
                 _, first, counts = np.unique(v,return_index=True,return_counts=True)
-            for _ in range(cfg["permutations"]):
-                permuted = rng.permutation(centered)
-                if cfg["categorical"]:
-                    # The target ordering must be recomputed under every null permutation.
-                    totals = np.add.reduceat(permuted,first)
+                scale = z.std(ddof=1)
+                for _ in range(cfg["permutations"]):
+                    # Preserve target reordering under every categorical null permutation.
+                    totals = np.add.reduceat(rng.permutation(centered),first)
                     order = np.argsort(totals/counts,kind="stable")
                     sizes = counts[order].cumsum()[:-1]
                     valid = (sizes >= cfg["minimum"]) & (n-sizes >= cfg["minimum"])
-                    den = np.sqrt(sizes*(n-sizes)/n)*z.std(ddof=1)
+                    den = np.sqrt(sizes*(n-sizes)/n)*scale
                     score = np.max((np.abs(totals[order].cumsum()[:-1])/den)[valid],initial=0.)
-                else:
-                    score = np.max(np.abs(permuted.cumsum()[k-1])/sd)
-                exceed += score >= scores[j]-1e-12
+                    exceed += score >= scores[j]-1e-12
+            else:
+                block = max(1, 250000//n)
+                for offset in range(0,cfg["permutations"],block):
+                    count = min(block, cfg["permutations"]-offset)
+                    rows = np.stack([rng.permutation(centered) for _ in range(count)])
+                    exceed += np.count_nonzero(contrast(rows,k,sd) >= scores[j]-1e-12)
             if (exceed+1)/(cfg["permutations"]+1) > cfg["alpha"]:
                 continue
         split = start+k[j]

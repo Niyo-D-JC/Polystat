@@ -1,4 +1,5 @@
 """Bounded ingestion, native aggregation and batch scoring for tabular data."""
+from .acceleration.kernels import product as _product
 from .progress import track
 from .execution import Lazy, lazy_option
 from functools import wraps
@@ -477,7 +478,7 @@ def streaming_metrics(data, *, observed, predicted, weight=None, batch_size=5000
         if not np.isfinite([y, p, w]).all() or (w < 0).any():
             raise ValueError("Invalid streaming observations.")
         e = p-y
-        totals += [len(y), w.sum(), w@y, w@p, w@np.abs(e), w@(e**2), w@w]
+        totals += [len(y), w.sum(), _product(w, y), _product(w, p), _product(w, np.abs(e)), _product(w, e**2), _product(w, w)]
     n, mass, actual, estimate, absolute, squared, w2 = totals
     if not np.isfinite(totals).all() or mass <= 0:
         raise ValueError("Require finite totals and positive weight.")

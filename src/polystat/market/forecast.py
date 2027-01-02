@@ -1,4 +1,5 @@
 """Direct multi-horizon forecasts and chronological, delayed-label evaluation."""
+from ..acceleration.kernels import product as _product
 from ..progress import track
 import numpy as np
 import pandas as pd
@@ -46,8 +47,8 @@ def _predict(log_price, design, origin, horizon):
     mean = X.mean(axis=0)
     scale = np.maximum(X.std(axis=0), 1e-10)
     Z = (X-mean)/scale
-    coef = np.linalg.solve(Z.T @ Z + 10*np.eye(Z.shape[1]), Z.T @ (y-y.mean()))
-    ridge = y.mean() + ((design[origin]-mean)/scale) @ coef
+    coef = np.linalg.solve(_product(Z.T, Z) + 10*np.eye(Z.shape[1]), _product(Z.T, y-y.mean()))
+    ridge = y.mean() + _product((design[origin]-mean)/scale, coef)
     drift = (log_price[origin]-log_price[origin-60]) * horizon/60
     reversion = -design[origin, -1] * (1-0.5**(horizon/10))
     estimates = [0., drift, reversion, ridge]

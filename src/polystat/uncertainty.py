@@ -1,4 +1,5 @@
 """Resampling, Bayesian rate intervals and split conformal uncertainty."""
+from .acceleration.runtime import accelerated
 from .progress import track
 from dataclasses import dataclass
 
@@ -88,6 +89,7 @@ class BootstrapResult:
     samples: pd.DataFrame
 
 
+@accelerated
 def bootstrap_interval(statistic, *arrays, n_resamples=500, confidence=.95, clusters=None,
                        block_size=None, periods=None, random_state=DEFAULT_RANDOM_STATE):
     """Paired percentile bootstrap. With periods, block_size counts ordered dates instead of rows.
@@ -155,6 +157,7 @@ def bootstrap_interval(statistic, *arrays, n_resamples=500, confidence=.95, clus
     return BootstrapResult(table, draws)
 
 
+@accelerated
 def refit_uncertainty(estimator, X, y, evaluation, *, n_resamples=100, confidence=.95,
                       clusters=None, block_size=None, periods=None, probability=False, random_state=DEFAULT_RANDOM_STATE):
     """Re-estimate an entire estimator/pipeline per draw, predict on fixed independent rows.

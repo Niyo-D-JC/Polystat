@@ -1,4 +1,5 @@
 """State-space, smoothing and error-correction models with explicit paths for external drivers."""
+from ..acceleration.kernels import product as _product
 from itertools import product
 import warnings
 
@@ -421,10 +422,10 @@ class TimeSeriesModel:
             point = []
             for row in future:
                 last = path[-1]
-                err = last[0]-np.r_[1.,last[1:]]@self.equilibrium_
+                err = last[0]-_product(np.r_[1.,last[1:]], self.equilibrium_)
                 values = np.concatenate([[1.,err], row-last[1:],
                     *(path[-lag]-path[-lag-1] for lag in range(1,self.lags+1))])
-                level = last[0]+values@result.params
+                level = last[0]+_product(values, result.params)
                 point.append(level)
                 path.append(np.r_[level,row])
         elif model == "var_diff":

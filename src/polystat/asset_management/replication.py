@@ -1,4 +1,6 @@
 """Index tracking and rolling, fully invested portfolio backtests."""
+from ..acceleration.kernels import product as _product
+from ..acceleration.runtime import accelerated
 from ..progress import track
 from dataclasses import dataclass
 
@@ -53,6 +55,7 @@ def tracking_error(portfolio_returns, benchmark_returns, periods_per_year=252):
     return float(active.std(ddof=1)*np.sqrt(periods_per_year))
 
 
+@accelerated
 def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, objective="tracking_error",
                     penalty=0.):
     """Long-only tracking. With a cap, select the largest fitted weights and refit.
@@ -85,7 +88,7 @@ def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, object
     residuals = x.to_numpy()-y.to_numpy()[:,None]
     if objective == "tracking_error":
         residuals -= residuals.mean(axis=0)
-    gram = residuals.T@residuals/len(x) + penalty*np.eye(x.shape[1])
+    gram = _product(residuals.T, residuals)/len(x) + penalty*np.eye(x.shape[1])
     gram /= max(np.max(np.diag(gram)),1e-16)
 
     def fit(matrix):
@@ -100,8 +103,8 @@ def replicate_index(asset_returns, benchmark_returns, *, max_assets=None, object
         n = len(matrix)
         if n == 1:
             return np.ones(1)
-        return _solve(lambda w:w@matrix@w, np.full(n,1/n), [(0.,1.)]*n,
-                      np.zeros(n), jac=lambda w:2*matrix@w)
+        return _solve(lambda w:_product(_product(w, matrix), w), np.full(n,1/n), [(0.,1.)]*n,
+                      np.zeros(n), jac=lambda w:_product(2*matrix, w))
 
     weights = fit(gram)
     if max_assets is not None and max_assets < len(weights):
@@ -139,6 +142,7 @@ class BacktestResult:
     disclaimer: str = DISCLAIMER
 
 
+@accelerated
 def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="week",
                        lookback=None, rebalance="month", cost_bps=0., periods_per_year=None,
                        covariance="sample", **options):
@@ -208,7 +212,8 @@ def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="w
         raise ValueError("Use integer annualization and lookback, with at least two test returns.")
     dates = data.index.tz_localize(None)
     buckets = dates if rebalance == "period" else dates.to_period({"month":"M","quarter":"Q","year":"Y"}[rebalance])
-    actual, weights, trades = [], [], []
+    actual, weights, trades = np.empty(len(data)-window), [], []
+    gross_returns = 1.+data.to_numpy(float)
     held = np.zeros(data.shape[1])
     for i in track(range(window,len(data)), "Réplication glissante"):
         amount = 0.
@@ -228,11 +233,11 @@ def backtest_portfolio(prices, benchmark=None, *, method="min_variance", freq="w
             weights.append(target.rename(train.index[-1]))
             trades.append([train.index[0],train.index[-1],data.index[i],amount,amount*cost_bps/10000])
         cost = amount*cost_bps/10000
-        gross_positions = held*(1+data.iloc[i].to_numpy())
+        gross_positions = held*gross_returns[i]
         gross = gross_positions.sum()
         if gross <= 0 or cost >= 1:
             raise ValueError("Portfolio equity exhausted.")
-        actual.append(gross*(1-cost)-1)
+        actual[i-window] = gross*(1-cost)-1
         held = gross_positions/gross
     frame = pd.DataFrame({"portfolio":actual}, index=data.index[window:])
     if benchmark is not None:
@@ -402,7 +407,7 @@ class IndexReplication:
         if rho_b_p is not None:
             raise ValueError("Tracking error uses realized paired returns. Omit rho_b_p.")
         x,b = _joint(portfolio_returns,benchmark_returns)
-        return tracking_error(x @ _align(weights,x.columns), b, period)
+        return tracking_error(_product(x, _align(weights,x.columns)), b, period)
 
     def optimize_tracking_error(self, train_benchmark, train_portfolio, tol=1e-6, max_assets=40):
         """Minimize tracking error on the supplied estimation window with at most max_assets active

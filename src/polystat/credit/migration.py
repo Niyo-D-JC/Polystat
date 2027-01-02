@@ -1,4 +1,6 @@
 """Long-run calibration, conditional PDs, macroeconomic paths and rating migrations."""
+from ..acceleration.kernels import product as _product
+from ..acceleration.runtime import accelerated
 import numpy as np
 import pandas as pd
 from scipy.optimize import brentq
@@ -187,7 +189,7 @@ class MacroPDModel(BaseEstimator):
             sample_weight=np.r_[y, n-y])
         self.columns_ = cols
         self.coef_ = pd.Series(model.coef_[0] / scale, index=cols, name="log_odds")
-        self.intercept_ = float(model.intercept_[0] - center @ self.coef_.to_numpy())
+        self.intercept_ = float(model.intercept_[0] - _product(center, self.coef_.to_numpy()))
         self.center_ = pd.Series(center, index=cols)
         return self
 
@@ -213,7 +215,7 @@ class MacroPDModel(BaseEstimator):
         x = scenarios[self.columns_].to_numpy(float)
         if not np.isfinite(x).all():
             raise ValueError("Macro scenarios must be complete.")
-        z = x @ self.coef_.to_numpy() + self.intercept_
+        z = _product(x, self.coef_.to_numpy()) + self.intercept_
         if baseline_pd is None:
             if reference is not None:
                 raise ValueError("A reference requires baseline_pd.")
@@ -224,7 +226,7 @@ class MacroPDModel(BaseEstimator):
             _, (delta, p) = _inputs(pd.Series(z, index=scenarios.index), baseline_pd)
             if ((p < 0) | (p > 1)).any():
                 raise ValueError("Invalid baseline PD.")
-            z = logit(p) + delta - (ref.to_numpy(float) @ self.coef_.to_numpy() + self.intercept_)
+            z = logit(p) + delta - (_product(ref.to_numpy(float), self.coef_.to_numpy()) + self.intercept_)
         return pd.Series(expit(z), index=scenarios.index, name="pit_pd")
 
 
@@ -330,6 +332,7 @@ def transition_matrix(data, *, from_col, to_col, default_state, states=None, wei
     return pd.DataFrame(counts / counts.sum(axis=1, keepdims=True), index=labels, columns=labels)
 
 
+@accelerated
 def transition_pd(matrix, periods, *, default_state):
     """Cumulative first-default probabilities from one matrix or a dated sequence.
 
@@ -375,6 +378,6 @@ def transition_pd(matrix, periods, *, default_state):
                 or not np.allclose(p.sum(axis=1), 1., atol=1e-10, rtol=0.)
                 or not np.array_equal(p[default], np.eye(len(labels))[default])):
             raise ValueError("Require stochastic rows and an absorbing default state.")
-        product = product @ p
+        product = _product(product, p)
         result[step] = np.clip(product[:, default], 0., 1.)
     return pd.DataFrame(result, index=labels)

@@ -1,4 +1,6 @@
 """Nested, stress-aware survival model selection and conditional entity bootstrap."""
+from .acceleration.kernels import rank_plan, rank_score
+from .acceleration.runtime import accelerated
 from .progress import track
 from dataclasses import dataclass,field
 import numpy as np
@@ -175,6 +177,7 @@ def survival_folds(y,n_splits=4,random_state=DEFAULT_RANDOM_STATE,groups=None,or
             return list(StratifiedKFold(n_splits,shuffle=True,random_state=random_state).split(x,label))
     return list(KFold(n_splits,shuffle=True,random_state=random_state).split(x))
 
+@accelerated
 def paired_bootstrap(folds,n_resamples=200,random_state=DEFAULT_RANDOM_STATE,confidence=.95,baseline=None):
     """Fixed held-out predictions; resample entities within each fold, not pairs.
     Paired deltas preserve the same entity resampling across models.
@@ -200,17 +203,26 @@ def paired_bootstrap(folds,n_resamples=200,random_state=DEFAULT_RANDOM_STATE,con
     """
     if not folds or n_resamples<1 or not 0<confidence<1: raise ValueError("Invalid bootstrap request.")
     gen=rng(random_state); names=list(folds[0][1]); rows=[]
-    engines=[(ComparablePairs(y),pred) for y,pred in folds]
+    engines = []
+    for y, pred in folds:
+        pairs = ComparablePairs(y)
+        plans = []
+        for name in names:
+            scores = finite(pred[name], 1)
+            if len(scores) != pairs.n:
+                raise ValueError("Invalid prediction length.")
+            plans.append(rank_plan(-pairs.t, scores, pairs.e))
+        engines.append((pairs.n, plans))
     for _ in track(range(n_resamples), "Bootstrap apparié"):
         values=[]
-        for engine,pred in engines:
-            w=np.bincount(gen.integers(0,engine.n,engine.n),minlength=engine.n)
-            values.append([engine.score(pred[n],w) for n in names])
+        for size, plans in engines:
+            w = np.bincount(gen.integers(0,size,size), minlength=size)
+            values.append([rank_score(plan,w) for plan in plans])
         a=np.array(values); valid=np.isfinite(a).all(axis=1)
         if valid.any(): rows.append(a[valid].mean(axis=0))
     if not rows: raise ValueError("No bootstrap resamples with comparable pairs.")
     samples=pd.DataFrame(rows,columns=names); q=[(1-confidence)/2,(1+confidence)/2]
-    base=baseline or names[0]; point=np.array([[eng.score(pr[n]) for n in names] for eng,pr in engines])
+    base=baseline or names[0]; point=np.array([[rank_score(plan,np.ones(size)) for plan in plans] for size,plans in engines])
     delta=samples.subtract(samples[base],axis=0)
     return pd.DataFrame({"score":np.nanmean(point,axis=0),"CI_lower":samples.quantile(q[0]),"CI_upper":samples.quantile(q[1]),"delta_vs_"+base:np.nanmean(point,axis=0)-np.nanmean(point[:,names.index(base)]),"delta_CI_lower":delta.quantile(q[0]),"delta_CI_upper":delta.quantile(q[1]),"valid_replicates":len(samples)},index=names)
 

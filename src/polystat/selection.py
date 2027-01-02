@@ -1,5 +1,6 @@
 """Interpretable selection of raw predictors for binary risk and continuous outcomes."""
 from .execution import lazy_option
+from .acceleration.runtime import accelerated
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -270,7 +271,7 @@ class StableFeatureSelector(TransformerMixin,BaseEstimator):
         self.min_relative_gain = min_relative_gain
         self.random_state = random_state
 
-    @lazy_option
+    @accelerated
     def fit(self,X,y):
         """Estimate selection evidence, quarantine unavailable fields and resolve redundancy by priority.
 
@@ -281,9 +282,6 @@ class StableFeatureSelector(TransformerMixin,BaseEstimator):
             validation and scoring.
         y : array-like
             Response in the same row order as X. Exclude it from the predictors.
-        lazy : bool, default=False
-            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
-            described below.
 
         Returns
         -------

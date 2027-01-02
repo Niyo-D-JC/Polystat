@@ -3,6 +3,8 @@
 The internal convention file and its annex references must be checked against the
 applicable consolidated text. No pricing-model scenario enters these functions.
 """
+from ...acceleration.kernels import gather
+from ...acceleration.runtime import accelerated
 import numpy as np
 import pandas as pd
 
@@ -72,6 +74,7 @@ def costs(terms,moderate):
     return result
 
 
+@accelerated
 def _paths(residuals,counts,drift,paths,seed):
     """Bootstrap daily log innovations with replacement, keeping the observation grid in bounded memory.
 
@@ -93,7 +96,7 @@ def _paths(residuals,counts,drift,paths,seed):
     for j,k in enumerate(counts):
         for start in range(0,paths,2048):
             part = sums[start:start+2048,j]
-            part[:] = residuals[rng.integers(len(residuals),size=(len(part),k))].sum(axis=1)
+            part[:] = gather(residuals, rng.integers(len(residuals),size=(len(part),k)))
     return np.exp(sums.cumsum(axis=1)+drift)
 
 

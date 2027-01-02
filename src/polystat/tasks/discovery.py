@@ -1,4 +1,5 @@
 """Descriptive models for unlabeled rows and transactional baskets."""
+from ..acceleration.kernels import product as _product
 from collections import Counter
 from inspect import signature
 from itertools import combinations
@@ -90,7 +91,7 @@ def reduction(s):
             raise ValueError("Le goulot de l’autoencodeur doit réduire la dimension.")
         model = MLPRegressor(hidden_layer_sizes=(n,), activation="tanh", solver="lbfgs",
                              max_iter=500, random_state=s.seed).fit(x, x)
-        embedded = np.tanh(z@model.coefs_[0]+model.intercepts_[0])
+        embedded = np.tanh(_product(z, model.coefs_[0])+model.intercepts_[0])
         measures["reconstruction_mse"] = np.mean((model.predict(z)-z)**2)
     elif method == "umap":
         if len(x) < max(n+3, 5):

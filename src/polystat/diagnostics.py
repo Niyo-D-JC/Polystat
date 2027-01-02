@@ -1,4 +1,6 @@
 """Statistical profiling, association screening and explicit inferential summaries."""
+from .acceleration.kernels import product as _product, quadratic_rows
+from .acceleration.runtime import accelerated
 from .progress import track
 from itertools import combinations
 import numpy as np
@@ -165,6 +167,7 @@ def correlations(X,columns=None,method="pearson",alpha=.05):
             r,p=(stats.pearsonr if method=="pearson" else stats.spearmanr)(v.iloc[:,0],v.iloc[:,1])
         rows.append({"feature_1":a,"feature_2":b,"n":len(v),"correlation":r,"p_value":p})
     return _adjust(pd.DataFrame(rows,columns=["feature_1","feature_2","n","correlation","p_value"]),alpha).sort_values("correlation",key=abs,ascending=False)
+@accelerated
 def vif(X):
     """Return variance inflation factors from auxiliary regressions on a complete numeric design.
     Perfect collinearity can produce infinity.
@@ -184,9 +187,20 @@ def vif(X):
     a=np.asarray(X,float)
     if a.ndim!=2 or not np.isfinite(a).all() or len(a)<3: raise ValueError("Complete numeric data required.")
     names=list(X.columns) if hasattr(X,"columns") else list(range(a.shape[1])); out=[]
+    # One inverse correlation matrix suffices for a well-conditioned, complete design.
+    # Retain the auxiliary regressions for constants, aliases and near singularity.
+    if 0 < a.shape[1] < len(a):
+        centered = a-a.mean(axis=0)
+        sizes = np.linalg.norm(centered,axis=0)
+        if np.all(sizes > 0):
+            centered /= sizes
+            gram = _product(centered.T, centered)
+            if np.linalg.cond(gram) < 1e7:
+                return pd.Series(np.diag(np.linalg.inv(gram)),index=names,name="VIF")
     for j in track(range(a.shape[1]), "Colinéarité"):
-        y=a[:,j]; z=np.c_[np.ones(len(a)),np.delete(a,j,axis=1)]; residual=y-z@np.linalg.lstsq(z,y,rcond=None)[0]; total=np.sum((y-y.mean())**2)
-        out.append(np.inf if total<=0 or residual@residual<=1e-14*total else total/(residual@residual))
+        y=a[:,j]; z=np.c_[np.ones(len(a)),np.delete(a,j,axis=1)]; residual=y-_product(z, np.linalg.lstsq(z,y,rcond=None)[0]); total=np.sum((y-y.mean())**2)
+        rss = _product(residual, residual)
+        out.append(np.inf if total<=0 or rss<=1e-14*total else total/rss)
     return pd.Series(out,index=names,name="VIF")
 
 class DataDiagnostics:
@@ -315,6 +329,7 @@ class InferenceRegression(BaseEstimator):
             validation and scoring.
         """
         x=finite(X,2); return np.c_[np.ones(len(x)),x] if self.fit_intercept else x
+    @accelerated
     def fit(self,X,y):
         """Fit coefficients and their covariance to aligned predictors and outcomes. Store inference
         diagnostics for summary and return self.
@@ -337,13 +352,13 @@ class InferenceRegression(BaseEstimator):
         names=list(X.columns) if hasattr(X,"columns") else [f"x{i}" for i in range(np.asarray(X).shape[1])]
         self.names_=(["(Intercept)"] if self.fit_intercept else [])+names; self.n_,self.df_=n,n-p
         if self.family=="gaussian":
-            self.params_=np.linalg.lstsq(Z,y,rcond=None)[0]; residual=y-Z@self.params_; rss=residual@residual
+            self.params_=np.linalg.lstsq(Z,y,rcond=None)[0]; residual=y-_product(Z, self.params_); rss=_product(residual, residual)
             if rss<=np.finfo(float).eps: raise ValueError("Degenerate residual variance.")
-            B=np.linalg.inv(Z.T@Z); h=np.einsum("ij,jk,ik->i",Z,B,Z)
-            if self.covariance=="hc3": cov=B@(Z.T@(Z*(residual/np.maximum(1-h,1e-10))[:,None]**2))@B
+            B=np.linalg.inv(_product(Z.T, Z)); h=quadratic_rows(Z,B)
+            if self.covariance=="hc3": cov=_product(_product(B, _product(Z.T, Z*(residual/np.maximum(1-h,1e-10))[:,None]**2)), B)
             elif self.covariance=="classical": cov=B*rss/(n-p)
             else: raise ValueError("Unknown covariance.")
-            tss=np.sum((y-y.mean())**2) if self.fit_intercept else y@y; r2=1-rss/tss if tss>0 else np.nan
+            tss=np.sum((y-y.mean())**2) if self.fit_intercept else _product(y, y); r2=1-rss/tss if tss>0 else np.nan
             ll=-n/2*(np.log(2*np.pi*rss/n)+1); k=p+1; df_model=p-int(self.fit_intercept)
             f=((tss-rss)/df_model)/(rss/(n-p)) if df_model and tss>=rss else np.nan
             self.statistics_={"Observations":n,"Residual df":n-p,"Residual standard error":np.sqrt(rss/(n-p)),"R-squared":r2,"Adjusted R-squared":1-(1-r2)*(n-int(self.fit_intercept))/(n-p),"F statistic (classical)":f,"F p-value (classical)":stats.f.sf(f,df_model,n-p) if np.isfinite(f) else np.nan,"Log likelihood":ll,"AIC":2*k-2*ll,"BIC":np.log(n)*k-2*ll}
@@ -360,10 +375,10 @@ class InferenceRegression(BaseEstimator):
                 b : array-like
                     Trial regression coefficients in design-column order.
                 """
-                eta=Z@b; return np.sum(np.logaddexp(0,eta)-y*eta),Z.T@(expit(eta)-y)
+                eta=_product(Z, b); return np.sum(np.logaddexp(0,eta)-y*eta),_product(Z.T, expit(eta)-y)
             opt=minimize(objective,np.zeros(p),jac=True,method="BFGS",options={"maxiter":self.max_iter,"gtol":1e-7})
             if (not opt.success and np.linalg.norm(opt.jac)>1e-4) or np.max(abs(opt.x))>30: raise RuntimeError("MLE failed or possible separation; use penalized scorecard for prediction.")
-            self.params_=opt.x; pr=expit(Z@opt.x); info=Z.T@(Z*(pr*(1-pr))[:,None])
+            self.params_=opt.x; pr=expit(_product(Z, opt.x)); info=_product(Z.T, Z*(pr*(1-pr))[:,None])
             if np.linalg.cond(info)>1e10: raise RuntimeError("Ill-conditioned information matrix; possible separation.")
             cov=np.linalg.inv(info); ll=-objective(opt.x)[0]; null=np.sum(np.where(y,np.log(y.mean()),np.log1p(-y.mean())))
             df_model=p-int(self.fit_intercept); lr=2*(ll-null) if self.fit_intercept else np.nan
@@ -391,7 +406,7 @@ class InferenceRegression(BaseEstimator):
             Fitted conditional mean for the Gaussian family or probability of class 1 for the
             binomial family.
         """
-        z=self._design(X)@self.params_; return expit(z) if self.family=="binomial" else z
+        z=_product(self._design(X), self.params_); return expit(z) if self.family=="binomial" else z
     def predict_proba(self,X):
         """Return class-zero and class-one probability columns for a fitted binomial model.
 

@@ -32,6 +32,10 @@ Examples = "https://github.com/Niyo-D-JC/Polystat/tree/master/examples"
 Notebooks = "https://github.com/Niyo-D-JC/Polystat/tree/master/notebooks"
 
 [project.optional-dependencies]
+fast = ["numba>=0.59"]
+cuda12 = ["cupy-cuda12x"]
+cuda13 = ["cupy-cuda13x"]
+native-build = ["setuptools>=70.1", "wheel"]
 binning = ["optbinning>=0.20"]
 timeseries = ["statsmodels>=0.14.4", "arch>=7.2"]
 progress = ["tqdm>=4.66"]
@@ -53,3 +57,6 @@ polystat-starter = "polystat.starter.__main__:main"
 where = ["src"]
 include = ["polystat", "polystat.*"]
 namespaces = false
+
+[tool.setuptools.package-data]
+"polystat.acceleration.native" = ["*.h", "*.c", "*.cpp", "*.rs"]

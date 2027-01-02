@@ -343,7 +343,8 @@ class BayesianRegression(RegressorMixin,BaseEstimator):
         mean = self.predict(X)
         d = as_frame(X)[list(self.feature_names_in_)]
         z = (d-self.center_).to_numpy(float)
-        variance = np.einsum("ij,jk,ik->i",z,self.model_.sigma_,z)
+        from .acceleration.kernels import quadratic_rows
+        variance = quadratic_rows(z, self.model_.sigma_)
         sd = np.sqrt(np.maximum(0,variance)+(1/self.model_.alpha_ if predictive else 0))
         half = stats.norm.ppf((1+confidence)/2)*sd
         return pd.DataFrame(dict(estimate=mean,sd=sd,lower=mean-half,upper=mean+half),index=d.index)

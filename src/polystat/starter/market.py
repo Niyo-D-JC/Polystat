@@ -1,4 +1,5 @@
 """Chronological market study with paired errors on overlapping forecast horizons."""
+from ..acceleration.kernels import product as _product
 from dataclasses import dataclass
 
 import numpy as np
@@ -98,9 +99,9 @@ def _hac_gap(part):
     n, h = len(delta), int(part.sessions.iloc[0])
     centered = delta-delta.mean()
     lag = min(h-1, n-1)
-    long_run = centered@centered/n
+    long_run = _product(centered, centered)/n
     for k in range(1, lag+1):
-        long_run += 2*(1-k/(lag+1))*(centered[k:]@centered[:-k])/n
+        long_run += 2*(1-k/(lag+1))*(_product(centered[k:], centered[:-k]))/n
     se = np.sqrt(max(0., long_run)/n)
     informative = n >= max(30, 3*h) and se > 1e-14
     p = 2*stats.norm.sf(abs(delta.mean()/se)) if informative else np.nan

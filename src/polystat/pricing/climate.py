@@ -1,4 +1,5 @@
 """Instantaneous option and bond repricing under issuer-specific assumptions."""
+from ..acceleration.kernels import product as _product
 import numpy as np
 import pandas as pd
 
@@ -94,6 +95,6 @@ def stress_bond(stress, issuer, curve, *, maturity, coupon_rate=0., face=100., i
         spread : float
             Trial credit spread for the stressed discount factors.
         """
-        return flows.pv.to_numpy() @ np.exp(-spread * flows.time.to_numpy()/10000)
+        return _product(flows.pv.to_numpy(), np.exp(-spread * flows.time.to_numpy()/10000))
 
     return _comparison(value(base_spread_bps), value(base_spread_bps+shock))

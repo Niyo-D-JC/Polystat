@@ -1,4 +1,5 @@
 """Incremental, issuer-level stress transmission. No implicit calibration."""
+from ..acceleration.kernels import product as _product
 from dataclasses import dataclass, fields
 
 import numpy as np
@@ -134,7 +135,7 @@ def exceedance_aal(probabilities, losses):
             or p[0] != 0 or p[-1] != 1 or (np.diff(p) <= 0).any()
             or (loss < 0).any() or (np.diff(loss) > 0).any()):
         raise ValueError("Cover [0,1] with increasing probabilities and nonincreasing losses.")
-    return float(np.diff(p) @ ((loss[1:] + loss[:-1]) / 2))
+    return float(_product(np.diff(p), (loss[1:] + loss[:-1]) / 2))
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,5 @@
 """Single-curve valuation. Times are year fractions measured from valuation."""
+from ..acceleration.kernels import product as _product
 import math
 
 import numpy as np
@@ -71,7 +72,7 @@ def nelson_siegel(tau, beta0, beta1, beta2, lamb):
     float or array-like
         Fitted annual zero rate at each input tenor, in decimal form.
     """
-    return _scalar(_loadings(tau, lamb) @ np.array([beta0,beta1,beta2]))
+    return _scalar(_product(_loadings(tau, lamb), np.array([beta0,beta1,beta2])))
 
 
 def fit_nelson_siegel(maturities, rates):
@@ -101,7 +102,7 @@ def fit_nelson_siegel(maturities, rates):
         """
         a = _loadings(t, np.exp(x))
         beta = np.linalg.lstsq(a, y, rcond=None)[0]
-        return np.sum((a@beta-y)**2), beta
+        return np.sum((_product(a, beta)-y)**2), beta
     grid = np.linspace(np.log(t[0]/10), np.log(t[-1]*10), 80)
     i = int(np.argmin([fit(x)[0] for x in grid]))
     bounds = grid[max(0,i-1)], grid[min(i+1,len(grid)-1)]
@@ -292,7 +293,7 @@ class ZeroCurve:
             Fixed annual coupon rate making the two swap legs equal in present value.
         """
         t, dt = _schedule(maturity, interval, start)
-        return float((self.discount(start)-self.discount(maturity))/(dt @ self.discount(t)))
+        return float((self.discount(start)-self.discount(maturity))/(_product(dt, self.discount(t))))
 
     def swap_value(self, fixed_rate, maturity, interval=.5, *, start=0., notional=1., payer=True):
         """PV before or at swap start. Payer pays fixed and receives floating.
@@ -321,7 +322,7 @@ class ZeroCurve:
         if not np.isfinite([fixed_rate,notional]).all() or notional <= 0:
             raise ValueError("Invalid fixed rate or notional.")
         floating = self.discount(start)-self.discount(maturity)
-        return float((1 if payer else -1)*notional*(floating-fixed_rate*(dt @ self.discount(t))))
+        return float((1 if payer else -1)*notional*(floating-fixed_rate*(_product(dt, self.discount(t)))))
 
     def bond_cashflows(self, maturity, coupon_rate=0., *, face=100., interval=1.):
         """New issue, annual coupon rate, prorated last stub, no accrued interest.
@@ -393,7 +394,7 @@ class ZeroCurve:
         price = f.pv.sum()
         if price <= 0 or (f.cashflow < 0).any():
             raise ValueError("Yield and duration require nonnegative cash flows and positive price.")
-        duration = f.time @ f.pv/price
+        duration = _product(f.time, f.pv)/price
         def error(y):
             """Return the difference between the trial yield's present value and the target bond
             price.
@@ -403,11 +404,11 @@ class ZeroCurve:
             y : float
                 Trial yield used to reconcile the bond cash flows with its present value.
             """
-            return f.cashflow @ np.exp(-y*f.time)-price
+            return _product(f.cashflow, np.exp(-y*f.time))-price
         rates = np.asarray(self.zero_rate(f.time))
         ytm = brentq(error, rates.min()-1/maturity, rates.max()+1/maturity)
         return dict(price=float(price), yield_continuous=float(ytm), duration=float(duration),
-                    convexity=float((f.time**2) @ f.pv/price), dv01=float(duration*price*.0001))
+                    convexity=float(_product(f.time**2, f.pv)/price), dv01=float(duration*price*.0001))
 
 
 def _schedule(end, interval, start=0.):

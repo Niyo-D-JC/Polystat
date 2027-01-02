@@ -1,4 +1,7 @@
 """Calibration and pricing for independent autocall sensitivities, never PRIIPs scenarios."""
+from ...acceleration.kernels import product as _product
+from ...acceleration.kernels import step as _log_step
+from ...acceleration.runtime import accelerated
 import json
 from functools import lru_cache
 import numpy as np
@@ -47,7 +50,7 @@ def _fourier(k,t,p):
         intensity,mu,width = p[5:]
         compensator = np.expm1(mu+.5*width**2)
         log_phi += intensity*t*(np.exp(1j*z*mu-.5*z*z*width**2)-1-1j*z*compensator)
-    integral = ((np.exp(log_phi-1j*u*k[:,None]).real/(u*u+.25))@(75*(x+1)*g))
+    integral = (_product(np.exp(log_phi-1j*u*k[:,None]).real/(u*u+.25), 75*(x+1)*g))
     return 1-np.exp(.5*k)*integral/np.pi
 
 
@@ -286,6 +289,7 @@ def _fit(model,note,carry,quotes,bonds,bump=0.):
     return (params,local,float(np.sqrt(np.mean(residual**2))*1e4),rate_error,
             bool(fit is not None and np.any(fit.active_mask)))
 
+@accelerated
 def _simulate(model,note,carry,quotes,p,local,paths,steps,seed,pilot=None):
     """Simulate discounted cash flows on an event-aligned grid. Use a separate LSV leverage pilot.
 
@@ -380,12 +384,15 @@ def _simulate(model,note,carry,quotes,p,local,paths,steps,seed,pilot=None):
                 n = rng.poisson(p["intensity"]*dt,size=paths)
                 jumps = n*p["mu"]+np.sqrt(n)*p["jump_sd"]*rng.standard_normal(paths)
                 jumps -= p["intensity"]*np.expm1(p["mu"]+.5*p["jump_sd"]**2)*dt
-        x += dr-(q[j]-q[j-1])-.5*vol**2*dt+vol*dw+jumps
+        x += _log_step(dr-(q[j]-q[j-1]), vol, dw, jumps, dt)
         if j in obs:
             col = np.searchsorted(obs,j)
             fixings[:,col],dfs[:,col] = np.exp(x),np.exp(-total)
-        for h in np.flatnonzero(quote_points==j):
-            vanilla[h] = np.mean(np.exp(-total)*np.maximum(note.spot*np.exp(x)-strikes[h],0.))
+        quote_ids = np.flatnonzero(quote_points == j)
+        if quote_ids.size:
+            discount, levels = np.exp(-total), note.spot*np.exp(x)
+            for h in quote_ids:
+                vanilla[h] = np.mean(discount*np.maximum(levels-strikes[h],0.))
     cash,index,breach = note.redeem(fixings)
     pv = cash*dfs[np.arange(paths),index]
     if not np.isfinite(pv).all() or not np.isfinite(vanilla).all():

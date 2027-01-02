@@ -1,4 +1,6 @@
 """Conditional variance models in original units with reproducible simulation."""
+from ..acceleration.kernels import ewma
+from ..acceleration.runtime import accelerated
 import warnings
 
 import numpy as np
@@ -89,6 +91,7 @@ class VolatilityModel:
         self.distribution, self.decay = distribution.lower(), decay
         self.simulations, self.random_state = simulations, random_state
 
+    @accelerated
     def fit(self, innovations):
         """Estimate variance parameters and compute standardized residual tests and information criteria.
 
@@ -114,9 +117,9 @@ class VolatilityModel:
         self.aic_, self.bic_ = np.nan, np.nan
         self.tables_, self.result_, self.warnings_ = {}, None, []
         if self.model == "ewma":
-            variance = pd.Series(values**2).ewm(alpha=1-self.decay, adjust=False).mean()
-            self.last_ = float(variance.iloc[-1])
-            vol = np.sqrt(variance.shift(1).to_numpy())
+            variance = ewma(values**2, self.decay)
+            self.last_ = float(variance[-1])
+            vol = np.sqrt(np.r_[np.nan, variance[:-1]])
             self.tables_["coefficients"] = pd.DataFrame(dict(estimate=[self.decay]),index=["decay"])
         else:
             try:

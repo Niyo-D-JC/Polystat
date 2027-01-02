@@ -1,5 +1,7 @@
 """Independent, prediction-based validation of external and Polystat models."""
+from .acceleration.kernels import product as _product
 from .execution import lazy_option
+from .acceleration.runtime import accelerated
 from .progress import track
 from dataclasses import dataclass, field
 
@@ -131,8 +133,8 @@ def _binary_diagnostics(y,p,w):
         b : array-like
             Trial calibration intercept and slope.
         """
-        z = m@b
-        return w@(np.logaddexp(0,z)-y*z), m.T@(w*(expit(z)-y))
+        z = _product(m, b)
+        return _product(w, np.logaddexp(0,z)-y*z), _product(m.T, w*(expit(z)-y))
     fit = minimize(objective,[0.,1.],jac=True,method="BFGS",tol=1e-8)
     if fit.success:
         out.update(calibration_intercept=fit.x[0],calibration_slope=fit.x[1])
@@ -155,8 +157,8 @@ def _performance(y, p, w, binary):
         Use a two-class response coded 0 and 1 when true, a quantitative response otherwise.
     """
     result = credit_metrics(y, p, weights=w)
-    result["effective_n"] = w.sum()**2 / (w@w)
-    result["economic_bias"] = w@(p-y)
+    result["effective_n"] = w.sum()**2 / (_product(w, w))
+    result["economic_bias"] = _product(w, p-y)
     result["unweighted_somers_d"] = somers_d(y, p)
     if binary:
         result.update(events=int(y.sum()),average_precision=np.nan,**_binary_diagnostics(y,p,w))
@@ -242,7 +244,7 @@ class ModelValidation:
             raise ValueError("Invalid parameter, field or threshold.")
         self.random_state = random_state
 
-    @lazy_option
+    @accelerated
     def run(self, data, *, reference=None, scale=None, n_resamples=300, block_size=None):
         """Validate frozen predictions against mature realizations. Optional reference data enable
         stability checks, and scale supplies independently fitted classes. Return a
@@ -260,9 +262,6 @@ class ModelValidation:
             Number of bootstrap samples drawn with replacement.
         block_size : int, optional
             Length of contiguous blocks sampled together to preserve local time dependence.
-        lazy : bool, default=False
-            Pass True to return a deferred plan. Call collect() to execute it and obtain the result
-            described below.
 
         Returns
         -------
@@ -381,9 +380,9 @@ class ModelValidation:
                 if self.cluster is None and block_size is None:
                     if binary and np.sum(b*(1-b)) > 0:
                         # Independent Bernoulli predictions under the calibration null.
-                        se = np.sqrt((weight**2)@(b*(1-b)))
+                        se = np.sqrt(_product(weight**2, b*(1-b)))
                         if se and min(b.sum(), (1-b).sum()) >= 5:
-                            pv = 2*stats.norm.sf(abs(weight@diff)/se)
+                            pv = 2*stats.norm.sf(abs(_product(weight, diff))/se)
                     elif not binary and np.ptp(weight) == 0 and len(diff) > 1 and np.ptp(diff) > 0:
                         pv = stats.ttest_1samp(diff, 0).pvalue
                 rates.append(dict(axis=field_name, level=str(name), **metrics, p_value=pv))

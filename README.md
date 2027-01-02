@@ -23,6 +23,9 @@ python -m pip install "polystat[data,timeseries,reports]"
 | Extra | What it adds |
 | --- | --- |
 | `data` | Polars, DuckDB, PyArrow and SQLAlchemy |
+| `fast` | Optional Numba compilation for supported numerical kernels |
+| `native-build` | Packaging tools for local C, C++ or Rust builds, with a separate system compiler |
+| `cuda12`, `cuda13` | Choose one CuPy distribution matching your NVIDIA CUDA environment |
 | `spark` | PySpark and Arrow integration for an existing Spark environment |
 | `binning` | Constrained optimal binning with OptBinning |
 | `timeseries` | Econometric models through statsmodels and arch |
@@ -33,6 +36,22 @@ python -m pip install "polystat[data,timeseries,reports]"
 | `qa` | Playwright for browser checks |
 
 The examples below run locally with synthetic data unless marked as repository examples or live feeds. Model fitting, interpretation and audit calculations do not require a remote AI service. Some generated narratives, notebooks and sample reports are in French.
+
+## Numerical engines
+
+The default `python` engine keeps the standard Python, NumPy and SciPy implementations. No compiler or GPU is required. Select an engine for one operation, a temporary scope or subsequent work in the current context. Automatic selection keeps dense linear algebra on NumPy and considers available CPU accelerators for selected loops.
+
+```python
+import polystat as ps
+
+with ps.use_engine("auto", validate_results=True, audit_trail=True):
+    task = ps.somers_d([0.1, 0.6, 0.4], [0.2, 0.7, 0.3],
+                       weights=[2., 3., 1.], lazy=True)
+    print(task.compute())
+    print(ps.acceleration_log(clear=True))
+```
+
+The [engine guide](https://github.com/Niyo-D-JC/Polystat/blob/master/docs/acceleration.md) describes kernel coverage, C and C++ builds, Rust, Numba, BLAS, CUDA, validation tolerances and platform requirements. The [offline example](https://github.com/Niyo-D-JC/Polystat/blob/master/examples/acceleration.py) compares results on identical observations.
 
 ## Quick start with a credit portfolio
 

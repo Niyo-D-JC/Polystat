@@ -2,6 +2,10 @@
 
 Run the examples from the root of a source checkout with Polystat installed. The [main README](../README.md) lists the optional dependencies. The [data inventory](../data/README.md) explains the synthetic datasets. Some scripts contain additional commented examples in French.
 
+## Compare numerical engines
+
+Run [the acceleration example](acceleration.py) with `python examples/acceleration.py`. It compares weighted ranking, dense products and seeded simulation on local synthetic observations. The [engine guide](../docs/acceleration.md) explains how to select a compiler or CUDA toolchain.
+
 ## Load a local dataset
 
 ```bash

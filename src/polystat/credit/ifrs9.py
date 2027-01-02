@@ -1,4 +1,6 @@
 """General impairment approach on a monthly grid, for assets other than POCI."""
+from ..acceleration.kernels import product as _product
+from ..acceleration.runtime import accelerated
 from dataclasses import dataclass
 
 import numpy as np
@@ -218,6 +220,7 @@ class ECLResult:
             contracts=("ecl", "size"), lifetime_ecl=("lifetime_ecl", "sum"), ecl=("ecl", "sum"))
 
 
+@accelerated
 def ifrs9_ecl(contracts, paths, weights, *, id_col="id", stage_col="stage", months_col="months",
               eir_col="eir", path_id_col=None, scenario_col="scenario", month_col="month",
               pd_col="pd", pd_kind="annual", lgd_col="lgd", ead_col="ead",
@@ -368,12 +371,13 @@ def ifrs9_ecl(contracts, paths, weights, *, id_col="id", stage_col="stage", mont
         values : array-like
             Scenario-specific amounts to combine using their probabilities.
         """
-        return values.reshape(len(ids), len(w)) @ w.to_numpy()
+        return _product(values.reshape(len(ids), len(w)), w.to_numpy())
 
     # Apply the zero floor after weighting, so recoveries in different scenarios offset.
+    before_floor = weighted(selected)
     result = pd.DataFrame({"stage": stage.astype(int), "months": periods.astype(int),
                            "ecl_12m": np.where(impaired, np.nan, weighted(first_year)),
                            "lifetime_ecl": np.maximum(0., weighted(lifetime)),
-                           "before_floor": weighted(selected),
-                           "ecl": np.maximum(0., weighted(selected))}, index=ids.rename("id"))
+                           "before_floor": before_floor,
+                           "ecl": np.maximum(0., before_floor)}, index=ids.rename("id"))
     return ECLResult(result, scenarios, detail)

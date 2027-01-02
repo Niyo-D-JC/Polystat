@@ -1,4 +1,5 @@
 """Local statistical generators trained solely on the supplied data."""
+from ..acceleration.kernels import product as _product
 from collections import defaultdict
 
 import numpy as np
@@ -129,7 +130,7 @@ def generation(s):
         marginals[c] = series.loc[observed.sort_values().index].to_numpy()
     a = np.column_stack(latent)
     a = (a-a.mean(axis=0))/np.maximum(a.std(axis=0), 1.e-10)
-    cov = a.T@a/len(a)
+    cov = _product(a.T, a)/len(a)
     draws = ndtr(rng.multivariate_normal(np.zeros(len(s.cols)), cov, size=n))
     out = pd.DataFrame({c: values[np.minimum((draws[:, i]*len(values)).astype(int), len(values)-1)]
                         for i, (c, values) in enumerate(marginals.items())})

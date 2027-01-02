@@ -8,6 +8,8 @@ __version__="0.1.1"
 
 
 _MODULES = {
+    "acceleration": ("configure", "get_config", "use_engine", "acceleration_log", "available_engines",
+                     "EngineUnavailable", "matmul"),
     "execution": ("Lazy", "lazy", "defer", "collect", "explain_plan",),
     "query": ("LazyFrame", "scan", "col",),
     "common": ("DEFAULT_RANDOM_STATE", "StatisticalSummary", "save_model", "load_model",),
