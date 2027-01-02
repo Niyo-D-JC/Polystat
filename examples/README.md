@@ -1,45 +1,82 @@
-# Adapter les exemples Polystat
+# Polystat examples
 
-Depuis la racine du projet, exécuter `python examples/chargement_donnees.py` dans l’environnement de Polystat.
-Le [script de lecture](chargement_donnees.py) utilise le [CSV de démonstration](../data/credit_train.csv) et affiche son profil. Il ne crée aucun fichier par défaut.
+Run the examples from the root of a source checkout with Polystat installed. The [main README](../README.md) lists the optional dependencies. The [data inventory](../data/README.md) explains the synthetic datasets. Some scripts contain additional commented examples in French.
 
-## Changer de source
+## Load a local dataset
 
-1. Dans une copie du script, commenter la ligne `contrats = ps.read_starter_data(...)` de la fonction `charger`.
-2. Choisir **une seule variante de lecture**. Retirer le premier `# ` des lignes de code de ce bloc en conservant l’indentation. Laisser le titre en commentaire.
-3. Adapter le dossier, le nom du fichier et, pour Excel, le nom de la feuille. Le dossier par défaut est `data/`.
-4. Si nécessaire, activer le bloc `rename` avant les contrôles. Le cas crédit attend `id`, `date`, `income` et `default`. La clé contrat-date doit être unique et la cible renseignée avec 0 ou 1. Ces conventions appartiennent à cette démonstration.
+```bash
+python examples/chargement_donnees.py
+```
 
-| Source dans le script | Points à adapter |
+The [file import example](chargement_donnees.py) reads the supplied [credit sample](../data/credit_train.csv), checks the keys and prints a profile. Its default path writes no files.
+
+To use your own data, work on a copy of the script.
+
+1. In `charger`, comment out the default `contrats = ps.read_starter_data(...)` assignment.
+2. Select **one reader** and uncomment its code lines. Keep their indentation and leave the explanatory comments in place.
+3. Change the directory, filename and, for Excel, the sheet name. The default directory is `data/`.
+4. Adapt the optional column mapping before the checks. The credit example expects `id`, `date`, `income` and `default`. Each identifier and date pair must be unique. The outcome must be present and coded 0 or 1. Other Polystat workflows accept different column roles.
+
+| Input | Settings to check |
 | --- | --- |
-| CSV français ou TSV | Séparateur, décimales, encodage, ordre jour/mois et type de l’identifiant. |
-| Excel `.xlsx` ou `.xls` | `openpyxl` pour le format récent, `xlrd` pour l’ancien. Si les zéros initiaux sont significatifs, stocker la clé comme texte dans le fichier source. |
-| Plusieurs feuilles Excel | La jointure sur `sector` impose une ligne par secteur dans la feuille `Secteurs`. |
-| Parquet, JSON tabulaire ou JSON Lines | Choisir le lecteur correspondant à l’organisation du fichier. Le bloc Parquet sélectionne quatre colonnes. |
-| Polars, DuckDB ou SQLite | Garder la connexion ouverte jusqu’à `collect()`. Le bloc SQLite utilise une requête paramétrée en lecture seule. |
-| Spark | Fournir une session `spark` et un chemin accessible aux exécutants. La collecte finale doit tenir en mémoire locale. |
-| Excel en mode différé | Différer `pd.read_excel` avec `ps.defer`. La lecture s’effectue à la collecte, avec une limite de lignes explicite. |
+| CSV and TSV | Delimiter, decimal mark, character encoding, day and month order, and identifier type |
+| Excel `.xlsx` and `.xls` | Use openpyxl for recent workbooks or xlrd for legacy files. Store identifiers as text at the source if leading zeros matter. |
+| Excel with multiple sheets | The join on `sector` expects a unique sector key in the lookup sheet. |
+| Parquet, table-oriented JSON and JSON Lines | Match the reader to the serialization format. The Parquet example reads only the required fields. |
+| Polars, DuckDB and SQLite | Keep connections open until collection. The SQLite example uses a read-only database and a parameterized query. |
+| Spark | Supply an existing Spark session and a path accessible to its workers. The final collected table must fit in local memory. |
+| Deferred Excel loading | Wrap `pandas.read_excel` with `ps.defer`. The reader runs on collection and the example checks a row limit. |
 
-Les dépendances facultatives sont indiquées dans [pyproject.toml](../pyproject.toml) sous `reports`, `data` et `spark`. Pour les anciens classeurs, prévoir aussi `xlrd`.
+The [project configuration](../pyproject.toml) lists the `reports`, `data` and `spark` extras. Legacy Excel support requires xlrd separately.
 
-## Choisir un cas d’usage
+## Choose a workflow
 
-Les commentaires se trouvent près de l’étape concernée. Les variantes de source remplacent la lecture initiale. Les diagnostics complémentaires s’exécutent après la préparation ou l’ajustement qu’ils utilisent.
+The commented alternatives appear beside the code they modify. Replace the original reader when switching sources. Run optional diagnostics after preparing the input or fitting the estimator they use.
 
-| Objectif | Point de départ | Variante à essayer |
+| Goal | Start here | Try next |
 | --- | --- | --- |
-| Scoring et risques de crédit | [PD, LGD et CCF](credit_risk.py) · [Discrétisation](discretization.py) | Renommer des colonnes métier, comparer une PD logistique, figer les références et recharger les coupures hors période. |
-| Pertes à maturité et climat | [Cycle de crédit](credit_lifetime.py) · [Climat et ESG](climate_esg.py) | Modifier les poids des scénarios, examiner la couverture ESG et calculer un D de Somers pondéré. |
-| Marché, valorisation et portefeuille | [Marchés](../notebooks/13_marches.ipynb) · [Finance](finance.py) · [Séries](econometrics.py) | Lire des bougies locales, évaluer une option à barrière et comparer les frais de réplication. |
-| Compétition et survie | [Étude de risques](risk_study.py) · [Exemple de compétition](novartis.py) | Examiner la dérive des variables, comparer des versions et charger des historiques sur plusieurs feuilles. |
-| Exploration et modèles | [Tâches](task_starters.py) · [Génération](starter_notebooks.py) · [Studio](model_studio.py) | Segmenter, détecter des anomalies et examiner les contributions sur quelques observations. |
-| Audit et justificatifs | [Script](audit_model.py) · [Recette Dataiku](dataiku_audit_recipe.py) · [Notebook](../notebooks/27_audit_modeles.ipynb) | Charger une politique Excel ou des exercices en CSV. Une recette Dataiku suppose un environnement DSS configuré. |
-| DIC et calcul différé | [Autocall](../notebooks/28_audit_dic_autocall.ipynb) · [Mode lazy](../notebooks/29_calcul_differe.ipynb) | Collecter les écarts du DIC ou le résultat d’un seul modèle et changer le moteur de lecture des cotations. |
+| Credit risk and scoring | [PD, LGD and CCF](credit_risk.py) · [Binning](discretization.py) | Map source fields, compare logistic PD models and reuse cut points and references out of time. |
+| Lifetime loss and climate | [Credit lifecycle](credit_lifetime.py) · [Climate and ESG](climate_esg.py) | Vary scenario weights, check emissions coverage and measure exposure-weighted Somers' D. |
+| Markets, pricing and portfolios | [Markets](../notebooks/13_marches.ipynb) · [Finance](finance.py) · [Econometrics](econometrics.py) | Load historical candles, price a barrier option and vary trading costs. |
+| Model comparison and survival | [Risk study](risk_study.py) · [Competition example](novartis.py) | Investigate population drift, compare saved revisions and load histories from multiple sheets. |
+| Exploration and modeling | [Specialized tasks](task_starters.py) · [Notebook generation](starter_notebooks.py) · [Model Studio](model_studio.py) | Segment observations, flag anomalies and inspect individual score contributions. |
+| Model audit | [Frozen model](audit_model.py) · [Dataiku recipe](dataiku_audit_recipe.py) · [Audit notebook](../notebooks/27_audit_modeles.ipynb) | Load threshold policies or submitted backtests. The Dataiku recipe expects a configured DSS environment. |
+| PRIIPs and deferred execution | [Index autocall](../notebooks/28_audit_dic_autocall.ipynb) · [Lazy evaluation](../notebooks/29_calcul_differe.ipynb) | Collect a KID reconciliation or one model valuation and switch the quote reader. |
 
-## Adapter un notebook généré
+## Adapt a generated notebook
 
-Dans la cellule **Charger et contrôler le schéma**, remplacer `raw = load_source("train")` par la lecture choisie. Adapter aussi le jeu de test. Si les rôles, la cible ou les variables changent, régénérer le carnet avec `ps.starter_notebook` pour actualiser le plan.
+Locate the cell containing `raw = load_source("train")` and replace that assignment with the chosen reader. Update the scoring input as well. If the roles, target or predictor names change, regenerate the notebook with `ps.starter_notebook` so that the analysis plan matches the data.
 
-Après un changement de source, vérifier les unités, les dates de séparation, les seuils et les légendes des graphiques. Effacer les anciennes sorties et réexécuter le carnet depuis la première cellule pour éviter de présenter les résultats de démonstration avec les nouvelles données.
+Check units, split dates, decision thresholds and chart labels. Clear the saved outputs and run the notebook from the first cell to avoid combining previous results with new data.
 
-Travailler sur une copie pour conserver les sorties de démonstration. Certains scripts de génération utilisent `overwrite=True`. Avec un DataFrame en entrée, le générateur écrit une copie en clair dans `<nom_du_carnet>_inputs/`. Choisir un dossier autorisé et contrôler les fichiers et sorties avant tout partage.
+Some generation scripts use `overwrite=True`. Work on a copy to preserve a previous study. For an in-memory table the generator saves a clear-text snapshot under `<notebook_name>_inputs/`. Use an authorized folder and inspect the resulting files and outputs before sharing them.
+
+## Reproduce the demonstrations
+
+These commands write demonstration notebooks and reports. Run them in a development checkout where replacing those outputs is intentional.
+
+```bash
+python scripts/notebooks.py
+python scripts/check_starters.py
+python scripts/check_task_starters.py
+python scripts/check_econometrics.py
+python scripts/check_discretization.py
+python scripts/check_scientific_workflow.py
+python scripts/check_model_audit.py
+python scripts/check_dic.py
+python scripts/check_lazy.py
+```
+
+The notebook checks require the `notebooks` extra and a local Python kernel. Use `timeseries` for econometric models and `reports` for document exports. To reproduce the standalone reports, run the following scripts.
+
+```bash
+python examples/model_studio.py
+python examples/finance.py
+python examples/credit_risk.py
+python examples/climate_esg.py
+python examples/risk_study.py
+python -m polystat.market --demo --export reports/Polystat_Marches.html
+python scripts/check_dashboard.py
+```
+
+The dashboard check needs the `qa` extra and a local Chrome or Chromium browser. See the [method notes](../docs/METHODS.md) and [source mapping](../docs/MAPPING.md) for additional background.

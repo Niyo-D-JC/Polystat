@@ -221,21 +221,24 @@ def main():
     """Parse command-line feed, demo, export and local server options and run the selected market
     workflow.
     """
-    parser = argparse.ArgumentParser(description=DISCLAIMER)
-    parser.add_argument("symbol", nargs="?", default="BTC/USD")
+    parser = argparse.ArgumentParser(description=(
+        "Analyze market data in a local dashboard or export an HTML snapshot. "
+        "Statistical estimates only. Forecasts are uncertain and do not constitute investment advice."
+    ))
+    parser.add_argument("symbol", nargs="?", default="BTC/USD", help="Instrument symbol (default: BTC/USD)")
     parser.add_argument("--provider", choices=("kraken","twelve"), default="kraken")
-    parser.add_argument("--interval", type=int, choices=INTERVALS, default=15, help="Minutes par bougie")
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--refresh", type=int, default=60, help="Secondes entre deux lectures Twelve Data")
-    parser.add_argument("--export", metavar="HTML", help="Enregistrer un instantané hors ligne")
-    parser.add_argument("--demo", action="store_true", help="Exemple hors ligne avec --export")
+    parser.add_argument("--interval", type=int, choices=INTERVALS, default=15, help="Minutes per chart candle")
+    parser.add_argument("--port", type=int, default=8765, help="Local dashboard port (default: 8765)")
+    parser.add_argument("--refresh", type=int, default=60, help="Seconds between Twelve Data requests")
+    parser.add_argument("--export", metavar="HTML", help="Save a standalone HTML snapshot")
+    parser.add_argument("--demo", action="store_true", help="Use synthetic data offline with --export")
     args = parser.parse_args()
     print(DISCLAIMER)
     try:
         if args.demo:
             from ..demo_data import market_demo
             if not args.export:
-                parser.error("--demo nécessite --export")
+                parser.error("--demo requires --export")
             result = analyze_market(market_demo(), "Démo synthétique")
         elif args.export:
             result = fetch_market(args.symbol, provider=args.provider, interval=args.interval)
