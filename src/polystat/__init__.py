@@ -4,7 +4,7 @@ from importlib import import_module as _import_module
 # Reserve the public context manager before other imports can bind its module here.
 from .progress import progress
 
-__version__="0.1.0"
+__version__="0.1.1"
 
 
 _MODULES = {

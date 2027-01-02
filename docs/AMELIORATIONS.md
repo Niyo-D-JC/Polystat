@@ -88,4 +88,4 @@
 - Accepter directement les dates horodatées dans `LandmarkFeatures` et automatiser
   l’apprentissage des catégories dans chaque pli de validation imbriquée.
 - Prévoir une migration vérifiée des anciens modèles persistés si des exemples historiques et
-  les sources de la version 0.1.0 deviennent disponibles.
+  les sources de la version 0.1.1 deviennent disponibles.

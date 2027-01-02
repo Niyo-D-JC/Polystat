@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "polystat"
-version = "0.1.0"
+version = "0.1.1"
 description = "Credit risk modeling, model audit and validation, statistics, machine learning, survival analysis, time series, financial markets, derivatives pricing, asset management, climate risk, ESG and interactive reports."
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.10"
