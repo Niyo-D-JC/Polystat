@@ -1,6 +1,10 @@
 # Polystat examples
 
-Run the examples from the root of a source checkout with Polystat installed. The [main README](../README.md) lists the optional dependencies. The [data inventory](../data/README.md) explains the synthetic datasets. Some scripts contain additional commented examples in French.
+Run the examples from the root of a source checkout with Polystat installed. The [installation guide](../docs/user-guide.md#installation) lists the optional dependencies. The [data inventory](../data/README.md) explains the synthetic datasets. Some scripts contain additional commented examples in French.
+
+## Cross-fit and combine predictors
+
+Run [the competition example](competition_pipeline.py) with `python examples/competition_pipeline.py`. It writes two classification submissions and a list of ranked suggestions under `competition_outputs/`. The [walkthrough](../notebooks/30_competition_pipelines.ipynb) includes an interactive fold comparison. See the [competition guide](../docs/competition.md) for the required column roles and validation assumptions.
 
 ## Compare numerical engines
 

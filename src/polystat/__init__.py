@@ -31,6 +31,9 @@ _MODULES = {
         "stratified_concordance", "censor_ipcw",
     ),
     "competition": (
+        "CompetitionFeatures", "join_lookup", "ordered_features", "CompetitionPipeline",
+        "align_predictions", "blend_predictions", "masked_item_examples",
+        "CandidateStacker", "MaskedItemRecommender",
         "SurvivalConfig", "StressScenario", "RobustSurvivalExperiment", "paired_bootstrap",
         "paired_patient_bootstrap", "survival_folds", "empirical_percentile", "prediction_frame",
     ),

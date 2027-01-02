@@ -1,4 +1,8 @@
-"""Nested, stress-aware survival model selection and conditional entity bootstrap."""
+"""Cross-fitted tabular ensembles, masked recommendations and robust survival selection."""
+from ._competition_features import CompetitionFeatures, join_lookup, ordered_features
+from ._competition_blend import align_predictions, blend_predictions
+from ._competition_pipeline import CompetitionPipeline
+from ._competition_items import CandidateStacker, MaskedItemRecommender, masked_item_examples
 from .acceleration.kernels import rank_plan, rank_score
 from .acceleration.runtime import accelerated
 from .progress import track

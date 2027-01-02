@@ -2,3 +2,12 @@ include docs/acceleration.md
 include examples/acceleration.py
 include scripts/benchmark_acceleration.py
 include scripts/check_acceleration_builds.py
+include docs/user-guide.md
+include docs/expected-loss.html
+recursive-include docs/brand *.md *.svg *.gif *.png
+include scripts/release_art.py
+include scripts/preview_pypi.py
+include scripts/check_pypi_preview.py
+include docs/competition.md
+include examples/competition_pipeline.py
+include notebooks/30_competition_pipelines.ipynb

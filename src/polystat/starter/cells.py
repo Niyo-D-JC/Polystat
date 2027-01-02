@@ -374,6 +374,26 @@ def tabular(cells, plan, has_test):
         display(go.Figure(go.Heatmap(z=performance.to_numpy(), x=performance.columns, y=performance.index,
                                     colorscale="Teal")).update_layout(title="Scores par scénario"))
         """)
+    if plan.task in ("binary", "multiclass", "regression"):
+        cells.section("Variante facultative · combiner les modèles hors pli",
+            "Chaque modèle de base prédit des lignes exclues de son apprentissage. "
+            "Le second niveau apprend uniquement sur ces prédictions. Les premières périodes "
+            "sans prédiction restent exclues. Figer les choix avant de mesurer la performance "
+            "de l’ensemble sur une population indépendante. Cette variante utilise son propre "
+            "prétraitement. Reprendre les contraintes métier de l’étude avant toute comparaison.",
+            """
+            # from sklearn.linear_model import LogisticRegression, Ridge
+            # meta = Ridge() if PLAN.task == "regression" else LogisticRegression(max_iter=1000)
+            # ensemble = ps.CompetitionPipeline(
+            #     PLAN.target, task=PLAN.task, features=PLAN.features,
+            #     folds=split.folds, time_col=PLAN.time_col, group_col=PLAN.group_col,
+            #     domain_col=PLAN.domain_col, available_col=PLAN.available_col, gap=PLAN.gap,
+            #     meta_models={"linear": meta}, random_state=PLAN.random_state,
+            # ).fit(dev, progress=PROGRESS)
+            # display(ensemble.scores_, ensemble.plot_scores())
+            # print("Couverture hors pli", ensemble.covered_.mean())
+            # display(ensemble.evaluate(validation))
+            """)
     if plan.discretization is not False:
         cells.section("Classes des covariables et modalités de référence",
             "Les seuils et les références sont appris par pli, puis réestimés sur le développement. "

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Expected loss · Polystat</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#101e42;--blue:#2952ee;--muted:#516180;--line:#dce4f2;--mint:#42e3c9}
+body{margin:0;color:var(--ink);background:#f3f6fc;font:16px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1080px;padding-inline:30px;margin:auto}
+header{background:white;border-bottom:1px solid var(--line)}
+header>div, .row, .heading, .buttons{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header>div{padding-block:16px}header svg{width:166px;display:block}
+header span,.hint{color:var(--muted);font-size:14px}
+main{padding-block:34px 46px}
+h1,h2,p{margin:0}h1{font-size:clamp(30px,5vw,41px);letter-spacing:-.04em;line-height:1.15}
+.heading{flex-wrap:wrap;margin-bottom:24px}.heading p{margin-top:7px;color:var(--muted)}
+h2{font-size:17px;font-weight:650}button{font:inherit;font-weight:600;font-size:14px;padding:9px 16px;cursor:pointer;background:white;color:var(--ink);border:1px solid #c9d5ea;border-radius:9px}
+button:hover{background:#edf1ff;color:var(--blue)}button:focus-visible,input:focus-visible{outline:3px solid #6288f9;outline-offset:4px}
+.buttons{gap:7px;flex-wrap:wrap}.primary{background:var(--blue);color:white;border-color:transparent}
+.grid{display:grid;grid-template-columns:0.98fr 1.15fr;gap:20px}
+section{padding:27px 30px;background:white;border-radius:20px;border:1px solid var(--line);min-width:0}
+label{font-weight:550;font-size:15px}.field{margin-top:24px}
+.field output{color:var(--accent);font-weight:700;font-size:22px;letter-spacing:-.035em;white-space:nowrap}
+input{display:block;width:100%;margin:7px 0 2px;accent-color:var(--accent);height:26px;cursor:pointer}
+.field small{color:var(--muted);font-size:12px}
+#reference{border-top:1px solid var(--line);margin-top:20px;padding-top:16px;font-size:13px;color:var(--muted)}
+.result{background:var(--ink);color:#fff;border-color:transparent;display:flex;flex-direction:column;justify-content:space-between}
+.result h2{color:var(--mint)}#loss{font-size:clamp(42px,6vw,66px);font-weight:660;letter-spacing:-.05em;line-height:1.24}
+#change{color:#c3d6fd;font-size:15px}.chart{margin:14px 0 3px;width:100%;display:block}
+.chart text,.legend{font-size:13px;fill:#cee0ff;color:#cee0ff}.legend{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.legend i{display:inline-block;width:24px;border-top:3px solid var(--mint);vertical-align:middle;margin-right:6px}
+.legend span+span i{border-top:2px dashed #b6baff}
+.code{margin:20px 0 14px;padding-block:19px}
+pre{margin:14px 0 0;background:#f3f6fc;border-radius:12px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;color:#193572;font-size:15px}
+.hint{max-width:80ch}#pin{font-size:13px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}section{padding:22px}main,header>div{padding-inline:18px}main{padding-top:23px}.chart{max-height:270px}.field{margin-top:16px}.heading{margin-bottom:16px}header svg{width:135px}}
+@media(max-width:420px){label{font-size:14px}.field output{font-size:20px}button{padding:8px 11px}section{padding:18px}#pin{max-width:140px}header span{font-size:12px}pre{font-size:13px}.result{padding-inline:15px}.chart text{font-size:16px}}
+</style>
+</head>
+<body>
+<header><div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 816 199" role="img" aria-labelledby="name"><title id="name">Polystat</title><rect width="816" height="199" fill="white"/><path fill="#101E42" transform="translate(191 31)" d="M0 27H18V37C24 29 33 25 45 25C67 25 83 42 83 66C83 90 67 107 45 107C34 107 25 103 19 96V133H0ZM41 42C27 42 19 52 19 66C19 80 27 90 41 90C55 90 63 80 63 66C63 52 55 42 41 42Z"/><path fill="#101E42" transform="translate(283 31)" d="M 41 25 C 65 25 82 42 82 66 C 82 90 65 107 41 107 C 17 107 0 90 0 66 C 0 42 17 25 41 25ZM41 42C27 42 19 52 19 66C19 80 27 90 41 90C55 90 63 80 63 66C63 52 55 42 41 42Z"/><path fill="#101E42" transform="translate(378 31)" d="M0 0H19V105H0Z"/><path fill="#101E42" transform="translate(406 31)" d="M0 27H21L43 82L63 27H83L51 110C44 128 35 135 18 135H10V118H17C26 118 30 115 33 107Z"/><path fill="#101E42" transform="translate(489 31)" d="M64 37L53 49C48 44 40 40 31 40C23 40 19 43 19 48C19 53 24 55 36 58C54 62 65 67 65 82C65 98 52 107 33 107C19 107 7 102 0 94L11 81C17 87 25 91 34 91C42 91 47 88 47 83C47 78 42 76 29 73C13 69 1 65 1 49C1 34 14 25 32 25C46 25 57 29 64 37Z"/><path fill="#101E42" transform="translate(561 31)" d="M13 6H32V27H53V43H32V77C32 86 36 89 44 89H53V105H41C22 105 13 96 13 78V43H0V27H13Z"/><path fill="#101E42" transform="translate(622 31)" d="M64 27H82V105H64V95C58 103 49 107 38 107C16 107 0 90 0 66C0 42 16 25 38 25C49 25 58 29 64 37ZM41 42C27 42 19 52 19 66C19 80 27 90 41 90C55 90 63 80 63 66C63 52 55 42 41 42Z"/><path fill="#101E42" transform="translate(715 31)" d="M13 6H32V27H53V43H32V77C32 86 36 89 44 89H53V105H41C22 105 13 96 13 78V43H0V27H13Z"/><path fill="#101E42" transform="translate(48 30)" d="M0 65.0l21 -12v21.0l-21 12Z"/><path fill="#101E42" transform="translate(48 30)" d="M0 97.0l21 -12V122.0l-21 12Z"/><path fill="#2952EE" transform="translate(48 30)" d="M29 41.0l21 -12v27.0l-21 12Z"/><path fill="#2952EE" transform="translate(48 30)" d="M29 79.0l21 -12V112.0l-21 12Z"/><path fill="#6C4DF4" transform="translate(48 30)" d="M58 17.0l21 -12v58.0l-21 12Z"/><path fill="#6C4DF4" transform="translate(48 30)" d="M58 86.0l21 -12V93.0l-21 12Z"/><path fill="#00BBA7" transform="translate(48 30)" d="M87 34.0l21 -12v15.0l-21 12Z"/><path fill="#00BBA7" transform="translate(48 30)" d="M87 60.0l21 -12V77.0l-21 12Z"/></svg><span>Credit risk · Offline demo</span></div></header>
+<main>
+<div class="heading"><div><h1>Expected loss</h1><p>Change one input at a time to see how much each assumption matters.</p></div>
+<div class="buttons"><button id="reset">Reset</button><button id="stress" class="primary">Try 4% PD</button></div></div>
+<div class="grid">
+<section aria-labelledby="inputs">
+<div class="row"><h2 id="inputs">Loan inputs</h2><button id="pin">Set as baseline</button></div>
+<div class="field" style="--accent:#007d70">
+<div class="row"><label for="pd">Probability of default</label><output id="pdValue" for="pd"></output></div>
+<input id="pd" type="range" min="0" max="10" value="2" step="0.05">
+<div class="row"><small>0%</small><small>10%</small></div>
+</div>
+<div class="field" style="--accent:#2952ee">
+<div class="row"><label for="lgd">Loss given default</label><output id="lgdValue" for="lgd"></output></div>
+<input id="lgd" type="range" min="0" max="100" value="40" step="1">
+<div class="row"><small>0%</small><small>100%</small></div>
+</div>
+<div class="field" style="--accent:#6743c6">
+<div class="row"><label for="ead">Exposure at default</label><output id="eadValue" for="ead"></output></div>
+<input id="ead" type="range" min="0" max="500000" value="100000" step="1000">
+<div class="row"><small>€0</small><small>€500,000</small></div>
+</div>
+<p id="reference"></p>
+</section>
+<section class="result" aria-labelledby="resultHeading">
+<div><h2 id="resultHeading">Expected loss · EUR</h2>
+<div aria-live="polite" aria-atomic="true"><div id="loss"></div><p id="change"></p></div></div>
+<svg viewBox="0 0 440 250" class="chart" role="img" aria-labelledby="plotTitle plotText">
+<title id="plotTitle">Loss as default probability changes</title><desc id="plotText"></desc>
+<defs><linearGradient id="wash" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#3ae0c7" stop-opacity=".28"/><stop offset="1" stop-color="#3ae0c7" stop-opacity=".03"/></linearGradient></defs>
+<path d="M92 27H422 M92 110H422 M92 193H422" stroke="#37476d" stroke-width="1.5" fill="none"/>
+<g text-anchor="end"><text id="high" x="83" y="32"></text><text id="half" x="83" y="115"></text><text x="83" y="198">€0</text></g>
+<g text-anchor="middle"><text x="92" y="217">0%</text><text x="257" y="217">5%</text><text x="418" y="217">10%</text><text x="257" y="245">Probability of default</text></g>
+<path id="area" fill="url(#wash)"/>
+<path id="curve" stroke="#42e3c9" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+<line id="baseLine" x1="92" x2="422" stroke="#b6baff" stroke-width="2.5" stroke-dasharray="6 6"/>
+<line id="marker" y2="193" stroke="#42e3c9" stroke-width="1.5" stroke-dasharray="3 5"/>
+<circle id="point" r="7" stroke-width="3" stroke="#42e3c9" fill="#101e42"/>
+</svg>
+<div class="legend"><span><i></i>Current LGD and EAD</span><span><i></i>Baseline loss</span></div>
+</section>
+</div>
+<section class="code"><div class="row"><h2>Reproduce in Python</h2><button id="copy">Copy code</button></div><pre id="snippet" tabindex="0"></pre></section>
+<p class="hint">Illustrative inputs for a single risk horizon. Expected loss is PD × LGD × EAD. The chart varies PD while holding LGD and EAD at their current values. This calculation excludes discounting, staging and multiple economic scenarios.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const money=n=>'€'+n.toLocaleString('en-GB',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});
+const decimal=n=>Math.round(n*100)/100;
+const values=()=>['pd','lgd','ead'].map(id=>Number($(id).value));
+const expected=([p,l,e])=>decimal(p*l*e/10000);
+let base=[2,40,100000];
+function coords(id,props){for(const [key,value] of Object.entries(props))$(id).setAttribute(key,value)}
+function draw(){
+ const [p,l,e]=values(), amount=expected([p,l,e]), before=expected(base), delta=decimal(amount-before);
+ const labels=[p.toFixed(2)+'%',l+'%',money(e)];
+ ['pd','lgd','ead'].forEach((id,i)=>{$(id+'Value').value=labels[i];$(id).setAttribute('aria-valuetext',labels[i])});
+ $('loss').textContent=money(amount);
+ $('change').textContent=delta===0?'Same as baseline':money(Math.abs(delta))+(delta>0?' above baseline':' below baseline');
+ $('reference').textContent='Baseline · '+base[0].toFixed(2)+'% × '+base[1]+'% × '+money(base[2])+' = '+money(before);
+ const peak=expected([10,l,e]),max=Math.max(peak,before,1),y=v=>193-166*v/max;
+ const x=92+33*p;
+ coords('area',{d:'M92 193L422 '+y(peak)+'V193Z'});
+ coords('curve',{d:'M92 193L422 '+y(peak)});
+ coords('point',{cx:x,cy:y(amount)});
+ coords('marker',{x1:x,x2:x,y1:y(amount)});
+ coords('baseLine',{y1:y(before),y2:y(before)});
+ $('high').textContent=money(max);
+ $('half').textContent=money(max/2);
+ $('plotText').textContent='Loss increases from €0 to '+money(peak)+' as PD rises from 0% to 10%. At '+labels[0]+' it is '+money(amount)+'. Baseline loss is '+money(before)+'.';
+ $('snippet').textContent='import polystat as ps\n\nloss = ps.expected_loss(pd='+(p/100).toFixed(4)+', lgd='+(l/100).toFixed(2)+', ead='+e+')\nprint(round(loss, 2))  # '+amount.toFixed(2);
+ $('copy').textContent='Copy code';
+}
+for(const id of ['pd','lgd','ead'])$(id).addEventListener('input',draw);
+$('pin').onclick=()=>{base=values();draw()};
+$('stress').onclick=()=>{$('pd').value=4;draw()};
+$('reset').onclick=()=>{base=[2,40,100000];['pd','lgd','ead'].forEach((id,i)=>$(id).value=base[i]);draw()};
+$('copy').onclick=async()=>{
+ try {await navigator.clipboard.writeText($('snippet').textContent);$('copy').textContent='Copied'}
+ catch {const selection=window.getSelection();selection.removeAllRanges();const r=document.createRange();r.selectNodeContents($('snippet'));selection.addRange(r);$('copy').textContent='Code selected'}
+};
+draw();
+</script>
+</body></html>
